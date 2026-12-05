@@ -143,7 +143,7 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                     patch(id) { it.copy(step = "Téléchargement ${rel.version}", progress = 0f) }
                     val apk = downloader.download(rel.asset, "${item.entry.id}-${rel.version}.apk") { p -> patch(id) { it.copy(progress = p) } }
                     val pkg = ApkDownloader.packageNameOf(pm, apk)
-                    if (!item.entry.acceptsPackage(pkg, _state.value.items.map { it.entry })) {
+                    if (pkg == null || !item.entry.acceptsPackage(pkg, _state.value.items.map { it.entry })) {
                         apk.delete()
                         patch(id) { it.copy(error = "APK refusé : paquet inattendu ($pkg).", step = null, progress = null) }
                         continue

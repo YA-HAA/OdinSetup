@@ -232,7 +232,7 @@ class FullAutoSetupManager(
                                 val secs = (System.nanoTime() - t0) / 1_000_000_000
                                 progress.set(idx, 1000)
                                 val pkg = packageNameOf(apk)
-                                if (!entry.acceptsPackage(pkg, catalog)) {
+                                if (pkg == null || !entry.acceptsPackage(pkg, catalog)) {
                                     apk.delete()
                                     return@withPermit Res(listOf("${entry.name} : APK refusé (paquet inattendu : $pkg)" to true), null, false)
                                 }
