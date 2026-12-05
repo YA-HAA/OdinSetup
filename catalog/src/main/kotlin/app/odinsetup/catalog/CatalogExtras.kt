@@ -41,7 +41,7 @@ object CatalogExtras {
 
     // Presets (ids du pack ; ceux absents du catalogue chargé sont ignorés)
     val retroOnly: List<String> get() = ConsoleMap.odinPortalPreset - "de.langerhans.odintools"
-    val streamingAndPorts: List<String> = listOf("com.limelight.noir", "com.limelight", RECOMPA, FULLDEX, SOH, TWOSHIP)
+    val streamingAndPorts: List<String> = listOf("com.limelight.noir", RECOMPA, FULLDEX, SOH, TWOSHIP)
     val fullPortal: List<String> get() = ConsoleMap.odinPortalPreset + listOf("com.limelight.noir", FULLDEX, RECOMPA)
 }
 

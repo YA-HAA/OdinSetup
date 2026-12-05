@@ -45,6 +45,8 @@ data class CatalogUiState(
     val selected: Set<String> = emptySet(),
     val refreshing: Boolean = false,
     val installing: Boolean = false,
+    val queueIndex: Int = 0,
+    val queueTotal: Int = 0,
     val origin: CatalogRepository.Origin? = null,
     val updatedAtMillis: Long? = null,
     val message: String? = null,
@@ -126,7 +128,9 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
     /** Preset « Pack Complet Odin 2 Portal » : sélectionne ce qui manque ou a une mise à jour. */
     fun selectPreset(ids: List<String> = CatalogExtras.fullPortal) = _state.update { s ->
         val wanted = ids.filter { id -> s.items.any { it.entry.id == id && it.entry.installable } }
-        s.copy(selected = wanted.filter { id -> s.items.first { it.entry.id == id }.status != AppStatus.UP_TO_DATE }.toSet())
+        // Seulement ce qui manque ou a une vraie mise à jour : une appli déjà installée (version à jour ou non comparable) n'est jamais re-sélectionnée.
+        val todo = wanted.filter { id -> s.items.first { it.entry.id == id }.status.let { st -> st == AppStatus.NOT_INSTALLED || st == AppStatus.UPDATE_AVAILABLE } }.toSet()
+        s.copy(selected = todo, message = if (todo.isEmpty()) "Tout ce preset est déjà installé." else "${todo.size} appli(s) à installer : vérifie la liste puis appuie sur Installer.")
     }
 
     fun installSelected() {
@@ -135,7 +139,8 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(installing = true, message = null) }
             val ids = _state.value.selected.toList()
             var ok = 0
-            for (id in ids) {
+            for ((n, id) in ids.withIndex()) {
+                _state.update { it.copy(queueIndex = n + 1, queueTotal = ids.size) }
                 val item = _state.value.items.firstOrNull { it.entry.id == id } ?: continue
                 try {
                     patch(id) { it.copy(step = "Recherche de la version…", error = null) }
@@ -161,7 +166,17 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                     patch(id) { it.copy(error = e.message, step = null, progress = null) }
                 }
             }
-            _state.update { it.copy(installing = false, selected = emptySet(), message = "$ok/${ids.size} installé(s).") }
+            _state.update { it.copy(installing = false, selected = emptySet(), queueIndex = 0, queueTotal = 0, message = "$ok/${ids.size} installé(s).") }
+        }
+    }
+
+    /** Arrête la file : l'appli en cours est abandonnée, celles déjà installées restent. */
+    fun cancelInstall() {
+        val job = installJob ?: return
+        job.cancel()
+        _state.update { s ->
+            s.copy(installing = false, selected = emptySet(), queueIndex = 0, queueTotal = 0, message = "Installation arrêtée.",
+                items = s.items.map { it.copy(step = null, progress = null) })
         }
     }
 }
