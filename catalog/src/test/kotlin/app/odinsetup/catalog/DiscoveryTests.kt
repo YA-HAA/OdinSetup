@@ -37,6 +37,15 @@ class DiscoveryTests {
         assertTrue(r.none { it == "/sdcard/Android" })
     }
 
+    @Test fun pickNewestFirstKeepsOrderAmongKnownTails() {
+        val found = listOf(
+            "/storage/emulated/0/Gaming/Psp/PSP/SYSTEM/ppsspp.ini",
+            "/storage/emulated/0/Game/PSP/SYSTEM/ppsspp.ini",
+        )
+        assertEquals(found[0], ConfigDiscovery.pick(found, target, newestFirst = true))
+        assertEquals(found[1], ConfigDiscovery.pick(found, target))
+    }
+
     @Test fun pickPrefersKnownTailThenShallowest() {
         val found = listOf(
             "/sdcard/Android/data/org.ppsspp.ppsspp/files/other/ppsspp.ini",
