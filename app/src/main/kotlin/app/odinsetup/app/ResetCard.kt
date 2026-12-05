@@ -40,7 +40,12 @@ fun ResetCard(vm: AppViewModel, ui: AppUi) {
             { open = true }, enabled = !ui.resetting && !ui.running,
             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D), contentColor = Color.White),
         ) { Text("Tout annuler…") }
-        if (ui.resetting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        if (ui.resetting) {
+            val f = ui.resetProgress ?: 0f
+            Text("Annulation en cours… ${(f * 100).toInt()} %", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
+            LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
+            ui.resetItem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        }
         ui.resetLog.forEach { l ->
             Text(l.text, color = if (l.error) Color(0xFFFF6B6B) else if (l.text.startsWith("▶")) Color.White else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall)
         }

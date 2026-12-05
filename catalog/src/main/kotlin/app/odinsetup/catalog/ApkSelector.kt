@@ -47,6 +47,10 @@ object ApkSelector {
         val release = c.filterNot { it.name.contains("debug", ignoreCase = true) }
         if (release.isNotEmpty()) c = release
 
+        // Certaines versions joignent un APK annexe (ex. AnTuTu chez DroidDeck) : on ne le prend jamais en premier.
+        val noExtras = c.filterNot { Regex("antutu|benchmark", RegexOption.IGNORE_CASE).containsMatchIn(it.name) }
+        if (noExtras.isNotEmpty()) c = noExtras
+
         return c.getOrNull(preferredIndex) ?: c.firstOrNull()
     }
 }

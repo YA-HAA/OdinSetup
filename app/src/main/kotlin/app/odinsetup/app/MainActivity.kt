@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val tabs = listOf("Émulateurs", "Optimisation", "Réglages")
+private val tabs = listOf("Émulateurs", "Mes applis", "Optimisation", "Réglages")
 
 /** L'installateur occupe tout l'écran ; les outils (anciens onglets) s'ouvrent à part. */
 @Composable
@@ -77,7 +77,8 @@ private fun Root() {
         }
         when (tab) {
             0 -> CatalogScreen()
-            1 -> BoosterScreen()
+            1 -> AppsScreen()
+            2 -> BoosterScreen()
             else -> SettingsScreen()
         }
     }

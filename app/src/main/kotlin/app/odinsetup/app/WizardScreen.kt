@@ -466,6 +466,8 @@ private fun SummaryStep(vm: AppViewModel, ui: AppUi) {
 private fun RunStep(vm: AppViewModel, ui: AppUi) {
     val ctx = LocalContext.current
     var showLog by remember { mutableStateOf(false) }
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(ui.running) { view.keepScreenOn = ui.running; onDispose { view.keepScreenOn = false } }
     if (ui.installBlocked != null) AlertDialog(
         onDismissRequest = {},
         title = { Text("Installation silencieuse bloquée") },
@@ -488,6 +490,12 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
     )
     val pct = (ui.progress * 100).toInt()
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (ui.running && !ui.dryRun) item {
+            Section("⏳ Patiente, ne touche à rien") {
+                Text("L'écran reste allumé et les applis s'installent une par une. Ne quitte pas Odin Setup et ne ferme rien.", style = MaterialTheme.typography.bodyMedium)
+                Text("Si Android affiche « Installer via USB ? » ou « Installer quand même » (Play Protect), touche « Installer » : une seule fois par appli.", color = Color(0xFFFFB74D), style = MaterialTheme.typography.bodySmall)
+            }
+        }
         item {
             Section(if (ui.running) "Installation en cours… $pct %" else if (ui.setupDone) "Installation terminée ($pct %)" else "Prêt") {
                 LinearProgressIndicator(progress = { ui.progress }, modifier = Modifier.fillMaxWidth().height(10.dp))
