@@ -33,6 +33,7 @@ import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
 import app.odinsetup.autosetup.GamingImporter
 import app.odinsetup.autosetup.LanFetcher
+import app.odinsetup.autosetup.UrlRestorer
 import app.odinsetup.autosetup.DiagnosticsCollector
 import app.odinsetup.autosetup.DiagApp
 import app.odinsetup.autosetup.PlannedMove
@@ -707,6 +708,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (copied > 0 || _ui.value.importLog.any { it.text.contains("déjà en place") }) importGaming(grantPermissions, keepLog = true)
         }
     }
+
+    /** Restaure sa propre sauvegarde (.zip hébergée par l'utilisateur), puis lance l'import. Le mot de passe n'est jamais enregistré. */
+    fun restoreFromUrl(url: String, user: String, password: String, grantPermissions: Boolean) {
+        if (_ui.value.importRunning || job?.isActive == true || !requireReady()) return
+        prefs.restoreUrl = url.trim()
+        _ui.update { it.copy(importRunning = true, importLog = emptyList(), importProgress = 0f, importItem = null) }
+        viewModelScope.launch {
+            var ok = false
+            try {
+                val ctx = getApplication<Application>()
+                ok = UrlRestorer(shizuku, File(ctx.cacheDir, "restore")).restore(
+                    url, user, password, _ui.value.gamingRoot,
+                    onProgress = { f, item -> _ui.update { it.copy(importProgress = f, importItem = item) } },
+                ) { t, e -> _ui.update { it.copy(importLog = it.importLog + LogLine(t, e)) } }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(importLog = it.importLog + LogLine("Erreur : ${e.message}", true)) }
+            } finally {
+                _ui.update { it.copy(importRunning = false, importProgress = null, importItem = null) }
+            }
+            if (ok) importGaming(grantPermissions, keepLog = true)
+        }
+    }
+
+    val restoreUrl: String get() = prefs.restoreUrl
 
     fun importGaming(grantPermissions: Boolean, keepLog: Boolean = false) {
         if (_ui.value.importRunning || job?.isActive == true || !requireReady()) return

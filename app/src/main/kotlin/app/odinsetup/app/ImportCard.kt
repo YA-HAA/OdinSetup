@@ -29,6 +29,9 @@ fun ImportCard(vm: AppViewModel, ui: AppUi) {
     var perms by remember { mutableStateOf(true) }
     var host by remember { mutableStateOf(vm.lanHost) }
     var code by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf(vm.restoreUrl) }
+    var user by remember { mutableStateOf("") }
+    var pass by remember { mutableStateOf("") }
     val busy = ui.importRunning || ui.running || ui.resetting || ui.reapplyRunning
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Mon dossier Gaming", style = MaterialTheme.typography.titleMedium)
@@ -47,6 +50,18 @@ fun ImportCard(vm: AppViewModel, ui: AppUi) {
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
         )
         Button({ vm.fetchFromPc(host, code, perms) }, enabled = !busy && host.isNotBlank() && code.length == 6) { Text("Récupérer depuis mon PC et importer") }
+        Text("Restaurer depuis mon lien", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Mets une seule fois ta sauvegarde Gaming en .zip chez toi (Nextcloud/WebDAV, serveur perso, NAS…), puis colle le lien direct ici : tout est téléchargé, rangé et importé sans rien écraser. L'appli ne fournit et ne cherche aucun BIOS, clé ni firmware. Identifiant et mot de passe sont facultatifs et jamais enregistrés.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(url, { url = it }, label = { Text("Lien direct vers le .zip (https)") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(user, { user = it }, label = { Text("Identifiant (facultatif)") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            pass, { pass = it }, label = { Text("Mot de passe (facultatif)") }, singleLine = true, enabled = !busy,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+        )
+        Button({ vm.restoreFromUrl(url, user, pass, perms) }, enabled = !busy && url.isNotBlank()) { Text("Restaurer depuis mon lien et importer") }
         Text("Ou copie le dossier par USB, puis :", style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(perms, { perms = it }, enabled = !busy)
