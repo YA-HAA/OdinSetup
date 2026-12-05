@@ -300,10 +300,13 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
             if (pkg == null) { out += InjectLine(t.name, true, "non installé, ignoré"); continue }
 
             var found: String? = t.candidates.firstOrNull { exists(it) }
+            var auto = false
+            if (found == null) { found = discover(t); auto = found != null }
             // On ne lance l'appli que si on ne sait pas créer sa config nous-mêmes (sinon tous les émulateurs s'ouvriraient).
             if (found == null && !dryRun && t.createAt == null) {
                 launchOnce(pkg) // démarre brièvement l'appli pour qu'elle crée ses dossiers
-                found = t.candidates.firstOrNull { exists(it) }
+                found = t.candidates.firstOrNull { exists(it) } ?: discover(t)
+                auto = found != null && found !in t.candidates
             }
             val target: String
             val text: String
