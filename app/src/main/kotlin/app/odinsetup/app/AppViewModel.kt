@@ -117,6 +117,8 @@ data class AppUi(
     val romReport: List<LogLine> = emptyList(),
     val resetLog: List<LogLine> = emptyList(),
     val resetProgress: Float? = null,
+    val reapplyRunning: Boolean = false,
+    val reapplyLog: List<LogLine> = emptyList(),
     val diagRunning: Boolean = false,
     val diagProgress: Float? = null,
     val diagItem: String? = null,
@@ -650,6 +652,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsSel = emptySet()) }
                 loadEmulators()
+            }
+        }
+    }
+
+    // --- Réappliquer les configs (après le premier lancement des émulateurs) -----------------------
+    fun reapplyConfigs() {
+        if (_ui.value.reapplyRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(reapplyRunning = true, reapplyLog = emptyList()) }
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val folders = refreshDestFolders()
+                val s = _ui.value
+                val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = folders)
+                val lines = ConfigInjector(shizuku, File(ctx.cacheDir, "inject"), journal)
+                    .applyProfile(profile, { versionOf(listOf(it)) != null }, s.applyUnverified, dryRun = false)
+                    .filter { !it.message.startsWith("non installé") }
+                _ui.update { it.copy(reapplyLog = lines.map { l -> LogLine("${l.target} : ${l.message}", !l.ok) }.ifEmpty { listOf(LogLine("Aucun émulateur à configurer.", false)) }) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(reapplyLog = listOf(LogLine("Erreur : ${e.message}", true))) }
+            } finally {
+                _ui.update { it.copy(reapplyRunning = false) }
             }
         }
     }
