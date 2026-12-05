@@ -270,7 +270,7 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
         val roots = ConfigDiscovery.searchRoots(t, t.packages)
         val names = ConfigDiscovery.fileNames(t)
         if (roots.isEmpty() || names.isEmpty()) return null
-        val nameExpr = names.joinToString(" -o ") { "-name ${Cmd.quote(it)}" }
+        val nameExpr = names.joinToString(" -o ") { "-name '$it'" } // noms déjà validés (lettres, chiffres, . _ -)
         val r = shell.exec("find ${roots.joinToString(" ") { Cmd.quote(it) }} -maxdepth 7 -type f \\( $nameExpr \\) 2>/dev/null")
         return ConfigDiscovery.pick(r.output.lines(), t)
     }
