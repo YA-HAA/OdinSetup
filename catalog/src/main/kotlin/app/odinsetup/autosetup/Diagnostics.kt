@@ -138,6 +138,26 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
             tick(app.name)
         }
 
+        // Eden : clés et firmware (noms et tailles seulement, jamais les valeurs)
+        val edenPkg = "dev.eden.eden_emulator"
+        if (sh("ls -d $D/$edenPkg 2>/dev/null").isNotBlank()) {
+            h("EDEN : CLÉS ET FIRMWARE")
+            val keys = "$D/$edenPkg/files/keys"
+            for (f in lines("ls -l ${Cmd.quote(keys)} 2>&1")) out.appendLine("  $f")
+            val prod = "$keys/prod.keys"
+            out.appendLine("prod.keys : " + sh("wc -c < ${Cmd.quote(prod)} 2>&1") + " octets, " + sh("wc -l < ${Cmd.quote(prod)} 2>&1") + " lignes, fins de ligne CRLF : " + sh("grep -c \"\\r\" ${Cmd.quote(prod)} 2>&1"))
+            out.appendLine("master_key présentes : " + sh("grep -o '^master_key_[0-9a-fA-F]*' ${Cmd.quote(prod)} 2>/dev/null | sed 's/master_key_//' | tr '\\n' ' '").ifBlank { "aucune" })
+            out.appendLine("noms de clés : header_key " + sh("grep -c '^header_key' ${Cmd.quote(prod)} 2>/dev/null") +
+                " · titlekek " + sh("grep -c '^titlekek_' ${Cmd.quote(prod)} 2>/dev/null") +
+                " · key_area_key " + sh("grep -c '^key_area_key_' ${Cmd.quote(prod)} 2>/dev/null") +
+                " · aes_kek_generation_source " + sh("grep -c '^aes_kek_generation_source' ${Cmd.quote(prod)} 2>/dev/null"))
+            out.appendLine("title.keys : " + sh("wc -c < ${Cmd.quote("$keys/title.keys")} 2>&1") + " octets")
+            val reg = "$D/$edenPkg/files/nand/system/Contents/registered"
+            out.appendLine("firmware (registered) : " + sh("ls ${Cmd.quote(reg)} 2>/dev/null | wc -l") + " fichiers, " + sh("ls ${Cmd.quote(reg)} 2>/dev/null | grep -c '\\.cnmt\\.nca'") + " .cnmt.nca")
+            out.appendLine("journal d'Eden (lignes sur les clés / le firmware) :")
+            for (l in lines("grep -iE 'key|firmware|derive|missing|decrypt' ${Cmd.quote("$D/$edenPkg/files/log/eden_log.txt")} 2>/dev/null | tail -15 | cut -c1-200 | sed -E 's/[0-9a-fA-F]{32,}/(hex masqué)/g'")) out.appendLine("  $l")
+        }
+
         h("JOURNAL")
         out.appendLine(footer)
         onProgress(1f, "Terminé")
