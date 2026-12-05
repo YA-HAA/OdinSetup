@@ -125,6 +125,10 @@ data class AppUi(
     val importLog: List<LogLine> = emptyList(),
     val reapplyRunning: Boolean = false,
     val reapplyLog: List<LogLine> = emptyList(),
+    val firstLaunchRunning: Boolean = false,
+    val firstLaunchItem: String? = null,
+    /** Émulateur ouvert qui attend que l'utilisateur ait choisi ses dossiers. */
+    val firstLaunchWait: String? = null,
     val diagRunning: Boolean = false,
     val diagProgress: Float? = null,
     val diagItem: String? = null,
@@ -721,6 +725,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { File(getApplication<Application>().filesDir, "last_import.log").writeText(_ui.value.importLog.joinToString("\n") { (if (it.error) "[ERREUR] " else "") + it.text }) }
                 reapplyConfigs() // les émulateurs pointent vers le dossier BIOS
             }
+        }
+    }
+
+    // --- Premier lancement guidé ----------------------------------------------------------------------
+    private var firstLaunchGate: CompletableDeferred<Unit>? = null
+
+    fun firstLaunchContinue() { firstLaunchGate?.complete(Unit) }
+
+    /** Ouvre RetroArch, Flycast et Eden quelques secondes (ils créent leur config seuls), puis PPSSPP et Azahar un par un (choix de dossier à faire), puis réapplique. */
+    fun firstLaunchAll() {
+        if (_ui.value.firstLaunchRunning || _ui.value.reapplyRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(firstLaunchRunning = true, firstLaunchItem = null, firstLaunchWait = null) }
+        viewModelScope.launch {
+            try {
+                val auto = listOf("RetroArch" to listOf("com.retroarch.aarch64", "com.retroarch"), "Flycast" to listOf("com.flycast.emulator"), "Eden" to listOf("dev.eden.eden_emulator"))
+                val manual = listOf("PPSSPP" to listOf("org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"), "Azahar" to listOf("org.azahar_emu.azahar"))
+                val back = "monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1"
+                for ((name, pk) in auto) {
+                    val pkg = pk.firstOrNull { versionOf(listOf(it)) != null } ?: continue
+                    _ui.update { it.copy(firstLaunchItem = "Ouverture de $name…") }
+                    shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+                    delay(7000)
+                    shizuku.exec("am force-stop $pkg")
+                    shizuku.exec(back)
+                    delay(800)
+                }
+                for ((name, pk) in manual) {
+                    val pkg = pk.firstOrNull { versionOf(listOf(it)) != null } ?: continue
+                    _ui.update { it.copy(firstLaunchItem = "$name est ouvert", firstLaunchWait = name) }
+                    val gate = CompletableDeferred<Unit>().also { firstLaunchGate = it }
+                    shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+                    gate.await()
+                    shizuku.exec("am force-stop $pkg")
+                    _ui.update { it.copy(firstLaunchWait = null) }
+                    shizuku.exec(back)
+                    delay(800)
+                }
+            } finally {
+                firstLaunchGate = null
+                _ui.update { it.copy(firstLaunchRunning = false, firstLaunchItem = null, firstLaunchWait = null) }
+            }
+            reapplyConfigs()
         }
     }
 
