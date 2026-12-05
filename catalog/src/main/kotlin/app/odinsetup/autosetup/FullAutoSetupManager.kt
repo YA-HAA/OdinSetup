@@ -151,6 +151,15 @@ class FullAutoSetupManager(
         if (Cmd.validPackage(pkg)) shell.exec("am force-stop $pkg")
     }
 
+    /** Retire aussi les cartes de la liste des applis récentes (force-stop seul les laisse). Au mieux : la commande varie selon la version d'Android. */
+    private suspend fun clearRecents(pkgs: List<String>) {
+        val dump = shell.exec("dumpsys activity recents 2>/dev/null").output
+        val ids = Regex("""Task\{[^}]*#(\d+)[^}]*\}""").findAll(dump)
+            .filter { m -> pkgs.any { m.value.contains(it) } }
+            .map { it.groupValues[1] }.distinct().toList()
+        for (id in ids) shell.exec("cmd activity task remove $id 2>/dev/null || am task remove $id 2>/dev/null")
+    }
+
     private data class Pending(val entry: CatalogEntry, val apk: File, val pkg: String, val wasInstalled: Boolean, val version: String)
 
     fun run(o: SetupOptions): Flow<SetupEvent> = flow {
@@ -313,6 +322,7 @@ class FullAutoSetupManager(
         // On ferme tout ce qui a pu s'ouvrir (installateur « Ouvrir », premier lancement) et on revient sur Odin Setup.
         if (!o.dryRun && pending.isNotEmpty()) {
             pending.forEach { closeApp(it.pkg) }
+            clearRecents(pending.map { it.pkg })
             shell.exec("monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1")
             log("Émulateurs fermés en arrière-plan.")
         }
