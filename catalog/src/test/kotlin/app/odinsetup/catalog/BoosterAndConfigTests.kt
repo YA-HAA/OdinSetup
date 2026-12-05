@@ -117,9 +117,50 @@ class RomOrganizerTest {
         assertFalse(RomOrganizer.isBios("/x/game.bin"))
     }
 
+    @Test fun folderHints() {
+        assertEquals("gba", RomOrganizer.folderHint("/storage/emulated/0/Documents/GBA roms/Pokemon.zip"))
+        assertEquals("snes", RomOrganizer.folderHint("/storage/emulated/0/Documents/Super Nintendo/Mario.zip"))
+        assertEquals("psx", RomOrganizer.folderHint("/sd/jeux/PS1/FF7.chd"))
+        assertNull(RomOrganizer.folderHint("/storage/emulated/0/Documents/Mario.zip"))
+        assertNull(RomOrganizer.folderHint("/storage/emulated/0/Download/x.zip"))
+    }
+
+    @Test fun zipHeaderIsRead() {
+        val name = "Pokemon - Emerald (France).gba".toByteArray()
+        val head = ByteArray(30 + name.size)
+        head[0] = 0x50; head[1] = 0x4b; head[2] = 0x03; head[3] = 0x04
+        head[26] = name.size.toByte()
+        name.copyInto(head, 30)
+        assertEquals("Pokemon - Emerald (France).gba", RomOrganizer.firstZipEntry(head))
+        assertEquals("gba", RomOrganizer.classifyZipContent(RomOrganizer.firstZipEntry(head)).first)
+        assertEquals("arcade", RomOrganizer.classifyZipContent("sf2_30a.11e").first)
+        assertNull(RomOrganizer.firstZipEntry(ByteArray(40)))
+    }
+
+    @Test fun quotingHandlesRealRomNames() {
+        assertEquals("'/a/Don'\\''t (USA) [!].gba'", Cmd.quote("/a/Don't (USA) [!].gba"))
+        assertTrue(Cmd.validPath("/storage/1234-ABCD/ROMs/Zelda & Link (E).zip"))
+    }
+
+    @Test fun movesFollowChoicesAndCompanions() {
+        val o = RomOrganizer(FakeShell(), "/r", "/b")
+        val plan = app.odinsetup.autosetup.RomPlan(listOf(
+            app.odinsetup.autosetup.RomCandidate("/d/a.gba", "gba", ""),
+            app.odinsetup.autosetup.RomCandidate("/d/ff7.cue", null, ""),
+            app.odinsetup.autosetup.RomCandidate("/d/ff7 (Track 1).bin", null, "", companionOf = "/d/ff7.cue"),
+            app.odinsetup.autosetup.RomCandidate("/d/x.zip", null, ""),
+            app.odinsetup.autosetup.RomCandidate("/d/scph1001.bin", null, "", isBios = true),
+        ), "/r", "/b")
+        val m = o.moves(plan, mapOf("/d/a.gba" to "gba", "/d/ff7.cue" to "psx", "/d/x.zip" to null))
+        assertEquals(
+            listOf("/r/gba/a.gba", "/r/psx/ff7.cue", "/r/psx/ff7 (Track 1).bin", "/b/scph1001.bin"),
+            m.map { it.to },
+        )
+    }
+
     @Test fun executeRefusesWithoutConfirmation() = runBlocking {
         val o = RomOrganizer(FakeShell())
-        val failed = runCatching { o.execute(app.odinsetup.autosetup.RomPlan(emptyList(), emptyList(), emptyList()), confirmed = false) }
+        val failed = runCatching { o.execute(emptyList(), confirmed = false) }
         assertTrue(failed.isFailure)
     }
 }

@@ -46,7 +46,7 @@ import app.odinsetup.autosetup.ShaderChoice
 import coil.compose.SubcomposeAsyncImage
 
 @Composable
-private fun <T> Choice(title: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+internal fun <T> Choice(title: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         options.chunked(2).forEach { rowOpts ->
@@ -77,7 +77,7 @@ fun DeviceIllustration(profileId: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun DeviceCard(ui: AppUi, onClick: () -> Unit) {
+internal fun DeviceCard(ui: AppUi, onClick: () -> Unit) {
     val ctx = LocalContext.current
     val repo = remember { DeviceProfileRepository(ctx) }
     val p = ui.active
@@ -104,111 +104,5 @@ private fun DeviceCard(ui: AppUi, onClick: () -> Unit) {
             )
             Text(if (ui.manualProfileId != null) "Profil choisi à la main · toucher pour changer" else "Profil détecté · toucher pour changer", style = MaterialTheme.typography.labelSmall)
         }
-    }
-}
-
-@Composable
-fun HomeScreen(vm: AppViewModel = viewModel()) {
-    val ui by vm.ui.collectAsState()
-    var picker by remember { mutableStateOf(false) }
-
-    LazyColumn(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { DeviceCard(ui) { picker = true } }
-        item { ShizukuSetupCard(vm, ui, compact = true) }
-
-        item {
-            Choice("Contrôles", ControlMode.entries, ui.controlMode, { it.label }, vm::setControlMode)
-            Text(
-                if (ui.touchOverlays) "Les boutons tactiles des émulateurs resteront affichés." else "Les boutons tactiles seront masqués (input_overlay_enable = false).",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        item { Choice("Ratio rétro", AspectChoice.entries, ui.aspect, { it.label }, vm::setAspect) }
-        item { AspectPreview(ui.aspect) }
-        item { Choice("Bouton Valider", ConfirmButton.entries, ui.confirm, { it.label }, vm::setConfirm) }
-        item { ButtonsPreview(ui.confirm) }
-        item { Choice("Shader RetroArch par défaut", ShaderChoice.entries, ui.shader, { it.label }, vm::setShader) }
-        item { ShaderPreview(ui.shader) }
-        item { UpscalePreview(ui.upscale) }
-        item { Choice("Thème du menu RetroArch", MenuTheme.entries, ui.menuTheme, { it.label }, vm::setMenuTheme) }
-        item { ThemePreview(ui.menuTheme) }
-
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Switch(ui.dryRun, vm::setDryRun)
-                Text("Mode test : n'écrit rien, décrit seulement")
-            }
-        }
-        item {
-            Button(onClick = vm::runAutoSetup, enabled = !ui.running, modifier = Modifier.fillMaxWidth().height(64.dp)) {
-                Text("LANCER L'AUTO-SETUP COMPLET", style = MaterialTheme.typography.titleMedium)
-            }
-            if (ui.running) OutlinedButton(onClick = vm::cancelAutoSetup, modifier = Modifier.fillMaxWidth()) { Text("Arrêter") }
-        }
-        if (ui.running || ui.log.isNotEmpty()) {
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(ui.stepTitle, style = MaterialTheme.typography.titleSmall)
-                    LinearProgressIndicator(progress = { ui.progress }, modifier = Modifier.fillMaxWidth())
-                }
-            }
-            items(ui.log) { l -> Text(l.text, color = if (l.error) Color(0xFFFF6B6B) else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall) }
-        }
-        ui.message?.let { m -> item { Text(m, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6EA8FF)) } }
-        if (ui.log.isNotEmpty()) item {
-            val ctx = LocalContext.current
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({
-                    (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                        .setPrimaryClip(android.content.ClipData.newPlainText("Journal Odin Setup", vm.logText()))
-                    android.widget.Toast.makeText(ctx, "Journal copié", android.widget.Toast.LENGTH_SHORT).show()
-                }) { Text("Copier le journal") }
-                OutlinedButton({
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(android.content.Intent.EXTRA_TEXT, vm.logText())
-                    ctx.startActivity(android.content.Intent.createChooser(send, "Partager le journal"))
-                }) { Text("Partager") }
-            }
-        }
-        item { OutlinedButton(onClick = vm::undoRomMove, modifier = Modifier.fillMaxWidth()) { Text("Annuler le dernier tri de ROMs") } }
-    }
-
-    if (picker) {
-        AlertDialog(
-            onDismissRequest = { picker = false },
-            confirmButton = { TextButton({ picker = false }) { Text("Fermer") } },
-            dismissButton = { TextButton({ vm.clearManualProfile(); picker = false }) { Text("Revenir à la détection auto") } },
-            title = { Text("Profil de l'appareil") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ui.profiles.forEach { p ->
-                        Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                .background(if (p.id == ui.active?.id) Color(0xFF22304A) else Color(0xFF1A1C22))
-                                .clickable { vm.pickProfile(p.id); picker = false }.padding(8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            DeviceIllustration(p.id, Modifier.size(56.dp))
-                            Column { Text(p.title, style = MaterialTheme.typography.titleSmall); Text(p.subtitle, style = MaterialTheme.typography.bodySmall) }
-                        }
-                    }
-                }
-            },
-        )
-    }
-
-    ui.romPlan?.let { plan ->
-        AlertDialog(
-            onDismissRequest = vm::dismissRomPlan,
-            title = { Text("Plan de tri des ROMs") },
-            text = {
-                LazyColumn(Modifier.height(320.dp)) {
-                    item { Text("${plan.moves.size} ROM(s), ${plan.biosMoves.size} BIOS. Rien n'est écrasé ni supprimé ; ${plan.ambiguous.size} fichier(s) ambigus (.iso, .bin, .cue, .chd, .img) restent en place.", style = MaterialTheme.typography.bodySmall) }
-                    items(plan.moves + plan.biosMoves) { m -> Text("${m.from.substringAfterLast('/')}  →  ${m.to.substringBeforeLast('/').substringAfterLast('/')}", style = MaterialTheme.typography.bodySmall) }
-                }
-            },
-            confirmButton = { TextButton(vm::confirmRomMove) { Text("Déplacer") } },
-            dismissButton = { TextButton(vm::dismissRomPlan) { Text("Ne rien déplacer") } },
-        )
     }
 }

@@ -20,6 +20,14 @@ import app.odinsetup.autosetup.ShizukuApkInstaller
 import app.odinsetup.autosetup.TurnipFetcher
 import app.odinsetup.autosetup.UpscaleLevel
 import app.odinsetup.booster.Booster
+import app.odinsetup.booster.BoostOptions
+import app.odinsetup.catalog.ConsoleGroup
+import app.odinsetup.catalog.ConsoleMap
+import app.odinsetup.catalog.InstallResult
+import app.odinsetup.catalog.SessionInstaller
+import app.odinsetup.autosetup.ApkInstaller
+import app.odinsetup.autosetup.FallbackApkInstaller
+import app.odinsetup.autosetup.PlannedMove
 import app.odinsetup.booster.DebloatCatalog
 import app.odinsetup.booster.FileBackupStore
 import app.odinsetup.booster.ShizukuShell
@@ -61,7 +69,22 @@ data class AppUi(
     val stepTitle: String = "",
     val progress: Float = 0f,
     val log: List<LogLine> = emptyList(),
+    // --- Assistant ---
+    val step: Int = 0,
+    val emulators: List<EmuChoice> = emptyList(),
+    val selectedEmus: Set<String> = emptySet(),
+    val volumes: List<StorageChoice> = emptyList(),
+    val storageBase: String = "/storage/emulated/0",
+    val scanRoots: List<String> = listOf("/storage/emulated/0/Download", "/storage/emulated/0/Documents"),
+    val boost: BoostOptions = BoostOptions(),
+    val installCores: Boolean = true,
+    val useTurnip: Boolean = true,
+    val setupDone: Boolean = false,
+    // --- ROMs ---
     val romPlan: RomPlan? = null,
+    val romChoices: Map<String, String?> = emptyMap(),
+    val romBusy: String? = null,
+    val romReport: List<LogLine> = emptyList(),
     val boosterLines: List<LogLine> = emptyList(),
     val message: String? = null,
 ) {
@@ -71,7 +94,11 @@ data class AppUi(
     val upscale: UpscaleLevel get() = if (active?.upscale == "low") UpscaleLevel.LOW else UpscaleLevel.HIGH
     val choices: SetupChoices
         get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme)
+    val romsRoot: String get() = "$storageBase/ROMs"
+    val biosRoot: String get() = "$storageBase/BIOS"
 }
+
+data class EmuChoice(val id: String, val name: String, val group: ConsoleGroup, val installedVersion: String?, val recommended: Boolean)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
@@ -113,7 +140,39 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         refreshShizuku()
+        viewModelScope.launch { loadEmulators() }
+        refreshVolumes()
     }
+
+    private fun versionOf(pkgs: List<String>): String? = pkgs.firstNotNullOfOrNull { p ->
+        runCatching { @Suppress("DEPRECATION") getApplication<Application>().packageManager.getPackageInfo(p, 0).versionName ?: "?" }.getOrNull()
+    }
+
+    private suspend fun loadEmulators() {
+        val entries = catalogRepo.load().entries.filter { it.installable }
+        val preset = ConsoleMap.odinPortalPreset.toSet()
+        val list = entries
+            .filter { it.group != ConsoleGroup.STREAMING && it.group != ConsoleGroup.FRONTEND || it.id in preset }
+            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset) }
+            .sortedWith(compareBy({ it.group.ordinal }, { !it.recommended }, { it.name.lowercase() }))
+        _ui.update { s -> s.copy(emulators = list, selectedEmus = if (s.selectedEmus.isEmpty()) list.filter { it.recommended }.map { it.id }.toSet() else s.selectedEmus) }
+    }
+
+    fun refreshVolumes() {
+        val v = StorageChoice.list(getApplication())
+        _ui.update { s -> s.copy(volumes = v, storageBase = if (v.any { it.base == s.storageBase }) s.storageBase else v.firstOrNull()?.base ?: s.storageBase) }
+    }
+
+    // --- Navigation de l'assistant ------------------------------------------------------------
+    fun goStep(i: Int) = _ui.update { it.copy(step = i.coerceIn(0, WizardSteps.LAST)) }
+    fun toggleEmu(id: String) = _ui.update { it.copy(selectedEmus = if (id in it.selectedEmus) it.selectedEmus - id else it.selectedEmus + id) }
+    fun selectEmus(ids: Collection<String>) = _ui.update { it.copy(selectedEmus = ids.toSet()) }
+    fun setStorageBase(b: String) = _ui.update { it.copy(storageBase = b) }
+    fun addScanRoot(path: String) = _ui.update { if (path in it.scanRoots) it else it.copy(scanRoots = it.scanRoots + path) }
+    fun removeScanRoot(path: String) = _ui.update { it.copy(scanRoots = it.scanRoots - path) }
+    fun setBoost(b: BoostOptions) = _ui.update { it.copy(boost = b) }
+    fun setInstallCores(v: Boolean) = _ui.update { it.copy(installCores = v) }
+    fun setUseTurnip(v: Boolean) = _ui.update { it.copy(useTurnip = v) }
 
     override fun onCleared() {
         Shizuku.removeRequestPermissionResultListener(permListener)
@@ -161,7 +220,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         prefs.manualProfileId = id
         _ui.update { s ->
             val p = s.profiles.firstOrNull { it.id == id }
-            s.copy(manualProfileId = id, allowDebloat = prefs.allowDebloat ?: (p?.allowDebloatDefault ?: false))
+            s.copy(manualProfileId = id, allowDebloat = prefs.allowDebloat ?: (p?.allowDebloatDefault ?: false), useTurnip = p?.useTurnip ?: true)
         }
     }
     fun clearManualProfile() {
@@ -213,7 +272,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val pkgs = catalogRepo.load().entries.flatMap { it.packageCandidates }.filter { p ->
             runCatching { @Suppress("DEPRECATION") getApplication<Application>().packageManager.getPackageInfo(p, 0) }.isSuccess
         }
-        lines(booster().applyBoost(pkgs))
+        lines(booster().applyBoost(pkgs, _ui.value.boost))
     }
     fun restoreOriginal() = launchBoost { lines(booster().restore()) }
     fun killRam() = launchBoost { lines(listOf(booster().killBackground())) }
@@ -223,7 +282,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun restoreConfigBackups() = launchBoost {
         val inj = ConfigInjector(shizuku, File(getApplication<Application>().cacheDir, "inject"))
-        inj.restoreBackups(ProfileBuilder.build(_ui.value.choices)).map { LogLine("${it.target} : ${it.message}", !it.ok) }
+        inj.restoreBackups(ProfileBuilder.build(_ui.value.choices, storageBase = _ui.value.storageBase)).map { LogLine("${it.target} : ${it.message}", !it.ok) }
     }
     val debloatItems get() = DebloatCatalog.items
 
@@ -231,7 +290,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun runAutoSetup() {
         if (job?.isActive == true || !requireReady()) return
         val s = _ui.value
-        _ui.update { it.copy(running = true, log = emptyList(), progress = 0f, romPlan = null, stepTitle = "Préparation…", message = null) }
+        _ui.update { it.copy(running = true, setupDone = false, log = emptyList(), progress = 0f, stepTitle = "Préparation…", message = null, step = WizardSteps.RUN) }
         job = viewModelScope.launch {
             try {
                 val ctx = getApplication<Application>()
@@ -243,10 +302,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     catalog = entries,
                     resolver = ReleaseResolver(http, android.os.Build.SUPPORTED_ABIS.toList()),
                     downloader = downloader,
-                    installer = ShizukuApkInstaller(shizuku),
+                    installer = FallbackApkInstaller(
+                        ShizukuApkInstaller(shizuku),
+                        object : ApkInstaller { override suspend fun install(apk: File): InstallResult = SessionInstaller(ctx).install(apk) },
+                    ) { msg -> _ui.update { it.copy(log = it.log + LogLine("⚠ $msg", true)) } },
                     pm = ctx.packageManager,
                     injector = ConfigInjector(shizuku, work),
-                    romOrganizer = RomOrganizer(shizuku),
                     coreInstaller = RetroArchCoreInstaller(shizuku, downloader, work),
                     turnip = TurnipFetcher(http, downloader, shizuku),
                     packageNameOf = { ApkDownloader.packageNameOf(ctx.packageManager, it) },
@@ -254,15 +315,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val opts = SetupOptions(
                     dryRun = s.dryRun, applyUnverifiedKeys = s.applyUnverified, choices = s.choices,
                     allowDebloat = s.allowDebloat, refreshHz = s.active?.refreshHz ?: 120f,
-                    retroArchSharedCoresDir = s.sharedCoresDir, useTurnip = s.active?.useTurnip ?: true,
+                    retroArchSharedCoresDir = s.sharedCoresDir, useTurnip = s.useTurnip,
                     turnipRepo = prefs.turnipRepo, turnipNameRegex = prefs.turnipRegex,
+                    installPackages = s.emulators.filter { it.id in s.selectedEmus }.map { it.id },
+                    installRetroArchCores = s.installCores, boost = s.boost, storageBase = s.storageBase,
                 )
                 manager.run(opts).collect { ev ->
                     when (ev) {
                         is SetupEvent.StepStarted -> _ui.update { it.copy(stepTitle = "Étape ${ev.index}/${ev.total} : ${ev.title}", log = it.log + LogLine("▶ ${ev.title}", false)) }
                         is SetupEvent.Log -> _ui.update { it.copy(log = it.log + LogLine(ev.text, ev.error)) }
                         is SetupEvent.Progress -> _ui.update { it.copy(progress = ev.fraction) }
-                        is SetupEvent.RomPlanReady -> _ui.update { it.copy(romPlan = ev.plan) }
                         is SetupEvent.Finished -> _ui.update { it.copy(message = "Terminé : ${ev.okSteps} étape(s) OK, ${ev.failedSteps} avec erreur(s).") }
                     }
                 }
@@ -271,27 +333,65 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _ui.update { it.copy(log = it.log + LogLine("Erreur : ${e.message}", true)) }
             } finally {
-                _ui.update { it.copy(running = false) }
+                _ui.update { it.copy(running = false, setupDone = true) }
+                loadEmulators()
             }
         }
     }
 
     fun cancelAutoSetup() { job?.cancel() }
 
-    fun confirmRomMove() {
-        val plan = _ui.value.romPlan ?: return
-        if (!requireReady()) return
+    // --- ROMs ---------------------------------------------------------------------------------
+    private fun organizer(s: AppUi = _ui.value) = RomOrganizer(shizuku, s.romsRoot, s.biosRoot)
+
+    fun scanRoms() {
+        if (!requireReady() || _ui.value.romBusy != null) return
+        val s = _ui.value
+        _ui.update { it.copy(romBusy = "Recherche…", romPlan = null, romReport = emptyList()) }
         viewModelScope.launch {
-            val rep = RomOrganizer(shizuku).execute(plan, confirmed = true)
-            _ui.update { it.copy(romPlan = null, log = it.log + rep.map { r -> LogLine(r, r.startsWith("échec")) }) }
+            try {
+                val plan = organizer(s).plan(s.scanRoots) { msg -> _ui.update { it.copy(romBusy = msg) } }
+                val choices = plan.items.filter { !it.isBios && it.companionOf == null }.associate { it.path to it.system }
+                _ui.update { it.copy(romPlan = plan, romChoices = choices) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(romReport = listOf(LogLine("Analyse impossible : ${e.message}", true))) }
+            } finally {
+                _ui.update { it.copy(romBusy = null) }
+            }
         }
     }
-    fun dismissRomPlan() = _ui.update { it.copy(romPlan = null, log = it.log + LogLine("Tri des ROMs : rien déplacé.", false)) }
+
+    fun setRomChoice(path: String, system: String?) = _ui.update { it.copy(romChoices = it.romChoices + (path to system)) }
+
+    fun pendingMoves(): List<PlannedMove> {
+        val s = _ui.value
+        val plan = s.romPlan ?: return emptyList()
+        return organizer(s).moves(plan, s.romChoices)
+    }
+
+    fun confirmRomMove() {
+        val s = _ui.value
+        if (s.romPlan == null || !requireReady() || s.romBusy != null) return
+        val moves = pendingMoves()
+        viewModelScope.launch {
+            try {
+                val rep = organizer(s).execute(moves, confirmed = true) { i, n -> _ui.update { it.copy(romBusy = "Déplacement $i / $n…") } }
+                _ui.update { it.copy(romPlan = null, romReport = rep.map { r -> LogLine(r, r.startsWith("échec")) }) }
+            } finally {
+                _ui.update { it.copy(romBusy = null) }
+            }
+        }
+    }
+
+    fun dismissRomPlan() = _ui.update { it.copy(romPlan = null, romReport = listOf(LogLine("Tri des ROMs : rien déplacé.", false))) }
+
     fun undoRomMove() {
         if (!requireReady()) return
         viewModelScope.launch {
-            val rep = RomOrganizer(shizuku).undo()
-            _ui.update { it.copy(log = it.log + rep.map { r -> LogLine(r, r.startsWith("échec")) }.ifEmpty { listOf(LogLine("Rien à annuler.", false)) }) }
+            val rep = organizer().undo()
+            _ui.update { it.copy(romReport = rep.map { r -> LogLine(r, r.startsWith("échec")) }.ifEmpty { listOf(LogLine("Rien à annuler.", false)) }) }
         }
     }
 }

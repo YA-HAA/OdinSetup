@@ -32,7 +32,19 @@ object ProfileBuilder {
         "Flycast|rend.Resolution" to "720",
     )
 
-    fun build(c: SetupChoices, base: List<ConfigTarget> = ConfigProfiles.odin2Portal): List<ConfigTarget> =
+    /** Remplace /storage/emulated/0/ROMs et /BIOS par le stockage choisi (ex. carte microSD). */
+    fun remap(value: String, storageBase: String): String {
+        if (storageBase == "/storage/emulated/0") return value
+        return value.replace(ConfigProfiles.ROMS, "$storageBase/ROMs").replace(ConfigProfiles.BIOS, "$storageBase/BIOS")
+    }
+
+    fun build(
+        c: SetupChoices,
+        base: List<ConfigTarget> = ConfigProfiles.odin2Portal,
+        storageBase: String = "/storage/emulated/0",
+    ): List<ConfigTarget> = buildRaw(c, base).map { t -> t.copy(edits = t.edits.map { it.copy(value = remap(it.value, storageBase)) }) }
+
+    private fun buildRaw(c: SetupChoices, base: List<ConfigTarget>): List<ConfigTarget> =
         base.map { t ->
             val id = t.name.substringBefore(' ')
             var edits = t.edits.map { e ->
