@@ -905,8 +905,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(biosChecking = true) }
         viewModelScope.launch {
             val root = _ui.value.biosRoot
+            // Les BIOS sont rangés par émulateur (Gaming/Flycast/bios…) : on regarde tout Gaming, pas seulement BIOS.
+            val base = root.trimEnd('/').substringBeforeLast('/', root).takeIf { it.length > "/storage/emulated/0".length && Cmd.validPath(it) } ?: root
             val names = if (Cmd.validPath(root))
-                shizuku.exec("find ${Cmd.quote(root)} -maxdepth 3 -type f 2>/dev/null | sed 's|.*/||'").output.lines() else emptyList()
+                shizuku.exec("find ${Cmd.quote(base)} -maxdepth 4 -type f -not -ipath '*/roms/*' 2>/dev/null | sed 's|.*/||'").output.lines() else emptyList()
             _ui.update { it.copy(biosChecking = false, biosStatus = BiosCheck.status(names)) }
         }
     }

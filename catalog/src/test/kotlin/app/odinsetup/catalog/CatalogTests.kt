@@ -98,6 +98,10 @@ class VersionsTest {
         assertEquals(UpdateState.UPDATE_AVAILABLE, Versions.state("1.2.3", "1.10.0"))
         assertEquals(UpdateState.UP_TO_DATE, Versions.state("2.0", "1.9"))
         assertEquals(UpdateState.DIFFERENT_UNKNOWN_ORDER, Versions.state("abc", "def"))
+        assertEquals(UpdateState.UP_TO_DATE, Versions.state("2.0.1 GH", "2.0.1"))
+        assertEquals(UpdateState.UP_TO_DATE, Versions.state("1.22.2_GIT", "1.22.2"))
+        assertEquals(UpdateState.UP_TO_DATE, Versions.state("0.5.2", "CEMU Android v0.5.2: Graphic Packs Custom Root Fix"))
+        assertEquals(UpdateState.DIFFERENT_UNKNOWN_ORDER, Versions.state("0.2.1", "4527"))
     }
 }
 

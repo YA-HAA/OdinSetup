@@ -36,12 +36,15 @@ object Versions {
         val na = rawA.filterNotNull()
         val nb = rawB.filterNotNull()
         if (na.isEmpty() || nb.isEmpty()) return null
+        // « 0.2.1 » (versionName) face à « 4527 » (numéro de build) : formats incomparables
+        if ((na.size >= 2) != (nb.size >= 2)) return null
         for (i in 0 until maxOf(na.size, nb.size)) {
             val x = na.getOrElse(i) { 0 }
             val y = nb.getOrElse(i) { 0 }
             if (x != y) return x.compareTo(y)
         }
-        return if (normalize(a).equals(normalize(b), ignoreCase = true)) 0 else null
+        // mêmes chiffres, texte différent (« 2.0.1 GH », « 1.22.2_GIT », titre de release) : même version
+        return if (na.size >= 2 || normalize(a).equals(normalize(b), ignoreCase = true)) 0 else null
     }
 
     /**
