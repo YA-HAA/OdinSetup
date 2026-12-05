@@ -28,6 +28,7 @@ import app.odinsetup.catalog.SessionInstaller
 import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
 import app.odinsetup.autosetup.PlannedMove
+import app.odinsetup.autosetup.DetectedRomFolder
 import app.odinsetup.booster.DebloatCatalog
 import app.odinsetup.booster.FileBackupStore
 import app.odinsetup.booster.ShizukuShell
@@ -75,7 +76,12 @@ data class AppUi(
     val selectedEmus: Set<String> = emptySet(),
     val volumes: List<StorageChoice> = emptyList(),
     val storageBase: String = "/storage/emulated/0",
+    /** Dossier ROMs choisi à la main (null = « ROMs » à la racine du stockage choisi). */
+    val romsRootOverride: String? = null,
     val scanRoots: List<String> = listOf("/storage/emulated/0/Download", "/storage/emulated/0/Documents"),
+    val detectedRomFolders: List<DetectedRomFolder> = emptyList(),
+    val detecting: Boolean = false,
+    val destFolders: Map<String, String> = emptyMap(),
     val boost: BoostOptions = BoostOptions(),
     val installCores: Boolean = true,
     val useTurnip: Boolean = true,
@@ -94,7 +100,7 @@ data class AppUi(
     val upscale: UpscaleLevel get() = if (active?.upscale == "low") UpscaleLevel.LOW else UpscaleLevel.HIGH
     val choices: SetupChoices
         get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme)
-    val romsRoot: String get() = "$storageBase/ROMs"
+    val romsRoot: String get() = romsRootOverride ?: "$storageBase/ROMs"
     val biosRoot: String get() = "$storageBase/BIOS"
 }
 
@@ -164,10 +170,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // --- Navigation de l'assistant ------------------------------------------------------------
-    fun goStep(i: Int) = _ui.update { it.copy(step = i.coerceIn(0, WizardSteps.LAST)) }
+    fun goStep(i: Int) {
+        val n = i.coerceIn(0, WizardSteps.LAST)
+        _ui.update { it.copy(step = n) }
+        if (n == WizardSteps.STORAGE && _ui.value.detectedRomFolders.isEmpty()) detectRomFolders()
+    }
     fun toggleEmu(id: String) = _ui.update { it.copy(selectedEmus = if (id in it.selectedEmus) it.selectedEmus - id else it.selectedEmus + id) }
     fun selectEmus(ids: Collection<String>) = _ui.update { it.copy(selectedEmus = ids.toSet()) }
-    fun setStorageBase(b: String) = _ui.update { it.copy(storageBase = b) }
+    fun setStorageBase(b: String) = _ui.update { it.copy(storageBase = b, romsRootOverride = null) }
+
+    /** Destination = un dossier précis (existant ou choisi). Le stockage suit le volume de ce dossier. */
+    fun setRomsRoot(path: String) = _ui.update { s ->
+        val vol = s.volumes.filter { path.startsWith(it.base + "/") || path == it.base }.maxByOrNull { it.base.length }
+        s.copy(romsRootOverride = path, storageBase = vol?.base ?: s.storageBase)
+    }
+
+    /** « Garder mes ROMs où elles sont » : le dossier trouvé devient à la fois source et destination. */
+    fun keepInPlace(d: DetectedRomFolder) {
+        setRomsRoot(d.path)
+        _ui.update { it.copy(scanRoots = (it.scanRoots + d.path).distinct(), destFolders = d.systems) }
+    }
+
+    fun detectRomFolders() {
+        if (_ui.value.shizuku != ShizukuShell.State.READY || _ui.value.detecting) return
+        _ui.update { it.copy(detecting = true) }
+        viewModelScope.launch {
+            try {
+                val found = RomOrganizer(shizuku).detectRomFolders(_ui.value.volumes.map { it.base }.ifEmpty { listOf("/storage/emulated/0") })
+                _ui.update { s ->
+                    val auto = if (s.romsRootOverride == null && found.size == 1) found.first() else null
+                    s.copy(
+                        detectedRomFolders = found,
+                        scanRoots = (s.scanRoots + found.map { it.path }).distinct(),
+                    ).let { if (auto != null) it.copy(romsRootOverride = auto.path, destFolders = auto.systems) else it }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+            } finally {
+                _ui.update { it.copy(detecting = false) }
+            }
+        }
+    }
+
+    private suspend fun refreshDestFolders(): Map<String, String> {
+        val f = runCatching { organizer().existingFolders() }.getOrDefault(emptyMap())
+        _ui.update { it.copy(destFolders = f) }
+        return f
+    }
     fun addScanRoot(path: String) = _ui.update { if (path in it.scanRoots) it else it.copy(scanRoots = it.scanRoots + path) }
     fun removeScanRoot(path: String) = _ui.update { it.copy(scanRoots = it.scanRoots - path) }
     fun setBoost(b: BoostOptions) = _ui.update { it.copy(boost = b) }
@@ -282,7 +332,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun restoreConfigBackups() = launchBoost {
         val inj = ConfigInjector(shizuku, File(getApplication<Application>().cacheDir, "inject"))
-        inj.restoreBackups(ProfileBuilder.build(_ui.value.choices, storageBase = _ui.value.storageBase)).map { LogLine("${it.target} : ${it.message}", !it.ok) }
+        inj.restoreBackups(ProfileBuilder.build(_ui.value.choices, romsRoot = _ui.value.romsRoot, biosRoot = _ui.value.biosRoot, folderNames = _ui.value.destFolders)).map { LogLine("${it.target} : ${it.message}", !it.ok) }
     }
     val debloatItems get() = DebloatCatalog.items
 
@@ -294,6 +344,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         job = viewModelScope.launch {
             try {
                 val ctx = getApplication<Application>()
+                val folders = refreshDestFolders()
                 val entries = catalogRepo.load().entries
                 val work = File(ctx.cacheDir, "setup").apply { mkdirs() }
                 val manager = FullAutoSetupManager(
@@ -318,7 +369,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     retroArchSharedCoresDir = s.sharedCoresDir, useTurnip = s.useTurnip,
                     turnipRepo = prefs.turnipRepo, turnipNameRegex = prefs.turnipRegex,
                     installPackages = s.emulators.filter { it.id in s.selectedEmus }.map { it.id },
-                    installRetroArchCores = s.installCores, boost = s.boost, storageBase = s.storageBase,
+                    installRetroArchCores = s.installCores, boost = s.boost,
+                    romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = folders,
                 )
                 manager.run(opts).collect { ev ->
                     when (ev) {
@@ -350,6 +402,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(romBusy = "Recherche…", romPlan = null, romReport = emptyList()) }
         viewModelScope.launch {
             try {
+                refreshDestFolders()
                 val plan = organizer(s).plan(s.scanRoots) { msg -> _ui.update { it.copy(romBusy = msg) } }
                 val choices = plan.items.filter { !it.isBios && it.companionOf == null }.associate { it.path to it.system }
                 _ui.update { it.copy(romPlan = plan, romChoices = choices) }
@@ -368,7 +421,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun pendingMoves(): List<PlannedMove> {
         val s = _ui.value
         val plan = s.romPlan ?: return emptyList()
-        return organizer(s).moves(plan, s.romChoices)
+        return organizer(s).moves(plan, s.romChoices, s.destFolders)
     }
 
     fun confirmRomMove() {

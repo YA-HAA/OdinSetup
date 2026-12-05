@@ -86,8 +86,11 @@ data class SetupOptions(
     val turnipRepo: String = TurnipFetcher.DEFAULT_REPO,
     val turnipNameRegex: String = ".*",
     val boost: app.odinsetup.booster.BoostOptions = app.odinsetup.booster.BoostOptions(),
-    /** Racine du stockage choisi pour ROMs/BIOS (interne ou carte microSD). */
-    val storageBase: String = "/storage/emulated/0",
+    /** Dossiers choisis pour les ROMs et les BIOS (interne ou carte microSD). */
+    val romsRoot: String = ConfigProfiles.ROMS,
+    val biosRoot: String = ConfigProfiles.BIOS,
+    /** Sous-dossiers déjà présents dans romsRoot, par console (ex. « nds » → « Nds »). */
+    val folderNames: Map<String, String> = emptyMap(),
 )
 
 class FullAutoSetupManager(
@@ -219,7 +222,7 @@ class FullAutoSetupManager(
 
         // 4 — Configurations
         step(4, "Configurations (sauvegarde .bak)") {
-            val profile = ProfileBuilder.build(o.choices, storageBase = o.storageBase) + if (o.retroArchSharedCoresDir) listOf(ConfigProfiles.retroArchPublicCores) else emptyList()
+            val profile = ProfileBuilder.build(o.choices, romsRoot = o.romsRoot, biosRoot = o.biosRoot, folderNames = o.folderNames) + if (o.retroArchSharedCoresDir) listOf(ConfigProfiles.retroArchPublicCores) else emptyList()
             val lines = injector.applyProfile(
                 profile, { isInstalled(it) }, o.applyUnverifiedKeys, o.dryRun,
                 launchOnce = { pkg ->

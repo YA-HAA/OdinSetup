@@ -212,33 +212,39 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
     }
 }
 
-// 3 — Stockage et dossiers de ROMs ---------------------------------------------------------------
+// 3 — Source et destination des ROMs --------------------------------------------------------------
 @Composable
 private fun StorageStep(vm: AppViewModel, ui: AppUi) {
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+    val sourcePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let { StorageChoice.treeUriToPath(it) }?.let(vm::addScanRoot)
+    }
+    val destPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        uri?.let { StorageChoice.treeUriToPath(it) }?.let(vm::setRomsRoot)
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Section("Où ranger les jeux ?", "Les dossiers ROMs/<console> et BIOS seront créés ici, et les émulateurs configurés pour les y trouver.") {
-                ui.volumes.forEach { v ->
-                    Row(
-                        Modifier.fillMaxWidth().clickable { vm.setStorageBase(v.base) },
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(ui.storageBase == v.base, { vm.setStorageBase(v.base) })
-                        Column {
-                            Text(v.label + if (v.removable) " (amovible)" else "")
-                            Text("${v.base} · ${StorageChoice.human(v.freeBytes)}", style = MaterialTheme.typography.bodySmall, color = Muted)
+            Section("1. Tes ROMs actuelles", "Dossiers de jeux trouvés à la racine de tes stockages.") {
+                if (ui.detecting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                if (!ui.detecting && ui.detectedRomFolders.isEmpty()) Text("Aucun dossier « Roms / Games / Jeux » trouvé.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                ui.detectedRomFolders.forEach { d ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF1A1C22)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(d.path, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "${d.fileCount} fichier(s)" + if (d.systems.isNotEmpty()) " · déjà rangé par console : " + d.systems.values.joinToString() else "",
+                            style = MaterialTheme.typography.bodySmall, color = Muted,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button({ vm.keepInPlace(d) }) { Text(if (ui.romsRoot == d.path) "✓ Gardé ici" else "Garder ici") }
+                            if (d.path in ui.scanRoots) OutlinedButton({ vm.removeScanRoot(d.path) }) { Text("Ne pas analyser") }
+                            else OutlinedButton({ vm.addScanRoot(d.path) }) { Text("Analyser") }
                         }
                     }
                 }
-                OutlinedButton(vm::refreshVolumes) { Text("Rafraîchir (carte insérée ?)") }
-                Text("ROMs : ${ui.romsRoot}\nBIOS : ${ui.biosRoot}", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(vm::detectRomFolders, enabled = !ui.detecting) { Text("Chercher à nouveau") }
             }
         }
         item {
-            Section("Où sont tes ROMs actuellement ?", "Ces dossiers seront analysés à la dernière étape (sous-dossiers compris). Tu valideras chaque fichier avant tout déplacement.") {
+            Section("2. Dossiers à analyser (source)", "Les fichiers non rangés trouvés ici te seront proposés à la dernière étape, un par un si besoin.") {
                 ui.scanRoots.forEach { r ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(r, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -246,7 +252,30 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
                     }
                 }
                 if (ui.scanRoots.isEmpty()) Text("Aucun dossier : le tri des ROMs sera sauté.", color = Muted)
-                Button({ picker.launch(null) }) { Text("+ Ajouter un dossier") }
+                Button({ sourcePicker.launch(null) }) { Text("+ Ajouter un dossier source") }
+            }
+        }
+        item {
+            Section("3. Destination", "Là où les émulateurs iront chercher les jeux. Les fichiers déplacés vont dans <destination>/<console>.") {
+                ui.volumes.forEach { v ->
+                    Row(Modifier.fillMaxWidth().clickable { vm.setStorageBase(v.base) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(ui.romsRootOverride == null && ui.storageBase == v.base, { vm.setStorageBase(v.base) })
+                        Column {
+                            Text("${v.label} → ${v.base}/ROMs" + if (v.removable) " (amovible)" else "")
+                            Text(StorageChoice.human(v.freeBytes), style = MaterialTheme.typography.bodySmall, color = Muted)
+                        }
+                    }
+                }
+                Row(Modifier.fillMaxWidth().clickable { destPicker.launch(null) }, verticalAlignment = Alignment.CenterVertically) {
+                    RadioButton(ui.romsRootOverride != null, { destPicker.launch(null) })
+                    Column {
+                        Text("Un dossier précis…")
+                        ui.romsRootOverride?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) }
+                    }
+                }
+                OutlinedButton(vm::refreshVolumes) { Text("Rafraîchir (carte insérée ?)") }
+                Text("ROMs : ${ui.romsRoot}\nBIOS : ${ui.biosRoot}", style = MaterialTheme.typography.bodySmall)
+                if (ui.destFolders.isNotEmpty()) Text("Sous-dossiers existants réutilisés : ${ui.destFolders.values.joinToString()}", style = MaterialTheme.typography.bodySmall, color = Muted)
             }
         }
     }
@@ -317,7 +346,9 @@ private fun SummaryStep(vm: AppViewModel, ui: AppUi) {
                 Text(emus.joinToString { it.name }.ifEmpty { "Aucun" }, style = MaterialTheme.typography.bodySmall)
             }
         }
-        item { Section("Stockage") { Text("ROMs : ${ui.romsRoot}\nBIOS : ${ui.biosRoot}", style = MaterialTheme.typography.bodySmall) } }
+        item { Section("ROMs") {
+                Text("Source : ${ui.scanRoots.joinToString().ifEmpty { "aucune" }}\nDestination : ${ui.romsRoot}\nBIOS : ${ui.biosRoot}", style = MaterialTheme.typography.bodySmall)
+            } }
         item {
             Section("Jeu") {
                 Text("${ui.aspect.label} · Valider ${ui.confirm.label.substringBefore(' ')} · shader ${ui.shader.label} · thème ${ui.menuTheme.driver} · ${if (ui.touchOverlays) "tactile" else "manette"}", style = MaterialTheme.typography.bodySmall)
