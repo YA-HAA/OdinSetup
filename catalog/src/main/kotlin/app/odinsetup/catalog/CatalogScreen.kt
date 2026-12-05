@@ -49,8 +49,12 @@ fun CatalogScreen(vm: CatalogViewModel = viewModel()) {
                     OutlinedButton(onClick = vm::refreshCatalog, enabled = !s.refreshing) {
                         Text(if (s.refreshing) "Actualisation…" else "Actualiser le catalogue")
                     }
-                    Button(onClick = vm::installSelected, enabled = s.selected.isNotEmpty() && !s.installing) {
-                        Text("Installer (${s.selected.size})")
+                    if (s.installing) {
+                        Button(onClick = vm::cancelInstall) { Text("Arrêter") }
+                    } else {
+                        Button(onClick = vm::installSelected, enabled = s.selected.isNotEmpty()) {
+                            Text("Installer (${s.selected.size})")
+                        }
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

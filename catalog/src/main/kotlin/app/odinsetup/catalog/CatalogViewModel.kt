@@ -126,14 +126,17 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
     /** Preset « Pack Complet Odin 2 Portal » : sélectionne ce qui manque ou a une mise à jour. */
     fun selectPreset(ids: List<String> = CatalogExtras.fullPortal) = _state.update { s ->
         val wanted = ids.filter { id -> s.items.any { it.entry.id == id && it.entry.installable } }
-        s.copy(selected = wanted.filter { id -> s.items.first { it.entry.id == id }.status != AppStatus.UP_TO_DATE }.toSet())
+        // Seulement ce qui manque ou a une vraie mise à jour : une appli déjà installée (version à jour ou non comparable) n'est jamais re-sélectionnée.
+        val todo = wanted.filter { id -> s.items.first { it.entry.id == id }.status.let { st -> st == AppStatus.NOT_INSTALLED || st == AppStatus.UPDATE_AVAILABLE } }.toSet()
+        s.copy(selected = todo, message = if (todo.isEmpty()) "Tout ce preset est déjà installé." else "${todo.size} appli(s) à installer : vérifie la liste puis appuie sur Installer.")
     }
 
     fun installSelected() {
         if (installJob?.isActive == true) return
         installJob = viewModelScope.launch {
             _state.update { it.copy(installing = true, message = null) }
-            val ids = _state.value.selected.toList()
+            // Une appli à la fois : on installe la première de la sélection, les autres restent cochées pour l'appui suivant.
+            val ids = _state.value.selected.toList().take(1)
             var ok = 0
             for (id in ids) {
                 val item = _state.value.items.firstOrNull { it.entry.id == id } ?: continue
@@ -161,7 +164,21 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                     patch(id) { it.copy(error = e.message, step = null, progress = null) }
                 }
             }
-            _state.update { it.copy(installing = false, selected = emptySet(), message = "$ok/${ids.size} installé(s).") }
+            _state.update { st ->
+                val left = st.selected - ids.toSet()
+                st.copy(installing = false, selected = left, message = (if (ok > 0) "Installé. " else "Non installé (voir l'erreur). ") +
+                    if (left.isEmpty()) "Terminé." else "${left.size} restante(s) : appuie sur Installer pour la suivante.")
+            }
+        }
+    }
+
+    /** Arrête la file : l'appli en cours est abandonnée, celles déjà installées restent. */
+    fun cancelInstall() {
+        val job = installJob ?: return
+        job.cancel()
+        _state.update { s ->
+            s.copy(installing = false, message = "Installation arrêtée.",
+                items = s.items.map { it.copy(step = null, progress = null) })
         }
     }
 }
