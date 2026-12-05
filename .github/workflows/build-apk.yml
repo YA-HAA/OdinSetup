@@ -60,7 +60,7 @@ jobs:
           # Notes de version : une ligne par changement depuis la release précédente (sans les merges ni les correctifs de build).
           PREV="$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)"
           if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then RANGE="$PREV..HEAD"; else RANGE="-15"; fi
-          { echo "Nouveautés :"; git log $RANGE --no-merges --pretty='- %s' | grep -viE 'corrige (la compilation|les références)' | head -40; } > notes.md
+          { echo "Nouveautés :"; git log $RANGE --no-merges --pretty='- %s' | grep -viE 'corrige (la compilation|les références)' | head -40 || true; } > notes.md
           [ "$(wc -l < notes.md)" -gt 1 ] || echo "- Maintenance" >> notes.md
           gh release create "$TAG" OdinSetup.apk \
             --title "Odin Setup 0.1.${{ github.run_number }}" \
