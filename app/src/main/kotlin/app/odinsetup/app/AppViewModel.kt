@@ -33,6 +33,7 @@ import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
 import app.odinsetup.autosetup.GamingImporter
 import app.odinsetup.autosetup.LanFetcher
+import app.odinsetup.autosetup.DiagnosticUploader
 import app.odinsetup.autosetup.UrlRestorer
 import app.odinsetup.autosetup.DiagnosticsCollector
 import app.odinsetup.autosetup.DiagApp
@@ -134,6 +135,8 @@ data class AppUi(
     val diagProgress: Float? = null,
     val diagItem: String? = null,
     val diagReport: String? = null,
+    val diagSending: Boolean = false,
+    val diagSent: String? = null,
     val resetItem: String? = null,
     // --- Onglet « Mes applis » ---
     val appsSel: Set<String> = emptySet(),
@@ -828,6 +831,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(reapplyRunning = false) }
             }
+        }
+    }
+
+    /** Dépose le dernier diagnostic dans une issue du dépôt privé. */
+    fun sendDiagnostic(note: String) {
+        val report = _ui.value.diagReport ?: return
+        if (_ui.value.diagSending) return
+        _ui.update { it.copy(diagSending = true, diagSent = null) }
+        viewModelScope.launch {
+            val s = _ui.value
+            val title = "Diagnostic ${s.info.marketName.ifBlank { s.info.model }} · ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.FRANCE).format(java.util.Date())}"
+            val r = DiagnosticUploader(client, prefs.githubToken).send(title, note, report)
+            val msg = when (r) {
+                is DiagnosticUploader.Result.Sent -> "Envoyé : diagnostic n° ${r.number}. Dis simplement « fait » à Claude."
+                is DiagnosticUploader.Result.Failed -> r.message
+            }
+            _ui.update { it.copy(diagSending = false, diagSent = msg) }
         }
     }
 

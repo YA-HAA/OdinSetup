@@ -18,6 +18,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -39,6 +41,12 @@ fun DiagnosticCard(vm: AppViewModel, ui: AppUi) {
             val f = ui.diagProgress ?: 0f
             Text("${(f * 100).toInt()} %" + (ui.diagItem?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
             LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
+        }
+        ui.diagReport?.let {
+            var note by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
+            androidx.compose.material3.OutlinedTextField(note, { note = it }, label = { Text("Note pour Claude (facultatif)") }, modifier = Modifier.fillMaxWidth())
+            Button({ vm.sendDiagnostic(note) }, enabled = !ui.diagSending) { Text(if (ui.diagSending) "Envoi…" else "Envoyer à Claude (GitHub)") }
+            ui.diagSent?.let { m -> Text(m, style = MaterialTheme.typography.bodySmall) }
         }
         ui.diagReport?.let { report ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

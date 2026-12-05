@@ -1,0 +1,76 @@
+package app.odinsetup.autosetup
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+/**
+ * Dépose le diagnostic dans une issue du dépôt (privé) de l'appli, pour qu'il puisse être lu sans copier-coller.
+ * Le jeton ne part que vers api.github.com. Le rapport est déjà expurgé (jetons, comptes) par DiagnosticsCollector.
+ */
+class DiagnosticUploader(private val client: OkHttpClient, private val token: String, private val repo: String = REPO) {
+    sealed interface Result {
+        data class Sent(val number: Int, val url: String) : Result
+        data class Failed(val message: String) : Result
+    }
+
+    companion object {
+        const val REPO = "YA-HAA/OdinSetup"
+        const val CHUNK = 60_000 // limite GitHub : 65 536 caractères par message
+
+        /** Découpe sur des fins de ligne pour rester sous la limite d'un message. */
+        fun chunks(text: String, max: Int = CHUNK): List<String> {
+            val out = mutableListOf<String>()
+            val cur = StringBuilder()
+            for (line in text.lineSequence()) {
+                var l = line
+                while (l.length > max) { if (cur.isNotEmpty()) { out += cur.toString(); cur.clear() }; out += l.take(max); l = l.drop(max) }
+                if (cur.length + l.length + 1 > max) { out += cur.toString(); cur.clear() }
+                cur.append(l).append('\n')
+            }
+            if (cur.isNotBlank()) out += cur.toString()
+            return out
+        }
+
+        private fun fence(s: String) = "```\n" + s.replace("```", "'''") + "\n```"
+    }
+
+    private fun post(path: String, json: String): Pair<Int, String> {
+        val req = Request.Builder().url("https://api.github.com/repos/$repo/$path")
+            .header("Authorization", "Bearer $token").header("Accept", "application/vnd.github+json")
+            .header("User-Agent", "OdinSetup/1.0")
+            .post(json.toRequestBody("application/json".toMediaType())).build()
+        return client.newCall(req).execute().use { it.code to it.body?.string().orEmpty() }
+    }
+
+    suspend fun send(title: String, note: String, report: String): Result = withContext(Dispatchers.IO) {
+        if (token.isBlank()) return@withContext Result.Failed("Aucun jeton GitHub : colle-le dans Réglages (droit « Issues : lecture et écriture » sur le dépôt).")
+        try {
+            val parts = chunks(report)
+            val head = (if (note.isNotBlank()) "Note : ${note.trim()}\n\n" else "") + fence(parts.firstOrNull().orEmpty())
+            val (code, body) = post("issues", buildJsonObject { put("title", title.take(200)); put("body", head) }.toString())
+            when (code) {
+                201 -> Unit
+                401 -> return@withContext Result.Failed("Jeton refusé (401) : il est faux ou expiré.")
+                403, 404 -> return@withContext Result.Failed("Le jeton n'a pas le droit d'écrire des issues sur $repo ($code).")
+                410 -> return@withContext Result.Failed("Les issues sont désactivées sur le dépôt : active-les dans Settings → Features.")
+                else -> return@withContext Result.Failed("GitHub a répondu $code.")
+            }
+            val o = Json.parseToJsonElement(body).jsonObject
+            val number = o["number"]!!.jsonPrimitive.content.toInt()
+            val url = o["html_url"]!!.jsonPrimitive.content
+            for (p in parts.drop(1)) post("issues/$number/comments", buildJsonObject { put("body", fence(p)) }.toString())
+            Result.Sent(number, url)
+        } catch (e: Exception) {
+            Result.Failed("Envoi impossible : ${e.message}")
+        }
+    }
+}
