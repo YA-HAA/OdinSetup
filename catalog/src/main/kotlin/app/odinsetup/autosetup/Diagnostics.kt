@@ -1,0 +1,132 @@
+package app.odinsetup.autosetup
+
+import app.odinsetup.booster.Cmd
+import app.odinsetup.booster.PrivilegedShell
+
+/** Une appli à examiner : son nom affiché et ses noms de paquet possibles. */
+data class DiagApp(val name: String, val packages: List<String>)
+
+/**
+ * Rapport de diagnostic à copier-coller : appareil, émulateurs installés, où ils rangent leurs fichiers,
+ * si nos réglages y sont toujours, dossiers de ROMs (comptes seulement, pas de noms de jeux), journal.
+ * Lecture seule : rien n'est modifié. Les lignes de config qui ressemblent à un secret sont masquées.
+ */
+class DiagnosticsCollector(private val shell: PrivilegedShell) {
+
+    companion object {
+        private val secret = Regex("(?i)(token|password|passwd|secret|auth|account|e-?mail|username|api_?key|prod\\.keys|title\\.keys)")
+        fun redact(lines: List<String>): List<String> = lines.map { if (secret.containsMatchIn(it)) it.substringBefore('=') + "= (masqué)" else it }
+        private const val D = "/sdcard/Android/data"
+        private const val M = "/sdcard/Android/media"
+        private val retroKeys = "video_driver|menu_driver|input_overlay_enable|aspect_ratio_index|video_scale_integer|video_smooth|video_shader|system_directory|rgui_browser_directory|libretro_directory|menu_swap_ok_cancel_buttons"
+    }
+
+    private suspend fun sh(cmd: String) = shell.exec(cmd).output.trimEnd()
+    private suspend fun lines(cmd: String, max: Int = 80): List<String> = sh(cmd).lines().filter { it.isNotBlank() }.take(max)
+
+    /**
+     * @param header texte déjà prêt sur l'appareil, Shizuku, choix de l'assistant (fourni par l'appli)
+     * @param footer journal de la dernière installation, journal des changements
+     */
+    suspend fun run(
+        header: String,
+        apps: List<DiagApp>,
+        profile: List<ConfigTarget>,
+        romsRoot: String,
+        biosRoot: String,
+        footer: String,
+        onProgress: (Float, String) -> Unit,
+    ): String {
+        val out = StringBuilder()
+        fun h(t: String) { out.appendLine(); out.appendLine("=== $t ===") }
+        out.appendLine("DIAGNOSTIC ODIN SETUP")
+        out.appendLine(header)
+
+        val total = apps.size + 4
+        var step = 0
+        fun tick(item: String) { step++; onProgress(step / total.toFloat(), item) }
+
+        onProgress(0f, "Système")
+        h("SYSTÈME")
+        out.appendLine("Android " + sh("getprop ro.build.version.release") + " (SDK " + sh("getprop ro.build.version.sdk") + ")")
+        out.appendLine("Build : " + sh("getprop ro.build.version.incremental"))
+        val os = sh("getprop ro.mi.os.version.name")
+        if (os.isNotBlank()) out.appendLine("HyperOS : $os " + sh("getprop ro.mi.os.version.incremental"))
+        out.appendLine("MIUI : " + sh("getprop ro.miui.ui.version.name").ifBlank { "-" })
+        out.appendLine("Vérif. Play Protect des installs adb : " + sh("settings get global verifier_verify_adb_installs"))
+        out.appendLine("Installs adb (persist) : " + sh("getprop persist.security.adbinstall").ifBlank { "-" })
+        out.appendLine("GPU : " + sh("getprop ro.hardware.vulkan").ifBlank { "-" } + " / egl " + sh("getprop ro.hardware.egl").ifBlank { "-" })
+        out.appendLine("Stockage : " + lines("df -h /storage/emulated/0 | tail -n 1").joinToString())
+        out.appendLine("Volumes : " + lines("ls /storage").joinToString(" "))
+        tick("Système")
+
+        h("DOSSIERS DE JEUX (nombres uniquement)")
+        for (root in listOf(romsRoot)) {
+            if (!Cmd.validPath(root)) continue
+            val rows = lines("for d in ${Cmd.quote(root)}/*/; do echo \"\$(basename \"\$d\") : \$(ls -1 \"\$d\" 2>/dev/null | wc -l) élément(s)\"; done", 60)
+            out.appendLine("$root :")
+            if (rows.isEmpty() || rows.all { it.startsWith("*") }) out.appendLine("  (vide ou absent)") else rows.forEach { out.appendLine("  $it") }
+        }
+        if (Cmd.validPath(biosRoot)) {
+            out.appendLine("BIOS ($biosRoot) :")
+            lines("ls -1 ${Cmd.quote(biosRoot)} 2>/dev/null", 60).ifEmpty { listOf("(vide ou absent)") }.forEach { out.appendLine("  $it") }
+        }
+        tick("Dossiers de jeux")
+
+        h("RETROARCH")
+        val ra = "/storage/emulated/0/RetroArch"
+        out.appendLine("Cœurs : " + lines("ls -1 $ra/cores 2>/dev/null", 40).joinToString(", ").ifBlank { "aucun dans $ra/cores" })
+        for (cfg in listOf("$ra/config/retroarch.cfg", "$ra/retroarch.cfg", "$D/com.retroarch.aarch64/files/retroarch.cfg", "$D/com.retroarch/files/retroarch.cfg")) {
+            if (sh("[ -f ${Cmd.quote(cfg)} ] && echo Y") == "Y") {
+                out.appendLine("retroarch.cfg : $cfg")
+                redact(lines("grep -E '^($retroKeys)' ${Cmd.quote(cfg)}", 40)).forEach { out.appendLine("  $it") }
+            }
+        }
+        out.appendLine("Pilotes Turnip : " + lines("ls -1 /storage/emulated/0/Drivers_Turnip 2>/dev/null", 20).joinToString(", ").ifBlank { "aucun" })
+        tick("RetroArch")
+
+        for (app in apps) {
+            onProgress(step / total.toFloat(), app.name)
+            h(app.name.uppercase())
+            val pkgs = app.packages.filter(Cmd::validPackage)
+            val installed = pkgs.firstOrNull { sh("pm path $it").startsWith("package:") }
+            if (installed == null) { out.appendLine("non installé"); tick(app.name); continue }
+            out.appendLine("Paquet : $installed")
+            lines("dumpsys package $installed | grep -E 'versionName|versionCode|targetSdk' | head -n 3", 3).forEach { out.appendLine("  ${it.trim()}") }
+            for (base in listOf(D, M)) {
+                val tree = lines("find $base/$installed -maxdepth 4 2>/dev/null | head -n 60", 60)
+                if (tree.isEmpty()) out.appendLine("$base/$installed : vide, absent ou inaccessible")
+                else { out.appendLine("$base/$installed :"); tree.forEach { out.appendLine("  " + it.removePrefix("$base/$installed")) } }
+            }
+            for (t in profile.filter { tt -> tt.packages.any { it in pkgs } }) {
+                out.appendLine("Config « ${t.name} » :")
+                val known = t.candidates.firstOrNull { sh("[ -f ${Cmd.quote(it)} ] && echo Y") == "Y" }
+                val path = known ?: ConfigInjector(shell, java.io.File(System.getProperty("java.io.tmpdir") ?: "/tmp")).discover(t)
+                if (path == null) {
+                    out.appendLine("  introuvable. Chemins attendus : " + t.candidates.joinToString(" | "))
+                    continue
+                }
+                out.appendLine("  fichier : $path" + if (known == null) "  (détecté automatiquement)" else "")
+                val text = sh("cat ${Cmd.quote(path)}")
+                for (e in t.edits) {
+                    val now = ConfigDiscovery.valueOf(text, e.section, e.key)
+                    val mark = when { now == null -> "absent"; now == e.value -> "ok" else -> "différent" }
+                    out.appendLine("  ${e.section?.let { "[$it] " } ?: ""}${e.key} : voulu=${e.value} actuel=${now ?: "-"} → $mark" + if (!e.verified) " (clé non recoupée)" else "")
+                }
+                out.appendLine("  début du fichier :")
+                redact(text.lines().take(25)).forEach { out.appendLine("    $it") }
+            }
+            val tops = ConfigDiscovery.searchRoots(ConfigTarget(app.name, pkgs, profile.filter { tt -> tt.packages.any { it in pkgs } }.flatMap { it.candidates }, null, emptyList()), emptyList())
+            for (top in tops) {
+                val tree = lines("find ${Cmd.quote(top)} -maxdepth 3 2>/dev/null | head -n 40", 40)
+                if (tree.isNotEmpty()) { out.appendLine("$top :"); tree.forEach { out.appendLine("  " + it.removePrefix(top)) } }
+            }
+            tick(app.name)
+        }
+
+        h("JOURNAL")
+        out.appendLine(footer)
+        onProgress(1f, "Terminé")
+        return out.toString()
+    }
+}

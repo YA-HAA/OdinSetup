@@ -31,6 +31,8 @@ import app.odinsetup.catalog.Versions
 import app.odinsetup.catalog.SessionInstaller
 import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
+import app.odinsetup.autosetup.DiagnosticsCollector
+import app.odinsetup.autosetup.DiagApp
 import app.odinsetup.autosetup.PlannedMove
 import app.odinsetup.autosetup.SetupJournal
 import app.odinsetup.autosetup.ResetManager
@@ -115,6 +117,10 @@ data class AppUi(
     val romReport: List<LogLine> = emptyList(),
     val resetLog: List<LogLine> = emptyList(),
     val resetProgress: Float? = null,
+    val diagRunning: Boolean = false,
+    val diagProgress: Float? = null,
+    val diagItem: String? = null,
+    val diagReport: String? = null,
     val resetItem: String? = null,
     // --- Onglet « Mes applis » ---
     val appsSel: Set<String> = emptySet(),
@@ -637,6 +643,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsSel = emptySet()) }
                 loadEmulators()
+            }
+        }
+    }
+
+    // --- Diagnostic -----------------------------------------------------------------------------
+    fun runDiagnostic() {
+        if (_ui.value.diagRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(diagRunning = true, diagProgress = 0f, diagItem = null, diagReport = null) }
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val s = _ui.value
+                val entries = catalogRepo.load().entries.filter { it.installable }
+                val apps = entries.map { DiagApp(it.name, it.packageCandidates) }
+                    .filter { a -> a.packages.any { versionOf(listOf(it)) != null } }
+                val me = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
+                val header = buildString {
+                    appendLine("Odin Setup v$me · ${java.util.Date()}")
+                    appendLine("Appareil : ${s.info.manufacturer} ${s.info.model} (${s.info.marketName.ifBlank { "-" }}) · SoC ${s.info.soc} · carte ${s.info.board}")
+                    appendLine("Profil : ${s.active?.title ?: "-"} · Adreno ${Reco.adreno(s.info.soc, s.info.board) ?: "?"} · ABI ${android.os.Build.SUPPORTED_ABIS.joinToString()}")
+                    appendLine("Shizuku : ${s.shizuku} · manettes : ${s.controllers.joinToString().ifBlank { "aucune" }}")
+                    appendLine("Dossier jeux : ${s.romsRoot} · BIOS : ${s.biosRoot}")
+                    append("Choix : ratio ${s.aspect}, bouton ${s.confirm}, shader ${s.shader}, upscale ${s.retroUpscale}, échelle entière ${s.integerScale}")
+                }
+                val j = journal.snapshot()
+                val footer = buildString {
+                    appendLine("Paquets installés par l'appli : ${j.installedPackages.joinToString().ifBlank { "aucun" }}")
+                    appendLine("Fichiers créés : ${j.createdFiles.size} · dossiers créés : ${j.createdDirs.size} · arbres : ${j.createdTrees.size}")
+                    appendLine("--- Dernier journal d'installation ---")
+                    s.log.takeLast(120).forEach { appendLine((if (it.error) "[ERREUR] " else "") + it.text) }
+                }
+                val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = s.destFolders)
+                val report = DiagnosticsCollector(shizuku).run(header, apps, profile, s.romsRoot, s.biosRoot, footer) { f, item ->
+                    _ui.update { it.copy(diagProgress = f, diagItem = item) }
+                }
+                _ui.update { it.copy(diagReport = report) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(diagReport = "Diagnostic impossible : ${e.message}") }
+            } finally {
+                _ui.update { it.copy(diagRunning = false, diagProgress = null, diagItem = null) }
             }
         }
     }

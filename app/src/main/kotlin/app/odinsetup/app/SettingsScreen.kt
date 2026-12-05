@@ -75,6 +75,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
 
     LazyColumn(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { ShizukuSetupCard(vm, ui) }
+        item { DiagnosticCard(vm, ui) }
         item { Text("Pavé pour noter le code d'association (optionnel)", style = MaterialTheme.typography.titleSmall) }
         item { Keypad(code) { code = it } }
 
