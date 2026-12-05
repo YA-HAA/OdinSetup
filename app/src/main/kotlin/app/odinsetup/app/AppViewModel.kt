@@ -32,6 +32,7 @@ import app.odinsetup.catalog.SessionInstaller
 import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
 import app.odinsetup.autosetup.GamingImporter
+import app.odinsetup.autosetup.LanFetcher
 import app.odinsetup.autosetup.DiagnosticsCollector
 import app.odinsetup.autosetup.DiagApp
 import app.odinsetup.autosetup.PlannedMove
@@ -678,9 +679,34 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun importGaming(grantPermissions: Boolean) {
+    val lanHost: String get() = prefs.lanHost
+
+    /** Télécharge Gaming depuis le PC (script Servir_Gaming.pyw), puis lance l'import. */
+    fun fetchFromPc(host: String, code: String, grantPermissions: Boolean) {
         if (_ui.value.importRunning || job?.isActive == true || !requireReady()) return
+        prefs.lanHost = host.trim()
         _ui.update { it.copy(importRunning = true, importLog = emptyList(), importProgress = 0f, importItem = null) }
+        viewModelScope.launch {
+            var copied = 0
+            try {
+                val ctx = getApplication<Application>()
+                copied = LanFetcher(shizuku, File(ctx.cacheDir, "lan"), journal).fetch(
+                    host, code, _ui.value.gamingRoot,
+                    onProgress = { f, item -> _ui.update { it.copy(importProgress = f, importItem = item) } },
+                ) { t, e -> _ui.update { it.copy(importLog = it.importLog + LogLine(t, e)) } }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(importLog = it.importLog + LogLine("Erreur : ${e.message}", true)) }
+            } finally {
+                _ui.update { it.copy(importRunning = false, importProgress = null, importItem = null) }
+            }
+            // Les fichiers sont là : on les range dans les émulateurs sans attendre un second appui.
+            if (copied > 0 || _ui.value.importLog.any { it.text.contains("déjà en place") }) importGaming(grantPermissions, keepLog = true)
+        }
+    }
+
+    fun importGaming(grantPermissions: Boolean, keepLog: Boolean = false) {
+        if (_ui.value.importRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(importRunning = true, importLog = if (keepLog) it.importLog else emptyList(), importProgress = 0f, importItem = null) }
         viewModelScope.launch {
             try {
                 val s = _ui.value

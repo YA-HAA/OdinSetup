@@ -35,6 +35,9 @@ class Prefs(context: Context) {
     var storageBase: String?
         get() = p.getString("storage_base", null)
         set(v) { p.edit().apply { if (v == null) remove("storage_base") else putString("storage_base", v) }.apply() }
+    var lanHost: String
+        get() = p.getString("lan_host", "") ?: ""
+        set(v) { p.edit().putString("lan_host", v).apply() }
     var manualProfileId: String?
         get() = p.getString("profile_id", null)
         set(v) { p.edit().putString("profile_id", v).apply() }

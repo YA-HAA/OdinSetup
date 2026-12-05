@@ -9,6 +9,9 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -24,6 +27,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ImportCard(vm: AppViewModel, ui: AppUi) {
     var perms by remember { mutableStateOf(true) }
+    var host by remember { mutableStateOf(vm.lanHost) }
+    var code by remember { mutableStateOf("") }
     val busy = ui.importRunning || ui.running || ui.resetting || ui.reapplyRunning
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Mon dossier Gaming", style = MaterialTheme.typography.titleMedium)
@@ -31,6 +36,18 @@ fun ImportCard(vm: AppViewModel, ui: AppUi) {
             "Copie ton dossier de sauvegarde dans ${ui.gamingRoot} (un sous-dossier par émulateur : Duckstation, NetherSX2, Eden, Cemu, Flycast, retroarch, Vita3K, aPS3e). L'import range chaque BIOS, clé et firmware au bon endroit, sans rien écraser. L'appli ne fournit aucun de ces fichiers.",
             style = MaterialTheme.typography.bodySmall,
         )
+        Text("Récupérer depuis mon PC", style = MaterialTheme.typography.titleSmall)
+        Text(
+            "Sur le PC, double-clique Servir_Gaming.pyw (dossier tools du projet), clique Démarrer, puis recopie l'adresse et le code. Les deux appareils doivent être sur le même Wi-Fi. Tout est téléchargé, rangé et importé d'un coup.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedTextField(host, { host = it }, label = { Text("Adresse (ex. 192.168.1.23:8765)") }, singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(
+            code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("Code à 6 chiffres") }, singleLine = true, enabled = !busy,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
+        )
+        Button({ vm.fetchFromPc(host, code, perms) }, enabled = !busy && host.isNotBlank() && code.length == 6) { Text("Récupérer depuis mon PC et importer") }
+        Text("Ou copie le dossier par USB, puis :", style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Checkbox(perms, { perms = it }, enabled = !busy)
             Text("Accorder aussi l'accès aux fichiers et les notifications aux émulateurs (micro et caméra pour Azahar)", style = MaterialTheme.typography.bodySmall)
