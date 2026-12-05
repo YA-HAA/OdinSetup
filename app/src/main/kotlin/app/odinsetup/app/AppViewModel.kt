@@ -47,6 +47,9 @@ import app.odinsetup.booster.FileBackupStore
 import app.odinsetup.booster.ShizukuShell
 import app.odinsetup.catalog.ApkDownloader
 import app.odinsetup.catalog.CatalogRepository
+import app.odinsetup.catalog.CatalogExtras
+import app.odinsetup.autosetup.BiosCheck
+import app.odinsetup.autosetup.BiosStatus
 import app.odinsetup.catalog.Http
 import app.odinsetup.catalog.ReleaseResolver
 import kotlinx.coroutines.CancellationException
@@ -138,7 +141,7 @@ data class AppUi(
     val selfUpdateRunning: Boolean = false,
     val selfUpdateProgress: Float? = null,
     val selfUpdateMsg: String? = null,
-    val biosStatus: List<app.odinsetup.autosetup.BiosStatus> = emptyList(),
+    val biosStatus: List<BiosStatus> = emptyList(),
     val biosChecking: Boolean = false,
     val diagSending: Boolean = false,
     val diagSent: String? = null,
@@ -205,7 +208,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val deadListener = Shizuku.OnBinderDeadListener { refreshShizuku() }
 
     init {
-        app.odinsetup.catalog.CatalogExtras.bind(getApplication<Application>().getSharedPreferences("odinsetup", 0))
+        CatalogExtras.bind(getApplication<Application>().getSharedPreferences("odinsetup", 0))
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListener(binderListener)
         Shizuku.addBinderDeadListener(deadListener)
@@ -901,9 +904,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(biosChecking = true) }
         viewModelScope.launch {
             val root = _ui.value.biosRoot
-            val names = if (app.odinsetup.booster.Cmd.validPath(root))
-                shizuku.exec("find ${app.odinsetup.booster.Cmd.quote(root)} -maxdepth 3 -type f 2>/dev/null | sed 's|.*/||'").output.lines() else emptyList()
-            _ui.update { it.copy(biosChecking = false, biosStatus = app.odinsetup.autosetup.BiosCheck.status(names)) }
+            val names = if (Cmd.validPath(root))
+                shizuku.exec("find ${Cmd.quote(root)} -maxdepth 3 -type f 2>/dev/null | sed 's|.*/||'").output.lines() else emptyList()
+            _ui.update { it.copy(biosChecking = false, biosStatus = BiosCheck.status(names)) }
         }
     }
 
