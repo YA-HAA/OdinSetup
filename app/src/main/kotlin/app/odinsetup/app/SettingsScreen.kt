@@ -77,6 +77,20 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
         item { ShizukuSetupCard(vm, ui) }
         item { ImportCard(vm, ui) }
         item { ReapplyCard(vm, ui) }
+        item {
+            androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+                androidx.compose.material3.Text("Vérificateur de BIOS", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                androidx.compose.material3.Text("Regarde les noms de fichiers dans ton dossier BIOS. L'appli ne fournit aucun BIOS.", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
+                androidx.compose.material3.OutlinedButton(vm::checkBios, enabled = !ui.biosChecking) { androidx.compose.material3.Text(if (ui.biosChecking) "Vérification…" else "Vérifier mes BIOS") }
+                ui.biosStatus.forEach { b ->
+                    androidx.compose.material3.Text(
+                        (if (b.present) "✓ " else if (b.optional) "– " else "✗ ") + b.system + " : " + (b.found ?: (if (b.optional) "absent (facultatif)" else "manquant, attendu : " + b.expected)),
+                        color = if (b.present) androidx.compose.ui.graphics.Color(0xFF7BD88F) else if (b.optional) androidx.compose.ui.graphics.Color(0xFFD0D0D8) else androidx.compose.ui.graphics.Color(0xFFFF6B6B),
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
         item { DiagnosticCard(vm, ui) }
         item { Text("Pavé pour noter le code d'association (optionnel)", style = MaterialTheme.typography.titleSmall) }
         item { Keypad(code) { code = it } }

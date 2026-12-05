@@ -7,6 +7,7 @@ import app.odinsetup.booster.DebloatCatalog
 import app.odinsetup.booster.PrivilegedShell
 import app.odinsetup.catalog.ApkDownloader
 import app.odinsetup.catalog.CatalogEntry
+import app.odinsetup.catalog.acceptsPackage
 import app.odinsetup.catalog.ConsoleGroup
 import app.odinsetup.catalog.ConsoleMap
 import app.odinsetup.catalog.InstallResult
@@ -231,7 +232,7 @@ class FullAutoSetupManager(
                                 val secs = (System.nanoTime() - t0) / 1_000_000_000
                                 progress.set(idx, 1000)
                                 val pkg = packageNameOf(apk)
-                                if (pkg == null || pkg !in entry.packageCandidates) {
+                                if (!entry.acceptsPackage(pkg, catalog)) {
                                     apk.delete()
                                     return@withPermit Res(listOf("${entry.name} : APK refusé (paquet inattendu : $pkg)" to true), null, false)
                                 }

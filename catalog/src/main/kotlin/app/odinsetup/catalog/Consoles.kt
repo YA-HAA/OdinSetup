@@ -20,6 +20,7 @@ enum class ConsoleGroup(val label: String) {
     OTHER_EMU("Autres émulateurs"),
     FRONTEND("Frontends"),
     STREAMING("Streaming"),
+    PORTS("Ports natifs & Pokémon"),
     TOOLS("Outils & ports"),
 }
 
@@ -67,6 +68,7 @@ object ConsoleMap {
 
     fun groupOf(app: ObtainiumApp): ConsoleGroup =
         byPackage[app.id] ?: when {
+            "Ports" in app.categories -> ConsoleGroup.PORTS
             "PC Emulation" in app.categories -> ConsoleGroup.PC
             "Frontend" in app.categories -> ConsoleGroup.FRONTEND
             "Streaming" in app.categories -> ConsoleGroup.STREAMING

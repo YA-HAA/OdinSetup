@@ -138,6 +138,8 @@ data class AppUi(
     val selfUpdateRunning: Boolean = false,
     val selfUpdateProgress: Float? = null,
     val selfUpdateMsg: String? = null,
+    val biosStatus: List<app.odinsetup.autosetup.BiosStatus> = emptyList(),
+    val biosChecking: Boolean = false,
     val diagSending: Boolean = false,
     val diagSent: String? = null,
     val resetItem: String? = null,
@@ -203,6 +205,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val deadListener = Shizuku.OnBinderDeadListener { refreshShizuku() }
 
     init {
+        app.odinsetup.catalog.CatalogExtras.bind(getApplication<Application>().getSharedPreferences("odinsetup", 0))
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListener(binderListener)
         Shizuku.addBinderDeadListener(deadListener)
@@ -682,8 +685,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val base = _ui.value.gamingRoot
-                val n = GamingImporter(shizuku, journal).createTree(base)
-                _ui.update { it.copy(importLog = listOf(LogLine("$base prêt ($n dossier(s) créé(s)). Copie tes BIOS, clés et firmwares dedans, puis touche « Importer ».", false))) }
+                val folders = runCatching { refreshDestFolders() }.getOrDefault(emptyMap())
+                val roms = _ui.value.romsRoot
+                val n = GamingImporter(shizuku, journal).createTree(base) +
+                    GamingImporter(shizuku, journal).createConsoleFolders(roms, folders)
+                _ui.update { it.copy(importLog = listOf(LogLine("$base et $roms prêts ($n dossier(s) créé(s), un par console). Copie tes BIOS, clés et firmwares dedans, puis touche « Importer ».", false))) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 _ui.update { it.copy(importLog = listOf(LogLine("Erreur : ${e.message}", true))) }
             } finally { _ui.update { it.copy(importRunning = false) } }
@@ -887,6 +893,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { "Mise à jour impossible : ${e.message}" }
             _ui.update { it.copy(selfUpdateRunning = false, selfUpdateProgress = null, selfUpdateMsg = msg) }
+        }
+    }
+
+    fun checkBios() {
+        if (_ui.value.biosChecking || !requireReady()) return
+        _ui.update { it.copy(biosChecking = true) }
+        viewModelScope.launch {
+            val root = _ui.value.biosRoot
+            val names = if (app.odinsetup.booster.Cmd.validPath(root))
+                shizuku.exec("find ${app.odinsetup.booster.Cmd.quote(root)} -maxdepth 3 -type f 2>/dev/null | sed 's|.*/||'").output.lines() else emptyList()
+            _ui.update { it.copy(biosChecking = false, biosStatus = app.odinsetup.autosetup.BiosCheck.status(names)) }
         }
     }
 
