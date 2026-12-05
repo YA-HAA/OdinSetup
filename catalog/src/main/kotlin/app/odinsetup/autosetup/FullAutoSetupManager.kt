@@ -34,13 +34,40 @@ class ShizukuApkInstaller(private val shell: PrivilegedShell) : ApkInstaller {
     }
 }
 
+/**
+ * Essaie d'abord l'installation silencieuse (Shizuku). Si le système la bloque (Xiaomi/HyperOS :
+ * INSTALL_FAILED_USER_RESTRICTED), bascule sur l'installation Android classique avec confirmation.
+ */
+class FallbackApkInstaller(
+    private val primary: ApkInstaller,
+    private val fallback: ApkInstaller,
+    private val onFallback: suspend (String) -> Unit,
+) : ApkInstaller {
+    private var useFallback = false
+    override suspend fun install(apk: File): InstallResult {
+        if (!useFallback) {
+            val r = primary.install(apk)
+            if (r !is InstallResult.Failure || !isUserRestricted(r.message)) return r
+            useFallback = true
+            onFallback(
+                "Installation silencieuse bloquée par le système (INSTALL_FAILED_USER_RESTRICTED). " +
+                    "Sur Xiaomi / POCO / Redmi : Options développeur → active « Installer via USB » et « Débogage USB (paramètres de sécurité) ». " +
+                    "En attendant, Android va te demander de confirmer chaque installation.",
+            )
+        }
+        return fallback.install(apk)
+    }
+
+    companion object {
+        fun isUserRestricted(msg: String) = msg.contains("INSTALL_FAILED_USER_RESTRICTED", ignoreCase = true)
+    }
+}
+
 sealed interface SetupEvent {
     data class StepStarted(val index: Int, val total: Int, val title: String) : SetupEvent
     data class Log(val text: String, val error: Boolean = false) : SetupEvent
     /** 0..1 pour l'ensemble de l'auto-setup. */
     data class Progress(val fraction: Float) : SetupEvent
-    /** Le tri des ROMs attend la validation de l'utilisateur sur ce plan. */
-    data class RomPlanReady(val plan: RomPlan) : SetupEvent
     data class Finished(val okSteps: Int, val failedSteps: Int) : SetupEvent
 }
 
@@ -58,7 +85,12 @@ data class SetupOptions(
     val useTurnip: Boolean = true,
     val turnipRepo: String = TurnipFetcher.DEFAULT_REPO,
     val turnipNameRegex: String = ".*",
-    val romSearchRoots: List<String> = listOf("/storage/emulated/0/Download"),
+    val boost: app.odinsetup.booster.BoostOptions = app.odinsetup.booster.BoostOptions(),
+    /** Dossiers choisis pour les ROMs et les BIOS (interne ou carte microSD). */
+    val romsRoot: String = ConfigProfiles.ROMS,
+    val biosRoot: String = ConfigProfiles.BIOS,
+    /** Sous-dossiers déjà présents dans romsRoot, par console (ex. « nds » → « Nds »). */
+    val folderNames: Map<String, String> = emptyMap(),
 )
 
 class FullAutoSetupManager(
@@ -70,7 +102,6 @@ class FullAutoSetupManager(
     private val installer: ApkInstaller,
     private val pm: PackageManager,
     private val injector: ConfigInjector,
-    private val romOrganizer: RomOrganizer,
     private val coreInstaller: RetroArchCoreInstaller,
     private val turnip: TurnipFetcher,
     private val packageNameOf: (File) -> String?,
@@ -114,7 +145,7 @@ class FullAutoSetupManager(
     }
 
     fun run(o: SetupOptions): Flow<SetupEvent> = flow {
-        val total = 5
+        val total = 4
         var ok = 0
         var failed = 0
         val collector = this
@@ -137,7 +168,7 @@ class FullAutoSetupManager(
             if (o.dryRun) { log("(test) aucun réglage système modifié"); return@step true }
             val pkgs = catalog.filter { it.group != ConsoleGroup.TOOLS }
                 .flatMap { it.packageCandidates }.filter { isInstalled(it) }.filter { Cmd.validPackage(it) }
-            val res = booster.applyBoost(pkgs).toMutableList()
+            val res = booster.applyBoost(pkgs, o.boost).toMutableList()
             if (o.allowDebloat) {
                 for (item in DebloatCatalog.items) if (isInstalled(item.pkg)) res += booster.disable(item.pkg)
             } else {
@@ -191,7 +222,7 @@ class FullAutoSetupManager(
 
         // 4 — Configurations
         step(4, "Configurations (sauvegarde .bak)") {
-            val profile = ProfileBuilder.build(o.choices) + if (o.retroArchSharedCoresDir) listOf(ConfigProfiles.retroArchPublicCores) else emptyList()
+            val profile = ProfileBuilder.build(o.choices, romsRoot = o.romsRoot, biosRoot = o.biosRoot, folderNames = o.folderNames) + if (o.retroArchSharedCoresDir) listOf(ConfigProfiles.retroArchPublicCores) else emptyList()
             val lines = injector.applyProfile(
                 profile, { isInstalled(it) }, o.applyUnverifiedKeys, o.dryRun,
                 launchOnce = { pkg ->
@@ -204,14 +235,6 @@ class FullAutoSetupManager(
             )
             lines.forEach { log("${it.target} : ${it.message}", !it.ok) }
             lines.all { it.ok }
-        }
-
-        // 5 — ROMs / BIOS : plan uniquement, le déplacement attend la validation
-        step(5, "Tri des ROMs et BIOS (plan à valider)") {
-            val plan = romOrganizer.plan(o.romSearchRoots)
-            log("${plan.moves.size} ROM(s) et ${plan.biosMoves.size} BIOS à ranger, ${plan.ambiguous.size} fichier(s) ambigus laissés en place.")
-            emit(SetupEvent.RomPlanReady(plan))
-            true
         }
 
         emit(SetupEvent.Finished(ok, failed))

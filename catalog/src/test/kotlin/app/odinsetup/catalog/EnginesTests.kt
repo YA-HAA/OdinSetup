@@ -38,6 +38,24 @@ class EnginesTests {
         assertTrue(e.single { it.key == "video_shader" }.value.endsWith("crt/crt-geom.slangp\""))
     }
 
+    @Test fun pathsFollowChosenFolders() {
+        val p = ProfileBuilder.build(SetupChoices(), romsRoot = "/storage/emulated/0/Roms", biosRoot = "/storage/ABCD-1234/BIOS", folderNames = mapOf("gc" to "GameCube"))
+        val dolphin = p.first { it.name == "Dolphin : général" }.edits
+        assertEquals("/storage/emulated/0/Roms/GameCube", dolphin.first { it.key == "ISOPath0" }.value)
+        assertEquals("/storage/emulated/0/Roms/wii", dolphin.first { it.key == "ISOPath1" }.value)
+        val ra = p.first { it.name == "RetroArch" }.edits
+        assertEquals("\"/storage/ABCD-1234/BIOS\"", ra.first { it.key == "system_directory" }.value)
+        assertEquals("\"/storage/emulated/0/Roms\"", ra.first { it.key == "rgui_browser_directory" }.value)
+    }
+
+    @Test fun userFolderNamesAreRecognised() {
+        assertEquals("gb", app.odinsetup.autosetup.RomOrganizer.folderKey("Gb"))
+        assertEquals("nds", app.odinsetup.autosetup.RomOrganizer.folderKey("Nds"))
+        assertEquals("n3ds", app.odinsetup.autosetup.RomOrganizer.folderKey("3ds"))
+        assertEquals("n64", app.odinsetup.autosetup.RomOrganizer.folderKey("N64"))
+        assertEquals("gbc", app.odinsetup.autosetup.RomOrganizer.folderKey("Gbc"))
+    }
+
     @Test fun edenEditsCarryDefaultPairs() {
         val eden = ConfigProfiles.odin2Portal.first { it.name.startsWith("Eden") }
         assertTrue(eden.edits.filter { it.section == "Renderer" }.all { it.qtDefaultPair })

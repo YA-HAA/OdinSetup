@@ -32,7 +32,29 @@ object ProfileBuilder {
         "Flycast|rend.Resolution" to "720",
     )
 
-    fun build(c: SetupChoices, base: List<ConfigTarget> = ConfigProfiles.odin2Portal): List<ConfigTarget> =
+    /**
+     * Remplace les chemins par défaut par ceux choisis : [romsRoot] (ex. /storage/emulated/0/Roms ou la microSD),
+     * [biosRoot], et le vrai nom des sous-dossiers existants ([folderNames] : « gb » → « Gb »).
+     */
+    fun remap(value: String, romsRoot: String, biosRoot: String, folderNames: Map<String, String> = emptyMap()): String {
+        var v = value
+        for ((key, name) in folderNames) {
+            v = v.replace(Regex(Regex.escape("${ConfigProfiles.ROMS}/$key") + "(?=[\"/]|$)"), Regex.escapeReplacement("$romsRoot/$name"))
+        }
+        return v.replace(ConfigProfiles.ROMS, romsRoot).replace(ConfigProfiles.BIOS, biosRoot)
+    }
+
+    fun build(
+        c: SetupChoices,
+        base: List<ConfigTarget> = ConfigProfiles.odin2Portal,
+        romsRoot: String = ConfigProfiles.ROMS,
+        biosRoot: String = ConfigProfiles.BIOS,
+        folderNames: Map<String, String> = emptyMap(),
+    ): List<ConfigTarget> = buildRaw(c, base).map { t ->
+        t.copy(edits = t.edits.map { it.copy(value = remap(it.value, romsRoot, biosRoot, folderNames)) })
+    }
+
+    private fun buildRaw(c: SetupChoices, base: List<ConfigTarget>): List<ConfigTarget> =
         base.map { t ->
             val id = t.name.substringBefore(' ')
             var edits = t.edits.map { e ->

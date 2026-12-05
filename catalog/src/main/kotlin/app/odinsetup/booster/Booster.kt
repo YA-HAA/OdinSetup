@@ -21,16 +21,23 @@ interface PrivilegedShell {
 object Cmd {
     private val pkg = Regex("^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z0-9_]+)+$")
     private val safeValue = Regex("^[A-Za-z0-9._-]+$")
-    private val safePath = Regex("^/[A-Za-z0-9_./ -]*$")
+
 
     /** Les noms de paquet viennent d'un JSON téléchargé : on les valide avant tout usage en shell. */
     fun validPackage(p: String) = pkg.matches(p)
     fun validValue(v: String) = safeValue.matches(v)
 
-    fun validPath(p: String) = safePath.matches(p) && !p.contains("..")
+    /**
+     * Chemin absolu sans saut de ligne, caractère nul ni segment « .. ». Les noms de ROM réels contiennent
+     * parenthèses, crochets, apostrophes, « & »… : ils sont acceptés et protégés par [quote].
+     */
+    fun validPath(p: String) = p.startsWith("/") && p.none { it == '\n' || it == '\r' || it == '\u0000' } &&
+        p.split('/').none { it == ".." }
+
+    /** Guillemets simples pour sh : une apostrophe devient '\'' . */
     fun quote(path: String): String {
         require(validPath(path)) { "Chemin refusé : $path" }
-        return "'$path'"
+        return "'" + path.replace("'", "'\\''") + "'"
     }
 }
 
@@ -73,6 +80,15 @@ class FileBackupStore(private val file: File) : BackupStore {
 
 data class StepResult(val label: String, val ok: Boolean, val detail: String = "")
 
+/** Ce que l'utilisateur a coché dans l'assistant. */
+data class BoostOptions(
+    val refresh: Boolean = true,
+    val animations: Boolean = true,
+    val performance: Boolean = true,
+    val doze: Boolean = true,
+    val whitelist: Boolean = true,
+)
+
 // ---------------------------------------------------------------------------------------------
 // Debloat : liste fermée de paquets connus. Rien d'autre ne peut être gelé.
 // ---------------------------------------------------------------------------------------------
@@ -109,7 +125,7 @@ class Booster(
      * Applique les réglages. La sauvegarde est écrite AVANT toute modification et jamais écrasée
      * par un second appel (sinon on sauvegarderait des valeurs déjà modifiées).
      */
-    suspend fun applyBoost(emulatorPackages: Collection<String>): List<StepResult> {
+    suspend fun applyBoost(emulatorPackages: Collection<String>, opts: BoostOptions = BoostOptions()): List<StepResult> {
         val steps = mutableListOf<StepResult>()
         val b = store.load() ?: BoosterBackup()
 
@@ -131,16 +147,22 @@ class Booster(
             steps += StepResult(label, !failed, r.output.trim())
         }
 
-        run("Écran ${hz()} Hz (min)", "settings put system min_refresh_rate ${hz()}")
-        run("Écran ${hz()} Hz (max)", "settings put system peak_refresh_rate ${hz()}")
-        run("Animation fenêtres 0", "settings put global window_animation_scale 0.0")
-        run("Animation transitions 0", "settings put global transition_animation_scale 0.0")
-        run("Animation durée 0", "settings put global animator_duration_scale 0.0")
-
-        b.fixedPerformanceTouched = true
-        store.save(b)
-        run("Mode performance fixe", "cmd power set-fixed-performance-mode-enabled true")
-        run("Doze désactivé", "dumpsys deviceidle disable")
+        if (opts.refresh) {
+            run("Écran ${hz()} Hz (min)", "settings put system min_refresh_rate ${hz()}")
+            run("Écran ${hz()} Hz (max)", "settings put system peak_refresh_rate ${hz()}")
+        }
+        if (opts.animations) {
+            run("Animation fenêtres 0", "settings put global window_animation_scale 0.0")
+            run("Animation transitions 0", "settings put global transition_animation_scale 0.0")
+            run("Animation durée 0", "settings put global animator_duration_scale 0.0")
+        }
+        if (opts.performance) {
+            b.fixedPerformanceTouched = true
+            store.save(b)
+            run("Mode performance fixe", "cmd power set-fixed-performance-mode-enabled true")
+        }
+        if (opts.doze) run("Doze désactivé", "dumpsys deviceidle disable")
+        if (!opts.whitelist) return steps
 
         val current = shell.exec("dumpsys deviceidle whitelist").output
         for (pkg in emulatorPackages.distinct().filter(Cmd::validPackage)) {

@@ -2,77 +2,249 @@ package app.odinsetup.autosetup
 
 import app.odinsetup.booster.Cmd
 import app.odinsetup.booster.PrivilegedShell
+import java.util.Base64
 
-data class PlannedMove(val from: String, val to: String)
-data class RomPlan(val moves: List<PlannedMove>, val ambiguous: List<String>, val biosMoves: List<PlannedMove>)
+/** Dossiers de destination (noms façon ES-DE, reconnus par la plupart des frontends). */
+data class RomSystem(val key: String, val label: String)
+
+object RomSystems {
+    val all = listOf(
+        RomSystem("gb", "Game Boy"), RomSystem("gbc", "Game Boy Color"), RomSystem("gba", "Game Boy Advance"),
+        RomSystem("nes", "NES"), RomSystem("snes", "Super Nintendo"), RomSystem("n64", "Nintendo 64"),
+        RomSystem("nds", "Nintendo DS"), RomSystem("n3ds", "Nintendo 3DS"), RomSystem("gc", "GameCube"),
+        RomSystem("wii", "Wii"), RomSystem("wiiu", "Wii U"), RomSystem("switch", "Switch"),
+        RomSystem("psx", "PlayStation"), RomSystem("ps2", "PlayStation 2"), RomSystem("psp", "PSP"),
+        RomSystem("psvita", "PS Vita"), RomSystem("mastersystem", "Master System"), RomSystem("megadrive", "Mega Drive"),
+        RomSystem("gamegear", "Game Gear"), RomSystem("saturn", "Saturn"), RomSystem("dreamcast", "Dreamcast"),
+        RomSystem("pcengine", "PC Engine"), RomSystem("arcade", "Arcade (MAME / FBNeo)"),
+    )
+    fun label(key: String?) = all.firstOrNull { it.key == key }?.label ?: "À choisir"
+}
 
 /**
- * Plan de tri des ROMs et BIOS. Ne déplace rien tant que [execute] n'est pas appelé avec confirmation.
- * Jamais de suppression, jamais d'écrasement (mv -n). Chaque déplacement est journalisé pour [undo].
+ * Un fichier trouvé. [system] = dossier proposé (null = l'utilisateur doit choisir).
+ * [companionOf] : fichier .bin qui accompagne un .cue / .gdi et suit son choix.
+ */
+data class RomCandidate(
+    val path: String,
+    val system: String?,
+    val reason: String,
+    val isBios: Boolean = false,
+    val companionOf: String? = null,
+) {
+    val fileName: String get() = path.substringAfterLast('/')
+}
+
+data class RomPlan(val items: List<RomCandidate>, val romsRoot: String, val biosRoot: String) {
+    val sure: List<RomCandidate> get() = items.filter { it.system != null || it.isBios }
+    val toChoose: List<RomCandidate> get() = items.filter { it.system == null && !it.isBios && it.companionOf == null }
+}
+
+data class PlannedMove(val from: String, val to: String)
+
+/** Dossier de ROMs trouvé sur l'appareil, avec ses sous-dossiers reconnus (clé console → nom réel). */
+data class DetectedRomFolder(val path: String, val systems: Map<String, String>, val fileCount: Int)
+
+/**
+ * Tri des ROMs et BIOS. Rien n'est déplacé sans confirmation, rien n'est écrasé (mv -n) ni supprimé.
+ * Chaque déplacement est journalisé pour [undo].
  */
 class RomOrganizer(
     private val shell: PrivilegedShell,
-    private val romsRoot: String = "/storage/emulated/0/ROMs",
-    private val biosRoot: String = "/storage/emulated/0/BIOS",
-    private val logPath: String = "/storage/emulated/0/ROMs/.odinsetup_moves.log",
+    val romsRoot: String = "/storage/emulated/0/ROMs",
+    val biosRoot: String = "/storage/emulated/0/BIOS",
 ) {
+    private val logPath get() = "$romsRoot/.odinsetup_moves.log"
+
     companion object {
-        /** Extensions sans ambiguïté. .iso / .bin / .cue / .chd / .img sont volontairement absentes. */
+        /** Extensions sans ambiguïté. */
         val byExtension: Map<String, String> = mapOf(
-            "gba" to "gba", "gbc" to "gbc", "gb" to "gb", "nes" to "nes",
+            "gba" to "gba", "gbc" to "gbc", "gb" to "gb", "nes" to "nes", "fds" to "nes",
             "sfc" to "snes", "smc" to "snes", "nds" to "nds",
-            "3ds" to "3ds", "cci" to "3ds", "cxi" to "3ds",
+            "3ds" to "n3ds", "cci" to "n3ds", "cxi" to "n3ds", "cia" to "n3ds",
             "nsp" to "switch", "xci" to "switch",
-            "gcm" to "gc", "gcz" to "gc", "rvz" to "gc", "wbfs" to "wii",
+            "gcm" to "gc", "gcz" to "gc", "rvz" to "gc", "wbfs" to "wii", "wua" to "wiiu", "wux" to "wiiu",
             "cso" to "psp", "pbp" to "psp", "gdi" to "dreamcast", "cdi" to "dreamcast",
             "z64" to "n64", "n64" to "n64", "v64" to "n64",
-            "md" to "megadrive", "gen" to "megadrive", "sms" to "mastersystem", "gg" to "gamegear",
+            "md" to "megadrive", "gen" to "megadrive", "smd" to "megadrive", "sms" to "mastersystem", "gg" to "gamegear",
+            "pce" to "pcengine", "vpk" to "psvita",
         )
-        private val biosName = Regex("^(scph\\d+|ps2-\\d+.*|dc_boot|dc_flash|gba_bios|bios\\d*)\\.(bin|rom)$", RegexOption.IGNORE_CASE)
+        /** Peuvent être des jeux mais la console ne se devine pas à l'extension. */
+        val ambiguousExt = setOf("zip", "7z", "iso", "bin", "cue", "chd", "img", "m3u", "rar")
 
-        fun classify(path: String): String? {
-            val ext = path.substringAfterLast('.', "").lowercase()
-            return byExtension[ext]
+        private val biosName = Regex(
+            "^(scph[-_]?\\d+.*|ps2-\\d+.*|dc_boot|dc_flash|gba_bios|bios\\d*|bios7|bios9|firmware|syscard\\d?|sega_101|mpr-\\d+.*)\\.(bin|rom)$",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Mots dans un nom de dossier → console. Testés sur des mots entiers. */
+        private val folderWords: List<Pair<Regex, String>> = listOf(
+            "gba|gameboy ?advance" to "gba", "gbc|gameboy ?color" to "gbc", "gb|gameboy" to "gb",
+            "snes|super ?nintendo|super ?nes|sfc" to "snes", "nes|famicom" to "nes", "n64|nintendo ?64" to "n64",
+            "nds|ds" to "nds", "3ds|n3ds" to "n3ds", "gamecube|gc|ngc" to "gc", "wii ?u" to "wiiu", "wii" to "wii",
+            "switch" to "switch", "psx|ps1|playstation ?1?" to "psx", "ps2|playstation ?2" to "ps2",
+            "psp" to "psp", "vita|psvita" to "psvita", "megadrive|mega ?drive|genesis|md" to "megadrive",
+            "master ?system|sms" to "mastersystem", "game ?gear|gg" to "gamegear", "saturn" to "saturn",
+            "dreamcast|dc" to "dreamcast", "pc ?engine|pce|turbografx" to "pcengine",
+            "arcade|mame|fbneo|fba|neogeo" to "arcade",
+        ).map { (w, k) -> Regex("(^|[^a-z0-9])($w)([^a-z0-9]|$)") to k }
+
+        /** Console correspondant à un nom de dossier (« Gb », « GBA roms », « PS1 »…). */
+        fun folderKey(name: String): String? = folderHint("/x/$name/f")
+
+        fun ext(path: String) = path.substringAfterLast('/').substringAfterLast('.', "").lowercase()
+        fun classify(path: String): String? = byExtension[ext(path)]
+        fun isBios(path: String) = biosName.matches(path.substringAfterLast('/'))
+
+        /** Console devinée d'après les dossiers parents (le plus proche d'abord), ex. « /Documents/GBA roms/x.zip ». */
+        fun folderHint(path: String): String? {
+            val dirs = path.split('/').dropLast(1).reversed().take(3)
+            for (d in dirs) {
+                val n = d.lowercase()
+                folderWords.firstOrNull { it.first.containsMatchIn(n) }?.let { return it.second }
+            }
+            return null
         }
 
-        fun isBios(path: String) = biosName.matches(path.substringAfterLast('/'))
+        /**
+         * Lit le nom du premier fichier d'un .zip à partir de son en-tête local (les 30 premiers octets + nom).
+         * Suffit pour les ROMs « 1 jeu = 1 zip ». null si ce n'est pas un zip lisible.
+         */
+        fun firstZipEntry(head: ByteArray): String? {
+            if (head.size < 30) return null
+            fun u16(o: Int) = (head[o].toInt() and 0xff) or ((head[o + 1].toInt() and 0xff) shl 8)
+            if (u16(0) != 0x4b50 || u16(2) != 0x0403) return null
+            val n = u16(26)
+            if (n == 0 || 30 + n > head.size) return null
+            return String(head, 30, n, Charsets.UTF_8)
+        }
+
+        /** Console d'un zip d'après son contenu. Un zip de puces (.bin, .rom, sans extension…) ressemble à de l'arcade. */
+        fun classifyZipContent(entry: String?): Pair<String?, String> {
+            if (entry == null) return null to "zip illisible"
+            val e = ext(entry)
+            byExtension[e]?.let { return it to "zip contenant .$e" }
+            if (e in setOf("iso", "cue", "bin", "chd")) return null to "zip contenant .$e"
+            return "arcade" to "zip de puces (${entry.substringAfterLast('/')}) : probablement arcade"
+        }
     }
 
-    /** [roots] : dossiers à parcourir (ex. /storage/emulated/0/Download, carte SD). */
-    suspend fun plan(roots: List<String>): RomPlan {
-        val moves = mutableListOf<PlannedMove>()
-        val bios = mutableListOf<PlannedMove>()
-        val ambiguous = mutableListOf<String>()
-        for (root in roots.filter(Cmd::validPath)) {
+    private suspend fun zipHead(path: String): ByteArray? {
+        val r = shell.exec("head -c 1024 ${Cmd.quote(path)} | base64 -w 0")
+        if (!r.ok) return null
+        return runCatching { Base64.getDecoder().decode(r.output.trim()) }.getOrNull()
+    }
+
+    /** Déjà rangé : dans un sous-dossier de la destination (comparaison sans casse : le stockage Android l'ignore). */
+    private fun alreadySorted(p: String): Boolean {
+        if (p.startsWith("$biosRoot/", ignoreCase = true)) return true
+        if (!p.startsWith("$romsRoot/", ignoreCase = true)) return false
+        return p.substring(romsRoot.length + 1).contains('/')
+    }
+
+    /** Parcourt [roots] (sans descendre dans Android/ ni dans les dossiers déjà rangés). */
+    suspend fun plan(roots: List<String>, onProgress: suspend (String) -> Unit = {}): RomPlan {
+        val items = mutableListOf<RomCandidate>()
+        val seen = HashSet<String>()
+        for (root in roots.filter(Cmd::validPath).distinct()) {
+            onProgress("Analyse de $root…")
             val listing = shell.exec("find ${Cmd.quote(root)} -type f 2>/dev/null").output
-            for (p in listing.lineSequence().map { it.trim() }.filter { it.startsWith("/") }) {
-                if (p.startsWith("$romsRoot/") || p.startsWith("$biosRoot/")) continue // déjà rangé
-                when {
-                    isBios(p) -> bios += PlannedMove(p, "$biosRoot/${p.substringAfterLast('/')}")
-                    classify(p) != null -> moves += PlannedMove(p, "$romsRoot/${classify(p)}/${p.substringAfterLast('/')}")
-                    p.substringAfterLast('.', "").lowercase() in setOf("iso", "bin", "cue", "chd", "img") -> ambiguous += p
+            val files = listing.lineSequence().map { it.trim() }
+                .filter { it.startsWith("/") && seen.add(it) }
+                .filterNot { "/Android/" in it || "/." in it || alreadySorted(it) }
+                .toList()
+            val cueStems = files.filter { ext(it) in setOf("cue", "gdi") }.associateBy { it.substringBeforeLast('.') }
+            var zips = 0
+            for (p in files) {
+                val e = ext(p)
+                val c = when {
+                    isBios(p) -> RomCandidate(p, null, "BIOS reconnu", isBios = true)
+                    byExtension[e] != null -> RomCandidate(p, byExtension[e], "extension .$e")
+                    e == "bin" && cueStems.keys.any { p.startsWith(it) } -> {
+                        val parent = cueStems.entries.first { p.startsWith(it.key) }.value
+                        RomCandidate(p, null, "piste de ${parent.substringAfterLast('/')}", companionOf = parent)
+                    }
+                    e == "zip" && zips++ < 1000 -> {
+                        val (sys, why) = classifyZipContent(zipHead(p)?.let(::firstZipEntry))
+                        val hint = folderHint(p)
+                        when {
+                            sys != null && sys != "arcade" -> RomCandidate(p, sys, why)
+                            hint != null -> RomCandidate(p, hint, "dossier « ${p.split('/').dropLast(1).last()} » ; $why")
+                            else -> RomCandidate(p, null, why + if (sys == "arcade") " (à confirmer)" else "")
+                        }
+                    }
+                    e == "rar" -> RomCandidate(p, null, "archive .rar : les émulateurs ne la lisent pas, à décompresser (laissée en place par défaut)")
+                    e in ambiguousExt -> folderHint(p)?.let { RomCandidate(p, it, "dossier « ${p.split('/').dropLast(1).last()} »") }
+                        ?: RomCandidate(p, null, ".$e : console impossible à deviner")
+                    else -> null
                 }
+                if (c != null) items += c
             }
         }
-        return RomPlan(moves, ambiguous, bios)
+        return RomPlan(items, romsRoot, biosRoot)
     }
 
-    /** Déplace uniquement ce qui est dans le plan, sans écraser. À n'appeler qu'après confirmation de l'utilisateur. */
-    suspend fun execute(plan: RomPlan, confirmed: Boolean): List<String> {
+    /** Destinations finales selon les choix de l'utilisateur ([choices] : chemin → console, null = ne pas déplacer). */
+    fun moves(plan: RomPlan, choices: Map<String, String?>, folderNames: Map<String, String> = emptyMap()): List<PlannedMove> {
+        fun dir(key: String) = "$romsRoot/${folderNames[key] ?: key}"
+        fun target(c: RomCandidate): String? = when {
+            c.isBios -> biosRoot
+            c.companionOf != null -> choices[c.companionOf]?.let(::dir)
+            else -> choices[c.path]?.let(::dir)
+        }
+        return plan.items.mapNotNull { c -> target(c)?.let { PlannedMove(c.path, "$it/${c.fileName}") } }
+            .filterNot { it.from.equals(it.to, ignoreCase = true) }
+    }
+
+    /** Sous-dossiers existants de la destination, par console. */
+    suspend fun existingFolders(): Map<String, String> {
+        val out = shell.exec("find ${Cmd.quote(romsRoot)} -mindepth 1 -maxdepth 1 -type d 2>/dev/null").output
+        return out.lineSequence().map { it.trim().substringAfterLast('/') }.filter { it.isNotBlank() && !it.startsWith(".") }
+            .mapNotNull { n -> folderKey(n)?.let { it to n } }.distinctBy { it.first }.toMap()
+    }
+
+    /** Dossiers de ROMs déjà présents à la racine des stockages (Roms, ROMs, Games, Jeux, Emulation…). */
+    suspend fun detectRomFolders(bases: List<String>): List<DetectedRomFolder> {
+        val nameRx = Regex("^(roms?|games?|jeux|emulation|retro)$", RegexOption.IGNORE_CASE)
+        val found = mutableListOf<DetectedRomFolder>()
+        for (b in bases.filter(Cmd::validPath)) {
+            val dirs = shell.exec("find ${Cmd.quote(b)} -mindepth 1 -maxdepth 1 -type d 2>/dev/null").output.lineSequence()
+                .map { it.trim() }.filter { it.startsWith("/") && nameRx.matches(it.substringAfterLast('/')) }
+            for (d in dirs) {
+                val subs = shell.exec("find ${Cmd.quote(d)} -mindepth 1 -maxdepth 1 -type d 2>/dev/null").output.lineSequence()
+                    .map { it.trim().substringAfterLast('/') }.filter { it.isNotBlank() }.toList()
+                val systems = subs.mapNotNull { n -> folderKey(n)?.let { it to n } }.toMap()
+                val files = shell.exec("find ${Cmd.quote(d)} -type f 2>/dev/null | wc -l").output.trim().toIntOrNull() ?: 0
+                found += DetectedRomFolder(d, systems, files)
+            }
+        }
+        return found
+    }
+
+    /** Déplace sans écraser. À n'appeler qu'après confirmation de l'utilisateur. */
+    suspend fun execute(moves: List<PlannedMove>, confirmed: Boolean, onProgress: suspend (Int, Int) -> Unit = { _, _ -> }): List<String> {
         require(confirmed) { "Déplacement non confirmé par l'utilisateur." }
         val report = mutableListOf<String>()
-        for (m in plan.moves + plan.biosMoves) {
-            if (!Cmd.validPath(m.from) || !Cmd.validPath(m.to)) { report += "ignoré (chemin non sûr) : ${m.from}"; continue }
+        moves.forEachIndexed { i, m ->
+            onProgress(i, moves.size)
+            if (!Cmd.validPath(m.from) || !Cmd.validPath(m.to)) { report += "ignoré (chemin refusé) : ${m.from}"; return@forEachIndexed }
             shell.exec("mkdir -p ${Cmd.quote(m.to.substringBeforeLast('/'))}")
-            val r = shell.exec("mv -n ${Cmd.quote(m.from)} ${Cmd.quote(m.to)} && echo '${m.from}\t${m.to}' >> ${Cmd.quote(logPath)}")
-            report += if (r.ok) "déplacé : ${m.from} -> ${m.to}" else "échec : ${m.from}"
+            if (shell.exec("[ -e ${Cmd.quote(m.to)} ] && echo Y").output.contains("Y")) {
+                report += "déjà présent, laissé en place : ${m.from.substringAfterLast('/')}"; return@forEachIndexed
+            }
+            val r = shell.exec(
+                "mv -n ${Cmd.quote(m.from)} ${Cmd.quote(m.to)} && [ -e ${Cmd.quote(m.to)} ] && " +
+                    "printf '%s\\t%s\\n' ${Cmd.quote(m.from)} ${Cmd.quote(m.to)} >> ${Cmd.quote(logPath)}",
+            )
+            report += if (r.ok) "déplacé : ${m.from.substringAfterLast('/')} → ${m.to.substringBeforeLast('/')}" else "échec : ${m.from} (${r.output.trim()})"
         }
+        onProgress(moves.size, moves.size)
         return report
     }
 
-    /** Annule les déplacements journalisés (remet chaque fichier à son emplacement d'origine s'il est libre). */
+    /** Remet chaque fichier journalisé à son emplacement d'origine (s'il est libre). */
     suspend fun undo(): List<String> {
-        val log = shell.exec("cat ${Cmd.quote(logPath)}").output
+        val log = shell.exec("cat ${Cmd.quote(logPath)} 2>/dev/null").output
         val report = mutableListOf<String>()
         for (line in log.lineSequence().filter { it.contains('\t') }.toList().reversed()) {
             val (from, to) = line.split('\t', limit = 2)
@@ -81,6 +253,7 @@ class RomOrganizer(
             val r = shell.exec("mv -n ${Cmd.quote(to)} ${Cmd.quote(from)}")
             report += if (r.ok) "remis : $from" else "échec : $from"
         }
+        if (report.isNotEmpty()) shell.exec("mv ${Cmd.quote(logPath)} ${Cmd.quote("$logPath.annule")}")
         return report
     }
 }
