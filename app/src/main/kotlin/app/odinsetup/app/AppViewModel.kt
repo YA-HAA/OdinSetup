@@ -33,6 +33,7 @@ import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
 import app.odinsetup.autosetup.GamingImporter
 import app.odinsetup.autosetup.LanFetcher
+import app.odinsetup.autosetup.UrlRestorer
 import app.odinsetup.autosetup.DiagnosticsCollector
 import app.odinsetup.autosetup.DiagApp
 import app.odinsetup.autosetup.PlannedMove
@@ -125,6 +126,10 @@ data class AppUi(
     val importLog: List<LogLine> = emptyList(),
     val reapplyRunning: Boolean = false,
     val reapplyLog: List<LogLine> = emptyList(),
+    val firstLaunchRunning: Boolean = false,
+    val firstLaunchItem: String? = null,
+    /** Émulateur ouvert qui attend que l'utilisateur ait choisi ses dossiers. */
+    val firstLaunchWait: String? = null,
     val diagRunning: Boolean = false,
     val diagProgress: Float? = null,
     val diagItem: String? = null,
@@ -704,6 +709,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Restaure sa propre sauvegarde (.zip hébergée par l'utilisateur), puis lance l'import. Le mot de passe n'est jamais enregistré. */
+    fun restoreFromUrl(url: String, user: String, password: String, grantPermissions: Boolean) {
+        if (_ui.value.importRunning || job?.isActive == true || !requireReady()) return
+        prefs.restoreUrl = url.trim()
+        _ui.update { it.copy(importRunning = true, importLog = emptyList(), importProgress = 0f, importItem = null) }
+        viewModelScope.launch {
+            var ok = false
+            try {
+                val ctx = getApplication<Application>()
+                ok = UrlRestorer(shizuku, File(ctx.cacheDir, "restore")).restore(
+                    url, user, password, _ui.value.gamingRoot,
+                    onProgress = { f, item -> _ui.update { it.copy(importProgress = f, importItem = item) } },
+                ) { t, e -> _ui.update { it.copy(importLog = it.importLog + LogLine(t, e)) } }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(importLog = it.importLog + LogLine("Erreur : ${e.message}", true)) }
+            } finally {
+                _ui.update { it.copy(importRunning = false, importProgress = null, importItem = null) }
+            }
+            if (ok) importGaming(grantPermissions, keepLog = true)
+        }
+    }
+
+    val restoreUrl: String get() = prefs.restoreUrl
+
     fun importGaming(grantPermissions: Boolean, keepLog: Boolean = false) {
         if (_ui.value.importRunning || job?.isActive == true || !requireReady()) return
         _ui.update { it.copy(importRunning = true, importLog = if (keepLog) it.importLog else emptyList(), importProgress = 0f, importItem = null) }
@@ -721,6 +750,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { File(getApplication<Application>().filesDir, "last_import.log").writeText(_ui.value.importLog.joinToString("\n") { (if (it.error) "[ERREUR] " else "") + it.text }) }
                 reapplyConfigs() // les émulateurs pointent vers le dossier BIOS
             }
+        }
+    }
+
+    // --- Premier lancement guidé ----------------------------------------------------------------------
+    private var firstLaunchGate: CompletableDeferred<Unit>? = null
+
+    fun firstLaunchContinue() { firstLaunchGate?.complete(Unit) }
+
+    /** Ouvre RetroArch, Flycast et Eden quelques secondes (ils créent leur config seuls), puis PPSSPP et Azahar un par un (choix de dossier à faire), puis réapplique. */
+    fun firstLaunchAll() {
+        if (_ui.value.firstLaunchRunning || _ui.value.reapplyRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(firstLaunchRunning = true, firstLaunchItem = null, firstLaunchWait = null) }
+        viewModelScope.launch {
+            try {
+                val auto = listOf("RetroArch" to listOf("com.retroarch.aarch64", "com.retroarch"), "Flycast" to listOf("com.flycast.emulator"), "Eden" to listOf("dev.eden.eden_emulator"))
+                val manual = listOf("PPSSPP" to listOf("org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"), "Azahar" to listOf("org.azahar_emu.azahar"))
+                val back = "monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1"
+                for ((name, pk) in auto) {
+                    val pkg = pk.firstOrNull { versionOf(listOf(it)) != null } ?: continue
+                    _ui.update { it.copy(firstLaunchItem = "Ouverture de $name…") }
+                    shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+                    delay(7000)
+                    shizuku.exec("am force-stop $pkg")
+                    shizuku.exec(back)
+                    delay(800)
+                }
+                for ((name, pk) in manual) {
+                    val pkg = pk.firstOrNull { versionOf(listOf(it)) != null } ?: continue
+                    _ui.update { it.copy(firstLaunchItem = "$name est ouvert : choisis ses dossiers, puis ferme-le, le suivant s'ouvrira seul", firstLaunchWait = name) }
+                    val gate = CompletableDeferred<Unit>().also { firstLaunchGate = it }
+                    shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+                    // On attend que l'utilisateur ferme l'émulateur (retour à l'accueil ou ailleurs) ; le sélecteur de dossier
+                    // et les demandes d'autorisation du système comptent comme « encore dedans ». Bouton « J'ai fini » en secours.
+                    val helpers = Regex("permissioncontroller|documentsui|packageinstaller|externalstorage")
+                    var seen = false
+                    var away = 0
+                    val t0 = System.currentTimeMillis()
+                    while (!gate.isCompleted && System.currentTimeMillis() - t0 < 15 * 60_000L) {
+                        delay(2000)
+                        val top = shizuku.exec("dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity|mResumedActivity' | head -3").output
+                        val inside = top.contains(pkg) || helpers.containsMatchIn(top)
+                        if (inside) { seen = true; away = 0 } else if (seen) away++ else if (System.currentTimeMillis() - t0 > 25_000L) away = 3
+                        if (away >= 3) break
+                    }
+                    shizuku.exec("am force-stop $pkg")
+                    _ui.update { it.copy(firstLaunchWait = null) }
+                    delay(800)
+                }
+                shizuku.exec(back)
+            } finally {
+                firstLaunchGate = null
+                _ui.update { it.copy(firstLaunchRunning = false, firstLaunchItem = null, firstLaunchWait = null) }
+            }
+            reapplyConfigs()
         }
     }
 
