@@ -718,6 +718,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(importLog = it.importLog + LogLine("Erreur : ${e.message}", true)) }
             } finally {
                 _ui.update { it.copy(importRunning = false, importProgress = null, importItem = null) }
+                runCatching { File(getApplication<Application>().filesDir, "last_import.log").writeText(_ui.value.importLog.joinToString("\n") { (if (it.error) "[ERREUR] " else "") + it.text }) }
                 reapplyConfigs() // les émulateurs pointent vers le dossier BIOS
             }
         }
@@ -771,6 +772,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val footer = buildString {
                     appendLine("Paquets installés par l'appli : ${j.installedPackages.joinToString().ifBlank { "aucun" }}")
                     appendLine("Fichiers créés : ${j.createdFiles.size} · dossiers créés : ${j.createdDirs.size} · arbres : ${j.createdTrees.size}")
+                    appendLine("--- Dernier import Gaming ---")
+                    appendLine(runCatching { File(ctx.filesDir, "last_import.log").readText().lines().takeLast(60).joinToString("\n") }.getOrDefault("(aucun import enregistré)"))
                     appendLine("--- Dernier journal d'installation ---")
                     if (s.log.isNotEmpty()) s.log.takeLast(120).forEach { appendLine((if (it.error) "[ERREUR] " else "") + it.text) }
                     else appendLine(runCatching { File(ctx.filesDir, "last_setup.log").readText().lines().takeLast(120).joinToString("\n") }.getOrDefault("(aucun journal enregistré)"))
