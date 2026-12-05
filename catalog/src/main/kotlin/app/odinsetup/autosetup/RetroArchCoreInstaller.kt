@@ -72,11 +72,16 @@ class RetroArchCoreInstaller(
     }
 
     /** @return nombre de cœurs copiés. Les échecs (404, etc.) sont journalisés sans arrêter les autres. */
-    suspend fun installCores(root: String, log: suspend (String, Boolean) -> Unit): Int {
+    suspend fun installCores(
+        root: String,
+        log: suspend (String, Boolean) -> Unit,
+        progress: (Int, Int, String, Float?) -> Unit = { _, _, _, _ -> },
+    ): Int {
         var ok = 0
-        for (core in cores) {
+        for ((i, core) in cores.withIndex()) {
             try {
-                val zip = downloader.download(Asset("$core.zip", coreUrl(core)), "core-$core.zip") { }
+                progress(i, cores.size, core, 0f)
+                val zip = downloader.download(Asset("$core.zip", coreUrl(core)), "core-$core.zip") { f -> progress(i, cores.size, core, f) }
                 val files = unzip(zip, File(workDir, "core-$core"))
                 val so = files.firstOrNull { it.first.endsWith(".so") }
                 if (so == null) { log("Cœur $core : aucun .so dans l'archive", true); continue }

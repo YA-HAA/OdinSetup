@@ -81,12 +81,16 @@ class TurnipFetcher(
         return found.filter { it.size == 0L || it.size <= MAX_BYTES }.distinctBy { it.name }.take(limit)
     }
 
-    suspend fun downloadAll(candidates: List<Candidate>, log: suspend (String, Boolean) -> Unit): Int {
+    suspend fun downloadAll(
+        candidates: List<Candidate>,
+        log: suspend (String, Boolean) -> Unit,
+        progress: (Int, Int, String, Float?) -> Unit = { _, _, _, _ -> },
+    ): Int {
         shell.mkdirsJournaled(DEST_DIR, journal)
         var ok = 0
-        for (c in candidates) {
+        for ((i, c) in candidates.withIndex()) {
             try {
-                val zip = downloader.download(Asset(c.name, c.url, c.size), "turnip-${safeFileName(c.name)}") { }
+                val zip = downloader.download(Asset(c.name, c.url, c.size), "turnip-${safeFileName(c.name)}") { f -> progress(i, candidates.size, c.name, f) }
                 val dest = "$DEST_DIR/${safeFileName(c.name)}"
                 val existed = shell.exec("[ -e ${Cmd.quote(dest)} ] && echo Y").output.contains("Y")
                 val r = shell.exec("cat > ${Cmd.quote(dest)}", stdin = zip)

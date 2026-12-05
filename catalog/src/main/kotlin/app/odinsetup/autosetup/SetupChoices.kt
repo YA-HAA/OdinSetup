@@ -9,6 +9,17 @@ enum class ShaderChoice(val label: String, val presetPath: String?) {
     XBRZ("xBRZ", "xbrz/xbrz-freescale.slangp"),
 }
 enum class UpscaleLevel { HIGH, LOW }
+
+/**
+ * Résolution interne des consoles 3D émulées par RetroArch (N64). Les consoles 2D n'ont rien à upscaler :
+ * pour elles, voir [ShaderChoice] et la mise à l'échelle entière.
+ */
+enum class RetroUpscale(val label: String, val n64_43: String?, val n64_169: String?) {
+    NATIVE("Natif (le plus fluide)", null, null),
+    X2("2x (960p)", "1280x960", "1280x720"),
+    FHD("1080p", "1440x1080", "1920x1080"),
+    X4("4x (1440p, très gourmand)", "2560x1920", "2560x1440"),
+}
 enum class MenuTheme(val label: String, val driver: String) { OZONE("Ozone (colonnes modernes)", "ozone"), XMB("XMB (barre horizontale PSP/PS3)", "xmb") }
 
 data class SetupChoices(
@@ -19,6 +30,9 @@ data class SetupChoices(
     /** true = laisser les boutons tactiles des émulateurs (téléphone sans manette). */
     val touchOverlays: Boolean = false,
     val menuTheme: MenuTheme = MenuTheme.OZONE,
+    val retroUpscale: RetroUpscale = RetroUpscale.FHD,
+    /** Pixels nets : agrandissement en multiples entiers (petites bandes noires possibles). */
+    val integerScale: Boolean = false,
 )
 
 /** Applique les choix de l'utilisateur et du profil matériel au profil de base. */
@@ -50,7 +64,7 @@ object ProfileBuilder {
         romsRoot: String = ConfigProfiles.ROMS,
         biosRoot: String = ConfigProfiles.BIOS,
         folderNames: Map<String, String> = emptyMap(),
-    ): List<ConfigTarget> = buildRaw(c, base).map { t ->
+    ): List<ConfigTarget> = (buildRaw(c, base) + retroCoreTargets(c)).map { t ->
         t.copy(edits = t.edits.map { it.copy(value = remap(it.value, romsRoot, biosRoot, folderNames)) })
     }
 
@@ -76,7 +90,31 @@ object ProfileBuilder {
             t.copy(edits = edits)
         }
 
+    private val raConfigDirs = listOf(
+        "${ConfigProfiles.RETROARCH_DIR}/config",
+        "/sdcard/Android/data/com.retroarch.aarch64/files/config",
+        "/sdcard/Android/data/com.retroarch/files/config",
+    )
+
+    /** Fichiers d'options par cœur (.opt), créés s'ils n'existent pas encore. */
+    fun retroCoreTargets(c: SetupChoices): List<ConfigTarget> {
+        val n43 = c.retroUpscale.n64_43 ?: "640x480"
+        val n169 = c.retroUpscale.n64_169 ?: "960x540"
+        return listOf(
+            ConfigTarget(
+                "RetroArch : N64 (Mupen64Plus-Next)", listOf("com.retroarch.aarch64", "com.retroarch"),
+                raConfigDirs.map { "$it/Mupen64Plus-Next/Mupen64Plus-Next.opt" },
+                "${ConfigProfiles.RETROARCH_DIR}/config/Mupen64Plus-Next/Mupen64Plus-Next.opt",
+                listOf(
+                    Edit(null, "mupen64plus-43screensize", "\"$n43\""),
+                    Edit(null, "mupen64plus-169screensize", "\"$n169\""),
+                ),
+            ),
+        )
+    }
+
     private fun retroArchExtras(c: SetupChoices): List<Edit> = buildList {
+        add(Edit(null, "video_scale_integer", "\"${c.integerScale}\"", verified = false))
         add(Edit(null, "menu_driver", "\"${c.menuTheme.driver}\""))
         add(Edit(null, "input_overlay_enable", "\"${c.touchOverlays}\""))
         add(Edit(null, "aspect_ratio_index", if (c.aspect == AspectChoice.STRETCH_16_9) "\"1\"" else "\"0\"", verified = false))

@@ -47,6 +47,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.odinsetup.autosetup.AspectChoice
 import app.odinsetup.autosetup.ConfirmButton
 import app.odinsetup.autosetup.MenuTheme
+import app.odinsetup.autosetup.RetroUpscale
+import app.odinsetup.autosetup.FullAutoSetupManager
 import app.odinsetup.autosetup.RomCandidate
 import app.odinsetup.autosetup.RomSystems
 import app.odinsetup.autosetup.ShaderChoice
@@ -327,7 +329,13 @@ private fun GameStep(vm: AppViewModel, ui: AppUi) {
         item { AspectPreview(ui.aspect) }
         item { Choice("Bouton Valider", ConfirmButton.entries, ui.confirm, { it.label }, Reco.confirm, vm::setConfirm) }
         item { ButtonsPreview(ui.confirm) }
-        item { Choice("Shader RetroArch", ShaderChoice.entries, ui.shader, { it.label }, Reco.shader, vm::setShader) }
+        item {
+            Section("Upscale des anciennes consoles (RetroArch)", "Consoles 3D (N64) : résolution interne augmentée, vraie hausse de netteté. Consoles 2D (NES, SNES, GBA…) : rien à upscaler, choisis plutôt un rendu ci-dessous.") {
+                Choice("Résolution N64", RetroUpscale.entries, ui.retroUpscale, { it.label }, Reco.retroUpscale(ui.active), vm::setRetroUpscale)
+                CheckRow("Pixels nets (mise à l'échelle entière)", "Chaque pixel a la même taille ; petites bandes noires possibles.", ui.integerScale) { vm.setIntegerScale(it) }
+            }
+        }
+        item { Choice("Rendu 2D (shader RetroArch)", ShaderChoice.entries, ui.shader, { it.label }, Reco.shader, vm::setShader) }
         item { ShaderPreview(ui.shader) }
         item { UpscalePreview(ui.upscale) }
         item { Choice("Thème du menu RetroArch", MenuTheme.entries, ui.menuTheme, { it.label }, Reco.theme, vm::setMenuTheme) }
@@ -410,28 +418,60 @@ private fun SummaryStep(vm: AppViewModel, ui: AppUi) {
 @Composable
 private fun RunStep(vm: AppViewModel, ui: AppUi) {
     val ctx = LocalContext.current
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    var showLog by remember { mutableStateOf(false) }
+    val pct = (ui.progress * 100).toInt()
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Text(ui.stepTitle, style = MaterialTheme.typography.titleSmall)
-            LinearProgressIndicator(progress = { ui.progress }, modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
-            if (ui.running) OutlinedButton(vm::cancelAutoSetup) { Text("Arrêter") }
-            ui.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+            Section(if (ui.running) "Installation en cours… $pct %" else if (ui.setupDone) "Installation terminée ($pct %)" else "Prêt") {
+                LinearProgressIndicator(progress = { ui.progress }, modifier = Modifier.fillMaxWidth().height(10.dp))
+                ui.currentItem?.let { item ->
+                    Text(item + (ui.itemProgress?.let { "  ${(it * 100).toInt()} %" } ?: ""), style = MaterialTheme.typography.bodyMedium)
+                    val f = ui.itemProgress
+                    if (f != null) LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
+                    else if (ui.running) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                }
+                ui.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
+                if (ui.running) OutlinedButton(vm::cancelAutoSetup) { Text("Arrêter") }
+            }
         }
-        items(ui.log) { l ->
-            Text(l.text, color = if (l.error) Err else if (l.text.startsWith("▶")) Color.White else Color(0xFFD0D0D8), style = if (l.text.startsWith("▶")) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodySmall)
+        item {
+            Section("Étapes") {
+                FullAutoSetupManager.TITLES.forEachIndexed { i, t ->
+                    val n = i + 1
+                    val state = ui.stepStates[n]
+                    val (icon, color) = when {
+                        state == true -> "✓" to Ok
+                        state == false -> "✗" to Err
+                        ui.running && ui.currentStep == n -> "⏳" to MaterialTheme.colorScheme.primary
+                        else -> "○" to Muted
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(icon, color = color, style = MaterialTheme.typography.titleMedium)
+                        Text(t, color = if (state == null && !(ui.running && ui.currentStep == n)) Muted else Color.White)
+                    }
+                }
+            }
         }
-        if (ui.log.isNotEmpty()) item {
+        val errors = ui.log.filter { it.error }
+        if (errors.isNotEmpty()) item {
+            Section("À regarder (${errors.size})") { errors.forEach { Text(it.text, color = Err, style = MaterialTheme.typography.bodySmall) } }
+        }
+        item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton({ showLog = !showLog }) { Text(if (showLog) "▾ Masquer le détail" else "▸ Voir le détail") }
                 OutlinedButton({
                     (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                         .setPrimaryClip(android.content.ClipData.newPlainText("Journal Odin Setup", vm.logText()))
                     android.widget.Toast.makeText(ctx, "Journal copié", android.widget.Toast.LENGTH_SHORT).show()
-                }) { Text("Copier le journal") }
+                }) { Text("Copier") }
                 OutlinedButton({
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, vm.logText())
                     ctx.startActivity(android.content.Intent.createChooser(send, "Partager le journal"))
                 }) { Text("Partager") }
             }
+        }
+        if (showLog) items(ui.log) { l ->
+            Text(l.text, color = if (l.error) Err else if (l.text.startsWith("▶")) Color.White else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall)
         }
     }
 }

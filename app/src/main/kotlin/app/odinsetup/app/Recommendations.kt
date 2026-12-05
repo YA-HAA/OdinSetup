@@ -3,6 +3,7 @@ package app.odinsetup.app
 import app.odinsetup.autosetup.AspectChoice
 import app.odinsetup.autosetup.ConfirmButton
 import app.odinsetup.autosetup.MenuTheme
+import app.odinsetup.autosetup.RetroUpscale
 import app.odinsetup.autosetup.ShaderChoice
 import app.odinsetup.booster.BoostOptions
 
@@ -39,6 +40,11 @@ object Reco {
     val confirm = ConfirmButton.SOUTH to "Standard Android : la plupart des émulateurs l'utilisent déjà."
     val shader = ShaderChoice.NONE to "Aucun coût en performance ; à changer ensuite selon tes goûts."
     val theme = MenuTheme.OZONE to "Lisible à la manette comme au tactile."
+
+    /** 1080p sur Snapdragon haut de gamme (écran 1080p), 2x ailleurs. */
+    fun retroUpscale(profile: DeviceProfile?): Pair<RetroUpscale, String> =
+        if (profile?.upscale == "low") RetroUpscale.X2 to "Bon compromis pour ce GPU."
+        else RetroUpscale.FHD to "Correspond à l'écran 1080p, fluide sur Snapdragon 8 Gen 2 et plus."
 
     /** À faire dans chaque émulateur après l'installation (ce que l'appli ne peut pas faire à ta place). */
     val afterInstall: Map<String, String> = mapOf(
