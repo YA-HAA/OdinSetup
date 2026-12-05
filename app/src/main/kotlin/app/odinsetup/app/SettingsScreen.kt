@@ -92,7 +92,17 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
         }
         item { Field("Dépôt de pilotes Turnip (owner/repo)", vm.turnipRepo, vm::setTurnipRepo) }
         item { Field("Filtre regex sur le nom du .zip (ex. 740|a7)", vm.turnipRegex, vm::setTurnipRegex) }
-        item { Field("Jeton GitHub (optionnel, évite la limite de 60 requêtes/h)", vm.githubToken, vm::setGithubToken) }
+        item {
+            androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+                androidx.compose.material3.Text("Mise à jour d'Odin Setup", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
+                androidx.compose.material3.Button(vm::selfUpdate, enabled = !ui.selfUpdateRunning && !ui.running) {
+                    androidx.compose.material3.Text(if (ui.selfUpdateRunning) "En cours…" else "Vérifier et mettre à jour")
+                }
+                ui.selfUpdateProgress?.let { f -> androidx.compose.material3.LinearProgressIndicator(progress = { f }, modifier = androidx.compose.ui.Modifier.fillMaxWidth()) }
+                ui.selfUpdateMsg?.let { androidx.compose.material3.Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodySmall) }
+            }
+        }
+        item { Field("Jeton GitHub (mises à jour de l'appli, envoi du diagnostic, limite de requêtes)", vm.githubToken, vm::setGithubToken) }
         item { Field("URL Raw des profils d'appareil (optionnel)", vm.profilesUrl, vm::setProfilesUrl) }
         item { OutlinedButton(vm::refreshProfiles) { Text("Actualiser les profils depuis l'URL") } }
         ui.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }

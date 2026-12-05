@@ -135,6 +135,9 @@ data class AppUi(
     val diagProgress: Float? = null,
     val diagItem: String? = null,
     val diagReport: String? = null,
+    val selfUpdateRunning: Boolean = false,
+    val selfUpdateProgress: Float? = null,
+    val selfUpdateMsg: String? = null,
     val diagSending: Boolean = false,
     val diagSent: String? = null,
     val resetItem: String? = null,
@@ -831,6 +834,59 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(reapplyRunning = false) }
             }
+        }
+    }
+
+    /** Met à jour Odin Setup lui-même depuis la dernière release du dépôt, installée par Shizuku (pas de fichier à ouvrir à la main). */
+    fun selfUpdate() {
+        if (_ui.value.selfUpdateRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(selfUpdateRunning = true, selfUpdateProgress = null, selfUpdateMsg = "Recherche de la dernière version…") }
+        viewModelScope.launch {
+            val msg: String = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val ctx = getApplication<Application>()
+                    val token = prefs.githubToken
+                    if (token.isBlank()) return@withContext "Colle d'abord ton jeton GitHub dans Réglages (le dépôt est privé)."
+                    fun req(url: String, accept: String) = okhttp3.Request.Builder().url(url)
+                        .header("Authorization", "Bearer $token").header("Accept", accept).header("User-Agent", Http.USER_AGENT).build()
+                    val api = "https://api.github.com/repos/${DiagnosticUploader.REPO}"
+                    val rel = client.newCall(req("$api/releases/latest", "application/vnd.github+json")).execute().use { r ->
+                        if (!r.isSuccessful) return@withContext "GitHub a répondu ${r.code} : le jeton doit avoir le droit « Contents : lecture » sur le dépôt."
+                        kotlinx.serialization.json.Json.parseToJsonElement(r.body?.string().orEmpty())
+                    }
+                    val o = rel as kotlinx.serialization.json.JsonObject
+                    val tag = (o["tag_name"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                    val latest = tag.removePrefix("build-").toLongOrNull() ?: return@withContext "Release inattendue : $tag"
+                    @Suppress("DEPRECATION")
+                    val mine = ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) }
+                    if (latest <= mine) return@withContext "Déjà à jour (0.1.$mine)."
+                    val asset = (o["assets"] as? kotlinx.serialization.json.JsonArray)?.map { it as kotlinx.serialization.json.JsonObject }
+                        ?.firstOrNull { (it["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.endsWith(".apk") == true }
+                        ?: return@withContext "Aucun APK dans la release $tag."
+                    val id = (asset["id"] as kotlinx.serialization.json.JsonPrimitive).content
+                    val apk = File(ctx.cacheDir, "self-update.apk")
+                    client.newCall(req("$api/releases/assets/$id", "application/octet-stream")).execute().use { r ->
+                        if (!r.isSuccessful) return@withContext "Téléchargement refusé (${r.code})."
+                        val body = r.body ?: return@withContext "Réponse vide."
+                        val total = body.contentLength().coerceAtLeast(1L)
+                        var got = 0L
+                        apk.outputStream().use { out -> body.byteStream().use { inp ->
+                            val buf = ByteArray(128 * 1024)
+                            while (true) { val n = inp.read(buf); if (n < 0) break; out.write(buf, 0, n); got += n
+                                _ui.update { it.copy(selfUpdateProgress = (got / total.toFloat()).coerceIn(0f, 1f), selfUpdateMsg = "Téléchargement de 0.1.$latest…") } }
+                        } }
+                    }
+                    if (ApkDownloader.packageNameOf(ctx.packageManager, apk) != ctx.packageName) { apk.delete(); return@withContext "Fichier refusé : ce n'est pas Odin Setup." }
+                    val tmp = "/data/local/tmp/odinsetup-update.apk"
+                    if (!shizuku.exec("cat > $tmp", stdin = apk).ok) return@withContext "Copie refusée par le système."
+                    apk.delete()
+                    _ui.update { it.copy(selfUpdateMsg = "Installation de 0.1.$latest : l'appli va se fermer et se rouvrir seule.", selfUpdateProgress = null) }
+                    // Détaché : l'installation tue notre propre processus, la suite doit continuer sans nous.
+                    shizuku.exec("nohup sh -c 'sleep 1; pm install -r $tmp; rm -f $tmp; monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1' >/dev/null 2>&1 &")
+                    "Installation de 0.1.$latest lancée : l'appli va se fermer et se rouvrir seule. Si rien ne se passe, active « Installer via USB » dans les options développeur."
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { "Mise à jour impossible : ${e.message}" }
+            _ui.update { it.copy(selfUpdateRunning = false, selfUpdateProgress = null, selfUpdateMsg = msg) }
         }
     }
 
