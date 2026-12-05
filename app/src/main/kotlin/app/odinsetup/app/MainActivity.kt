@@ -1,7 +1,6 @@
 package app.odinsetup.app
 
 import android.os.Bundle
-import android.view.KeyEvent as AndroidKeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Column
@@ -20,7 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import app.odinsetup.catalog.CatalogScreen
@@ -46,9 +46,9 @@ private fun Root() {
         Modifier.fillMaxSize().onPreviewKeyEvent { e ->
             // L1 / R1 : onglet précédent / suivant, à la manette comme au clavier
             if (e.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
-            when (e.nativeKeyEvent.keyCode) {
-                AndroidKeyEvent.KEYCODE_BUTTON_L1 -> { tab = (tab + tabs.size - 1) % tabs.size; true }
-                AndroidKeyEvent.KEYCODE_BUTTON_R1 -> { tab = (tab + 1) % tabs.size; true }
+            when (e.key) {
+                Key.ButtonL1 -> { tab = (tab + tabs.size - 1) % tabs.size; true }
+                Key.ButtonR1 -> { tab = (tab + 1) % tabs.size; true }
                 else -> false
             }
         },

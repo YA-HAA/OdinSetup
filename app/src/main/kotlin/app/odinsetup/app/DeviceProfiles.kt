@@ -120,7 +120,7 @@ class ControllerMonitor(context: Context) : InputManager.InputDeviceListener {
     }
 
     private fun scan(): List<String> =
-        im.inputDeviceIds.mapNotNull { im.getInputDevice(it) }.filter(::isGamepad).map { it.name }
+        im.inputDeviceIds.toList().mapNotNull { im.getInputDevice(it) }.filter(::isGamepad).map { it.name }
 
     fun start() { im.registerInputDeviceListener(this, null); _names.value = scan() }
     fun stop() = im.unregisterInputDeviceListener(this)
