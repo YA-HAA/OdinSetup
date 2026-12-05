@@ -29,7 +29,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import app.odinsetup.booster.ShizukuShell
 
 @Composable
 private fun SwitchRow(label: String, note: String?, value: Boolean, onChange: (Boolean) -> Unit) {
@@ -75,43 +74,8 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
     var code by remember { mutableStateOf("") }
 
     LazyColumn(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Accès privilégié (Shizuku)", style = MaterialTheme.typography.titleMedium) }
-        item {
-            Text(
-                when (ui.shizuku) {
-                    ShizukuShell.State.READY -> "Prêt."
-                    ShizukuShell.State.NO_PERMISSION -> "Shizuku tourne : appuie sur « Autoriser »."
-                    ShizukuShell.State.NOT_RUNNING -> "Shizuku n'est pas démarré. Installe-le (catalogue, onglet Émulateurs ou dépôt officiel), puis démarre-le avec le débogage sans fil ci-dessous."
-                },
-            )
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(vm::requestShizukuPermission) { Text("Autoriser") }
-                OutlinedButton(vm::refreshShizuku) { Text("Revérifier") }
-                OutlinedButton({
-                    ctx.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }) { Text("Ouvrir Shizuku") }
-            }
-        }
-
-        item { Text("Assistant débogage sans fil", style = MaterialTheme.typography.titleMedium) }
-        item {
-            Text(
-                "1. Connecte la console au Wi-Fi.\n" +
-                    "2. Ouvre les Options développeur (bouton ci-dessous) et active « Débogage sans fil ».\n" +
-                    "3. Touche « Associer l'appareil avec un code » : Android affiche un code à 6 chiffres.\n" +
-                    "4. Note-le sur le pavé (manette ou tactile), copie-le, puis colle-le dans la fenêtre d'Android ou de Shizuku.\n" +
-                    "5. Dans Shizuku, choisis « Démarrer via débogage sans fil ».\n\n" +
-                    "L'association elle-même est faite par Android/Shizuku : cette appli ne la réalise pas, elle t'aide à saisir le code.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        item {
-            OutlinedButton({
-                ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            }) { Text("Ouvrir les Options développeur") }
-        }
+        item { ShizukuSetupCard(vm, ui) }
+        item { Text("Pavé pour noter le code d'association (optionnel)", style = MaterialTheme.typography.titleSmall) }
         item { Keypad(code) { code = it } }
 
         item { Text("Auto-setup", style = MaterialTheme.typography.titleMedium) }

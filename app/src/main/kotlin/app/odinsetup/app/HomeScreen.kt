@@ -112,6 +112,7 @@ fun HomeScreen(vm: AppViewModel = viewModel()) {
 
     LazyColumn(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { DeviceCard(ui) { picker = true } }
+        item { ShizukuSetupCard(vm, ui, compact = true) }
 
         item {
             Choice("Contrôles", ControlMode.entries, ui.controlMode, { it.label }, vm::setControlMode)
@@ -152,6 +153,21 @@ fun HomeScreen(vm: AppViewModel = viewModel()) {
             items(ui.log) { l -> Text(l.text, color = if (l.error) Color(0xFFFF6B6B) else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall) }
         }
         ui.message?.let { m -> item { Text(m, style = MaterialTheme.typography.bodyMedium, color = Color(0xFF6EA8FF)) } }
+        if (ui.log.isNotEmpty()) item {
+            val ctx = LocalContext.current
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton({
+                    (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Journal Odin Setup", vm.logText()))
+                    android.widget.Toast.makeText(ctx, "Journal copié", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Text("Copier le journal") }
+                OutlinedButton({
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(android.content.Intent.EXTRA_TEXT, vm.logText())
+                    ctx.startActivity(android.content.Intent.createChooser(send, "Partager le journal"))
+                }) { Text("Partager") }
+            }
+        }
         item { OutlinedButton(onClick = vm::undoRomMove, modifier = Modifier.fillMaxWidth()) { Text("Annuler le dernier tri de ROMs") } }
     }
 

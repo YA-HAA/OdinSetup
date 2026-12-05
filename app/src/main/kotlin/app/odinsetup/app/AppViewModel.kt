@@ -54,6 +54,8 @@ data class AppUi(
     val applyUnverified: Boolean = true,
     val sharedCoresDir: Boolean = false,
     val shizuku: ShizukuShell.State = ShizukuShell.State.NOT_RUNNING,
+    val shizukuInstalled: Boolean = false,
+    val shizukuDownload: Float? = null,
     val dryRun: Boolean = false,
     val running: Boolean = false,
     val stepTitle: String = "",
@@ -122,8 +124,26 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshShizuku() {
         val st = runCatching { shizuku.state() }.getOrDefault(ShizukuShell.State.NOT_RUNNING)
-        _ui.update { it.copy(shizuku = st) }
+        _ui.update { it.copy(shizuku = st, shizukuInstalled = isShizukuInstalled(getApplication())) }
     }
+
+    fun installShizuku() {
+        if (_ui.value.shizukuDownload != null) return
+        _ui.update { it.copy(shizukuDownload = 0f, message = null) }
+        viewModelScope.launch {
+            val msg = try {
+                ShizukuInstaller(getApplication(), http, downloader).install { p -> _ui.update { it.copy(shizukuDownload = p) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                "Shizuku non installé : ${e.message}. Utilise le bouton « Page GitHub »."
+            }
+            _ui.update { it.copy(shizukuDownload = null, message = msg) }
+            refreshShizuku()
+        }
+    }
+
+    fun logText(): String = _ui.value.log.joinToString("\n") { (if (it.error) "[ERREUR] " else "") + it.text }
 
     fun requestShizukuPermission() { runCatching { shizuku.requestPermission() }; refreshShizuku() }
 
@@ -171,7 +191,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private fun say(m: String) = _ui.update { it.copy(message = m) }
     private fun requireReady(): Boolean {
         refreshShizuku()
-        if (_ui.value.shizuku != ShizukuShell.State.READY) { say("Shizuku n'est pas prêt : démarre-le puis autorise l'appli (onglet Réglages)."); return false }
+        if (_ui.value.shizuku != ShizukuShell.State.READY) { say("Shizuku n'est pas prêt : suis les 3 étapes « Accès privilégié » en haut de l'Accueil."); return false }
         return true
     }
 
