@@ -53,6 +53,7 @@ import app.odinsetup.autosetup.RomCandidate
 import app.odinsetup.autosetup.RomSystems
 import app.odinsetup.autosetup.ShaderChoice
 import app.odinsetup.booster.ShizukuShell
+import app.odinsetup.catalog.ConsoleGroup
 
 private val Ok = Color(0xFF43A047)
 private val Err = Color(0xFFFF6B6B)
@@ -185,62 +186,97 @@ private fun ProfilePicker(vm: AppViewModel, ui: AppUi, onClose: () -> Unit) {
     )
 }
 
-// 2 — Émulateurs ----------------------------------------------------------------------------
+// 2 — Consoles et émulateurs -------------------------------------------------------------------------
+private val consoleGroups = setOf(
+    ConsoleGroup.PS1, ConsoleGroup.PS2, ConsoleGroup.PS3, ConsoleGroup.PSP, ConsoleGroup.VITA, ConsoleGroup.GC_WII,
+    ConsoleGroup.WIIU, ConsoleGroup.DS, ConsoleGroup.N3DS, ConsoleGroup.N64, ConsoleGroup.SWITCH, ConsoleGroup.DREAMCAST,
+    ConsoleGroup.XBOX, ConsoleGroup.MULTI, ConsoleGroup.PC,
+)
+
 @Composable
-private fun EmuRow(vm: AppViewModel, ui: AppUi, e: EmuChoice, star: Boolean) {
-    CheckRow(
-        e.name + if (star) "  ★ recommandé" else "",
-        listOfNotNull(if (star) e.why else null, e.installedVersion?.let { "Installé : $it" } ?: "Non installé").joinToString(" · "),
-        e.id in ui.selectedEmus,
-    ) { vm.toggleEmu(e.id) }
+private fun EmuPicker(list: List<EmuChoice>, current: EmuChoice, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton({ open = true }) { Text("Changer d'émulateur ▾") }
+        DropdownMenu(open, { open = false }) {
+            list.forEach { e ->
+                DropdownMenuItem(
+                    { Column { Text(e.name + if (e.id == current.id) "  ✓" else ""); e.why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) } } },
+                    { onPick(e.id); open = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConsoleRow(vm: AppViewModel, ui: AppUi, group: ConsoleGroup, list: List<EmuChoice>) {
+    val chosen = list.firstOrNull { it.id in ui.selectedEmus }
+    val reco = list.firstOrNull { Reco.isRecommendedEmu(it.id, ui.active) }
+    val shown = chosen ?: reco ?: list.firstOrNull { it.id in Reco.optional } ?: list.first()
+    val isReco = reco != null && shown.id == reco.id
+    val isOptional = shown.id in Reco.optional
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).padding(horizontal = 4.dp, vertical = 6.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clickable { vm.pickEmuForGroup(group, if (chosen != null) null else shown.id) },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Checkbox(chosen != null, { vm.pickEmuForGroup(group, if (it) shown.id else null) })
+            Column(Modifier.weight(1f)) {
+                Text(group.label, style = MaterialTheme.typography.titleSmall)
+                Text(
+                    shown.name + when { isReco -> "  ★ recommandé"; isOptional -> "  ☆ intéressant"; else -> "" },
+                    color = if (isReco) Color(0xFFFFD54F) else Color.White, style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    listOfNotNull(shown.why, shown.installedVersion?.let { "installé : $it" }).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall, color = Muted,
+                )
+            }
+        }
+        if (list.size > 1) Row(Modifier.padding(start = 40.dp)) { EmuPicker(list, shown) { vm.pickEmuForGroup(group, it) } }
+    }
 }
 
 @Composable
 private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
-    val expanded = remember { mutableStateOf(setOf<String>()) }
+    var showApps by remember { mutableStateOf(false) }
     val groups = ui.emulators.groupBy { it.group }
-    val withReco = groups.filter { (_, l) -> l.any { Reco.isRecommendedEmu(it.id, ui.active) } }
-    val others = groups.filter { (g, _) -> g !in withReco.keys }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    val consoles = groups.filterKeys { it in consoleGroups }
+    val (main, extra) = consoles.entries.partition { (_, l) -> l.any { Reco.isRecommendedEmu(it.id, ui.active) } }
+    val apps = ui.emulators.filter { it.group !in consoleGroups }
+        .distinctBy { it.id }.sortedWith(compareBy({ it.id !in Reco.optional }, { it.name.lowercase() }))
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Text("Pour chaque console, l'émulateur ★ est celui qu'on conseille. Les autres sont des alternatives, décochées par défaut.", style = MaterialTheme.typography.bodyMedium)
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(vm::applyRecommendedEmus) { Text("★ Recommandé") }
-                OutlinedButton({ vm.selectEmus(ui.emulators.map { it.id }) }) { Text("Tout") }
+            Text("Coche les consoles auxquelles tu veux jouer. Pour chacune, l'émulateur ★ est déjà choisi ; « Changer d'émulateur » propose les autres.", style = MaterialTheme.typography.bodyMedium)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
+                Button(vm::applyRecommendedEmus) { Text("★ Recommandé pour ${ui.active?.title?.substringBefore(' ') ?: "cet appareil"}") }
                 OutlinedButton({ vm.selectEmus(emptyList()) }) { Text("Aucun") }
             }
-            Text("${ui.selectedEmus.size} sélectionné(s)", style = MaterialTheme.typography.labelMedium, color = Muted)
         }
         if (ui.emulators.isEmpty()) item { Text("Chargement du catalogue…") }
-        withReco.forEach { (g, list) ->
-            item(key = g.name) {
-                Section(g.label) {
-                    val (reco, alt) = list.partition { Reco.isRecommendedEmu(it.id, ui.active) }
-                    reco.forEach { EmuRow(vm, ui, it, star = true) }
-                    if (alt.isNotEmpty()) {
-                        val open = g.name in expanded.value
-                        TextButton({ expanded.value = if (open) expanded.value - g.name else expanded.value + g.name }) {
-                            Text((if (open) "▾ " else "▸ ") + "Autres choix (${alt.size})")
-                        }
-                        if (open) alt.forEach { EmuRow(vm, ui, it, star = false) }
-                    }
-                }
-            }
+        item { Text("Consoles conseillées pour ton appareil", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp)) }
+        main.forEach { (g, l) -> item(key = "c-" + g.name) { ConsoleRow(vm, ui, g, l) } }
+        if (extra.isNotEmpty()) {
+            item { Text("Autres consoles", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp)) }
+            item { Text("Plus exigeantes ou expérimentales : à cocher si tu as les jeux.", style = MaterialTheme.typography.bodySmall, color = Muted) }
+            extra.forEach { (g, l) -> item(key = "x-" + g.name) { ConsoleRow(vm, ui, g, l) } }
         }
-        if (others.isNotEmpty()) item(key = "others") {
-            val open = "others" in expanded.value
-            Section("Autres consoles et outils", "Pas de recommandation : à installer seulement si tu en as besoin.") {
-                TextButton({ expanded.value = if (open) expanded.value - "others" else expanded.value + "others" }) {
-                    Text((if (open) "▾ Masquer" else "▸ Afficher") + " (${others.values.sumOf { it.size }})")
-                }
-                if (open) others.forEach { (g, list) ->
-                    Text(g.label, style = MaterialTheme.typography.titleSmall)
-                    list.forEach { EmuRow(vm, ui, it, star = false) }
-                }
+        item {
+            Row(Modifier.fillMaxWidth().clickable { showApps = !showApps }.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Applis utiles (${apps.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                Text(if (showApps) "▾" else "▸", style = MaterialTheme.typography.titleMedium)
             }
+            Text("Outils, streaming, PC, frontends. ☆ = celles qu'on trouve intéressantes.", style = MaterialTheme.typography.bodySmall, color = Muted)
         }
+        if (showApps) items(apps, key = { "a-" + it.id }) { e ->
+            CheckRow(
+                e.name + if (e.id in Reco.optional) "  ☆" else "",
+                listOfNotNull(e.why, e.installedVersion?.let { "installé : $it" }).joinToString(" · ").ifBlank { null },
+                e.id in ui.selectedEmus,
+            ) { vm.toggleEmu(e.id) }
+        }
+        item { Text("${ui.selectedEmus.size} appli(s) sélectionnée(s)", style = MaterialTheme.typography.labelMedium, color = Muted) }
     }
 }
 
@@ -276,7 +312,11 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
             }
         }
         item {
-            Section("2. Dossiers à analyser (source)", "Les fichiers non rangés trouvés ici te seront proposés à la dernière étape, un par un si besoin.") {
+            Section("2. Où chercher des ROMs à ranger ?", "Analysées à l'étape « Mes ROMs ». Les dossiers d'applis, photos et musique sont ignorés.") {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(vm::scanAllStorage) { Text("Analyser tout mon stockage") }
+                    OutlinedButton({ sourcePicker.launch(null) }) { Text("Parcourir…") }
+                }
                 ui.scanRoots.forEach { r ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(r, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
@@ -284,7 +324,6 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
                     }
                 }
                 if (ui.scanRoots.isEmpty()) Text("Aucun dossier : le tri des ROMs sera sauté.", color = Muted)
-                Button({ sourcePicker.launch(null) }) { Text("+ Ajouter un dossier source") }
             }
         }
         item {
@@ -325,7 +364,15 @@ private fun GameStep(vm: AppViewModel, ui: AppUi) {
                 style = MaterialTheme.typography.bodySmall, color = Muted,
             )
         }
-        item { Choice("Ratio rétro", AspectChoice.entries, ui.aspect, { it.label }, Reco.aspect, vm::setAspect) }
+        item {
+            Section("Écran large", "Pour remplir l'écran sans déformer les jeux.") {
+                CheckRow("Vrai 16:9 pour les jeux 3D (PS1, PS2, GameCube/Wii, Dreamcast)  ★", "L'émulateur calcule une image plus large au lieu d'étirer : rien n'est déformé. Rares défauts sur les bords.", ui.widescreen3d) { vm.setWidescreen3d(it) }
+            }
+        }
+        item { Choice("Jeux 2D (NES, SNES, GBA, Mega Drive…)", AspectChoice.entries, ui.aspect, { it.label }, Reco.aspect, vm::setAspect) }
+        if (ui.aspect == AspectChoice.STRETCH_16_9) item {
+            CheckRow("Lissage de l'image étirée", "Évite des pixels de largeurs irrégulières quand l'image 4:3 est étirée.", ui.smoothStretch) { vm.setSmoothStretch(it) }
+        }
         item { AspectPreview(ui.aspect) }
         item { Choice("Bouton Valider", ConfirmButton.entries, ui.confirm, { it.label }, Reco.confirm, vm::setConfirm) }
         item { ButtonsPreview(ui.confirm) }
@@ -570,19 +617,54 @@ private fun RomsStep(vm: AppViewModel, ui: AppUi) {
 // 9 — Terminé -----------------------------------------------------------------------------------
 @Composable
 private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
-    val todo = ui.emulators.filter { it.id in ui.selectedEmus && it.installedVersion != null }.mapNotNull { Reco.afterInstall[it.id] }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Installation terminée ✓", style = MaterialTheme.typography.headlineSmall, color = Ok) }
+    val installed = ui.emulators.filter { it.id in ui.selectedEmus && it.installedVersion != null }
+    val missing = ui.emulators.filter { it.id in ui.selectedEmus && it.installedVersion == null }
+    val todoTotal = installed.count { Reco.afterInstall[it.id] != null }
+    val todoLeft = installed.count { Reco.afterInstall[it.id] != null && "todo-${it.id}" !in ui.todoDone }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Section("À faire dans les émulateurs", "Ce que l'appli ne peut pas faire à ta place (fichiers qui t'appartiennent, choix au premier lancement).") {
-                if (todo.isEmpty()) Text("Rien de particulier.", color = Muted)
-                todo.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+            Text(if (ui.dryRun) "Simulation terminée" else "C'est installé ✓", style = MaterialTheme.typography.headlineSmall, color = Ok)
+            Text(
+                "${installed.size} émulateur(s) prêt(s)" + (if (missing.isNotEmpty()) ", ${missing.size} non installé(s)" else "") +
+                    if (todoTotal > 0) ". Il reste $todoLeft petite(s) action(s) à faire toi-même, une par émulateur, expliquées ci-dessous." else ".",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text("Pourquoi ? Android interdit à une appli de choisir des fichiers à la place d'une autre (BIOS, clés, dossier de jeux) : chaque émulateur doit te le demander une fois.", style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+        items(installed, key = { "d-" + it.id }) { e ->
+            val auto = Reco.autoDone(e.id, ui.romsRoot, ui.biosRoot)
+            val todo = Reco.afterInstall[e.id]
+            val key = "todo-${e.id}"
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(e.name, style = MaterialTheme.typography.titleSmall)
+                        Text("${e.group.label} · version ${e.installedVersion}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                    }
+                    OutlinedButton({ vm.launchApp(e.packages) }) { Text("Ouvrir") }
+                }
+                auto.forEach { Text("✓ $it", color = Ok, style = MaterialTheme.typography.bodySmall) }
+                if (todo != null) {
+                    Row(Modifier.fillMaxWidth().clickable { vm.toggleTodo(key) }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(key in ui.todoDone, { vm.toggleTodo(key) })
+                        Text(todo.substringAfter(" : "), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    }
+                } else if (auto.isNotEmpty()) Text("Rien d'autre à faire.", style = MaterialTheme.typography.bodySmall, color = Muted)
+            }
+        }
+        if (missing.isNotEmpty()) item {
+            Section("Non installés") {
+                missing.forEach { Text("• ${it.name}", style = MaterialTheme.typography.bodySmall, color = Err) }
+                Text("Relance l'installation, ou regarde « À regarder » à l'étape Installation.", style = MaterialTheme.typography.bodySmall, color = Muted)
             }
         }
         item {
-            Section("Et ensuite ?") {
-                Text("Les outils (catalogue complet, optimisation, réglages) restent accessibles avec « ⚙ Outils ».", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onOpenTools) { Text("Ouvrir les outils") }
+            Section("Où sont les choses ?") {
+                Text("Jeux : ${ui.romsRoot}/<console>\nBIOS : ${ui.biosRoot}\nPilotes GPU : /storage/emulated/0/Drivers_Turnip", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onOpenTools) { Text("⚙ Outils (catalogue complet, optimisation, réglages)") }
             }
         }
         item { Section("Revenir en arrière") { ResetCard(vm, ui) } }

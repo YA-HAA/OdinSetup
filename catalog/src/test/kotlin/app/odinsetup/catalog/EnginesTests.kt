@@ -106,6 +106,22 @@ class EnginesTests {
         assertTrue(TurnipFetcher.parseReleases("{}", Regex(".*")).isEmpty())
     }
 
+    @Test fun driversAreRankedByGpu() {
+        val c = listOf("Qualcomm_840_adpkg.zip", "turnip_a8xx.zip", "Turnip_v26.0.0_R8.zip", "Turnip_v26.0.0_R8_Gmem.zip")
+            .map { TurnipFetcher.Candidate(it, "https://x/$it", 1, "r") }
+        assertEquals(listOf("Turnip_v26.0.0_R8.zip", "Turnip_v26.0.0_R8_Gmem.zip", "Qualcomm_840_adpkg.zip"), TurnipFetcher.rank(c, 740).map { it.name })
+        assertEquals("turnip_a8xx.zip", TurnipFetcher.rank(c, 840).first().name)
+        assertEquals(c, TurnipFetcher.rank(c, null))
+    }
+
+    @Test fun widescreenSetsRealSixteenNine() {
+        val p = ProfileBuilder.build(SetupChoices(widescreen3d = true))
+        assertEquals("true", p.first { it.name.startsWith("DuckStation") }.edits.first { it.key == "WidescreenHack" }.value)
+        assertEquals("16:9", p.first { it.name.startsWith("NetherSX2") }.edits.first { it.key == "AspectRatio" }.value)
+        val off = ProfileBuilder.build(SetupChoices(widescreen3d = false))
+        assertEquals("false", off.first { it.name.startsWith("NetherSX2") }.edits.first { it.key == "EnableWideScreenPatches" }.value)
+    }
+
     @Test fun turnipContentsParsing() {
         val json = """[{"name":"a.zip","type":"file","download_url":"https://raw/a.zip","size":5},{"name":"dir","type":"dir","download_url":null}]"""
         assertEquals(1, TurnipFetcher.parseContents(json, Regex(".*")).size)

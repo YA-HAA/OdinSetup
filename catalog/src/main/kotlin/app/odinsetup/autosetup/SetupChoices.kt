@@ -33,6 +33,13 @@ data class SetupChoices(
     val retroUpscale: RetroUpscale = RetroUpscale.FHD,
     /** Pixels nets : agrandissement en multiples entiers (petites bandes noires possibles). */
     val integerScale: Boolean = false,
+    /**
+     * Vrai 16:9 pour les jeux 3D (PS1, PS2, GameCube/Wii, Dreamcast) : l'émulateur calcule une image plus large
+     * au lieu d'étirer l'image 4:3. Les objets gardent leurs proportions. Quelques jeux affichent des défauts sur les bords.
+     */
+    val widescreen3d: Boolean = true,
+    /** Image 2D étirée : lissage léger pour éviter des pixels de tailles irrégulières. */
+    val smoothStretch: Boolean = true,
 )
 
 /** Applique les choix de l'utilisateur et du profil matériel au profil de base. */
@@ -79,13 +86,27 @@ object ProfileBuilder {
                 "RetroArch" -> {
                     edits = edits.filter { it.key != "input_overlay_enable" && it.key != "menu_driver" } + retroArchExtras(c)
                 }
-                "NetherSX2" -> edits = edits + Edit(
-                    "EmuCore/GS", "AspectRatio",
-                    if (c.aspect == AspectChoice.STRETCH_16_9) "Stretch" else "4:3", verified = false,
-                )
-                "Dolphin" -> if (t.name.contains("vidéo")) edits = edits + Edit(
-                    "Settings", "AspectRatio", if (c.aspect == AspectChoice.STRETCH_16_9) "3" else "2", verified = false,
-                )
+                "NetherSX2" -> {
+                    edits = edits.filter { it.key != "EnableWideScreenPatches" } +
+                        Edit("EmuCore", "EnableWideScreenPatches", c.widescreen3d.toString()) +
+                        Edit(
+                            "EmuCore/GS", "AspectRatio",
+                            when { c.widescreen3d -> "16:9"; c.aspect == AspectChoice.STRETCH_16_9 -> "Stretch"; else -> "4:3" },
+                            verified = false,
+                        )
+                }
+                "Dolphin" -> if (t.name.contains("vidéo")) {
+                    // AspectRatio : 1 = 16:9 forcé, 2 = 4:3 forcé, 3 = étiré
+                    edits = edits + Edit(
+                        "Settings", "AspectRatio",
+                        when { c.widescreen3d -> "1"; c.aspect == AspectChoice.STRETCH_16_9 -> "3"; else -> "2" }, verified = false,
+                    ) + Edit("Settings", "wideScreenHack", if (c.widescreen3d) "True" else "False", verified = false)
+                }
+                "DuckStation" -> edits = edits +
+                    Edit("GPU", "WidescreenHack", c.widescreen3d.toString(), verified = false) +
+                    Edit("Display", "AspectRatio", when { c.widescreen3d -> "16:9"; c.aspect == AspectChoice.STRETCH_16_9 -> "Stretch To Fill"; else -> "4:3" }, verified = false)
+                "Flycast" -> edits = edits.filter { it.key != "rend.WideScreen" } +
+                    Edit("config", "rend.WideScreen", if (c.widescreen3d) "yes" else "no", verified = false)
             }
             t.copy(edits = edits)
         }
@@ -115,6 +136,7 @@ object ProfileBuilder {
 
     private fun retroArchExtras(c: SetupChoices): List<Edit> = buildList {
         add(Edit(null, "video_scale_integer", "\"${c.integerScale}\"", verified = false))
+        add(Edit(null, "video_smooth", "\"${c.aspect == AspectChoice.STRETCH_16_9 && c.smoothStretch && !c.integerScale}\"", verified = false))
         add(Edit(null, "menu_driver", "\"${c.menuTheme.driver}\""))
         add(Edit(null, "input_overlay_enable", "\"${c.touchOverlays}\""))
         add(Edit(null, "aspect_ratio_index", if (c.aspect == AspectChoice.STRETCH_16_9) "\"1\"" else "\"0\"", verified = false))

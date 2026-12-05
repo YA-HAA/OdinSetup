@@ -58,6 +58,13 @@ class RomOrganizer(
     private val logPath get() = "$romsRoot/.odinsetup_moves.log"
 
     companion object {
+        /** Dossiers à la racine d'un stockage qui ne contiennent jamais de ROMs à trier (données d'applis, médias). */
+        val skipAtStorageRoot = listOf(
+            "Android", "RetroArch", "Drivers_Turnip", "DCIM", "Pictures", "Music", "Movies", "Ringtones", "Notifications",
+            "Alarms", "Podcasts", "Recordings", "Audiobooks", "MIUI", "Azahar", "citra-emu", "yuzu", "eden", "dolphin-emu",
+            "Vita3K", "NetherSX2", "AetherSX2", "DuckStation", "ppsspp", "Cemu", "Flycast", "melonDS", "ScummVM",
+        )
+
         /** Extensions sans ambiguïté. */
         val byExtension: Map<String, String> = mapOf(
             "gba" to "gba", "gbc" to "gbc", "gb" to "gb", "nes" to "nes", "fds" to "nes",
@@ -149,7 +156,10 @@ class RomOrganizer(
         val seen = HashSet<String>()
         for (root in roots.filter(Cmd::validPath).distinct()) {
             onProgress("Analyse de $root…")
-            val listing = shell.exec("find ${Cmd.quote(root)} -type f 2>/dev/null").output
+            // Dossiers d'applis et de médias ignorés (seulement à la racine du stockage, pour ne pas sauter un dossier de ROMs « PSP »).
+            val prune = (skipAtStorageRoot.map { "$root/$it" }.filter { root.count { c -> c == '/' } <= 3 } + "$romsRoot" + "$biosRoot")
+                .joinToString(" -o ") { "-path ${Cmd.quote(it)}" }
+            val listing = shell.exec("find ${Cmd.quote(root)} \\( $prune -o -name '.*' \\) -prune -o -type f -print 2>/dev/null").output
             val files = listing.lineSequence().map { it.trim() }
                 .filter { it.startsWith("/") && seen.add(it) }
                 .filterNot { "/Android/" in it || "/." in it || alreadySorted(it) }

@@ -88,6 +88,8 @@ data class SetupOptions(
     val useTurnip: Boolean = true,
     val turnipRepo: String = TurnipFetcher.DEFAULT_REPO,
     val turnipNameRegex: String = ".*",
+    /** Génération du GPU (740, 750, 830…), pour choisir le bon pilote. null = inconnue. */
+    val adreno: Int? = null,
     val boost: app.odinsetup.booster.BoostOptions = app.odinsetup.booster.BoostOptions(),
     /** Dossiers choisis pour les ROMs et les BIOS (interne ou carte microSD). */
     val romsRoot: String = ConfigProfiles.ROMS,
@@ -254,7 +256,8 @@ class FullAutoSetupManager(
         step(5) {
             if (!o.useTurnip) { log("Non demandé : pilote Vulkan du système conservé."); return@step true }
             val rx = runCatching { Regex(o.turnipNameRegex) }.getOrElse { Regex(".*") }
-            val found = turnip.discover(o.turnipRepo, rx, limit = 5)
+            o.adreno?.let { log("GPU détecté : Adreno $it : pilotes classés pour ce GPU.") }
+            val found = turnip.discover(o.turnipRepo, rx, limit = 5, adreno = o.adreno)
             if (found.isEmpty()) {
                 log("Aucun .zip de pilote trouvé dans ${o.turnipRepo}. Renseigne un autre dépôt ou un filtre dans Outils → Réglages.", true)
                 return@step false

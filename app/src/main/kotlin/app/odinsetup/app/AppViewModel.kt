@@ -65,6 +65,9 @@ data class AppUi(
     val menuTheme: MenuTheme = MenuTheme.OZONE,
     val retroUpscale: RetroUpscale = RetroUpscale.FHD,
     val integerScale: Boolean = false,
+    val widescreen3d: Boolean = true,
+    val smoothStretch: Boolean = true,
+    val todoDone: Set<String> = emptySet(),
     val allowDebloat: Boolean = false,
     val applyUnverified: Boolean = true,
     val sharedCoresDir: Boolean = false,
@@ -112,7 +115,7 @@ data class AppUi(
     val touchOverlays: Boolean get() = ControlsResolver.touchOverlays(controlMode, active, gamepadConnected)
     val upscale: UpscaleLevel get() = if (active?.upscale == "low") UpscaleLevel.LOW else UpscaleLevel.HIGH
     val choices: SetupChoices
-        get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme, retroUpscale, integerScale)
+        get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme, retroUpscale, integerScale, widescreen3d, smoothStretch)
     val romsRoot: String get() = romsRootOverride ?: "$storageBase/ROMs"
     val biosRoot: String get() = "$storageBase/BIOS"
 }
@@ -121,7 +124,10 @@ data class JournalSummary(val packages: List<String>, val files: Int, val dirs: 
     val isEmpty get() = packages.isEmpty() && files == 0 && dirs == 0 && !romMoves && !systemBackup
 }
 
-data class EmuChoice(val id: String, val name: String, val group: ConsoleGroup, val installedVersion: String?, val recommended: Boolean, val why: String? = null)
+data class EmuChoice(
+    val id: String, val name: String, val group: ConsoleGroup, val installedVersion: String?, val recommended: Boolean,
+    val why: String? = null, val packages: List<String> = emptyList(),
+)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
@@ -180,8 +186,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val entries = catalogRepo.load().entries.filter { it.installable }
         val preset = ConsoleMap.odinPortalPreset.toSet()
         val list = entries
-            .filter { it.group != ConsoleGroup.STREAMING && it.group != ConsoleGroup.FRONTEND || it.id in preset }
-            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset, Reco.emulators[it.id]) }
+            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset, Reco.emulators[it.id] ?: Reco.optional[it.id], it.packageCandidates) }
             .sortedWith(compareBy({ it.group.ordinal }, { !it.recommended }, { it.name.lowercase() }))
         _ui.update { s -> s.copy(emulators = list, selectedEmus = if (s.selectedEmus.isEmpty()) list.filter { Reco.isRecommendedEmu(it.id, s.active) }.map { it.id }.toSet() else s.selectedEmus) }
     }
@@ -246,7 +251,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun applyRecommendedEmus() = _ui.update { s -> s.copy(selectedEmus = s.emulators.filter { Reco.isRecommendedEmu(it.id, s.active) }.map { it.id }.toSet()) }
     fun applyRecommendedGame() {
         setAspect(Reco.aspect.first); setConfirm(Reco.confirm.first); setShader(Reco.shader.first); setMenuTheme(Reco.theme.first)
-        setRetroUpscale(Reco.retroUpscale(_ui.value.active).first); setIntegerScale(false)
+        setRetroUpscale(Reco.retroUpscale(_ui.value.active).first); setIntegerScale(false); setWidescreen3d(true); setSmoothStretch(true)
         setControlMode(ControlMode.AUTO)
     }
     fun applyRecommendedSystem() {
@@ -340,6 +345,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setShader(v: ShaderChoice) { prefs.shader = v; _ui.update { it.copy(shader = v) } }
     fun setRetroUpscale(v: RetroUpscale) = _ui.update { it.copy(retroUpscale = v) }
     fun setIntegerScale(v: Boolean) = _ui.update { it.copy(integerScale = v) }
+    fun setWidescreen3d(v: Boolean) = _ui.update { it.copy(widescreen3d = v) }
+    fun setSmoothStretch(v: Boolean) = _ui.update { it.copy(smoothStretch = v) }
+    fun toggleTodo(key: String) = _ui.update { it.copy(todoDone = if (key in it.todoDone) it.todoDone - key else it.todoDone + key) }
+    fun scanAllStorage() = _ui.update { s -> s.copy(scanRoots = s.volumes.map { it.base }.ifEmpty { listOf("/storage/emulated/0") }) }
+    fun launchApp(pkgs: List<String>) {
+        val ctx = getApplication<Application>()
+        pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
+            ?.let { ctx.startActivity(it.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    }
+    /** Choisit l'émulateur d'une console (un seul par console dans la vue « consoles »). */
+    fun pickEmuForGroup(group: ConsoleGroup, id: String?) = _ui.update { s ->
+        val others = s.emulators.filter { it.group == group }.map { it.id }.toSet()
+        s.copy(selectedEmus = (s.selectedEmus - others) + listOfNotNull(id))
+    }
     fun setMenuTheme(v: MenuTheme) { prefs.menuTheme = v; _ui.update { it.copy(menuTheme = v) } }
     fun setDryRun(v: Boolean) = _ui.update { it.copy(dryRun = v) }
     fun setAllowDebloat(v: Boolean) { prefs.allowDebloat = v; _ui.update { it.copy(allowDebloat = v) } }
@@ -449,6 +468,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     allowDebloat = s.allowDebloat, refreshHz = s.active?.refreshHz ?: 120f,
                     retroArchSharedCoresDir = s.sharedCoresDir, useTurnip = s.useTurnip,
                     turnipRepo = prefs.turnipRepo, turnipNameRegex = prefs.turnipRegex,
+                    adreno = Reco.adreno(s.info.soc, s.info.board),
                     installPackages = s.emulators.filter { it.id in s.selectedEmus }.map { it.id },
                     installRetroArchCores = s.installCores, boost = s.boost,
                     romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = folders,
