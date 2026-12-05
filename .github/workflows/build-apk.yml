@@ -2,13 +2,13 @@ name: Build APK
 
 on:
   push:
-    branches: [ main ]
+    branches: [main]
   workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
+    timeout-minutes: 40
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -18,13 +18,16 @@ jobs:
         with:
           java-version: '17'
           distribution: 'temurin'
-          cache: 'gradle'
 
+      # Le SDK Android est déjà installé sur l'image ubuntu de GitHub (ANDROID_HOME).
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # Le wrapper du projet fixe la version de Gradle (8.9, compatible AGP 8.7).
       - name: Run unit tests & build Debug APK
-        run: gradle testDebugUnitTest assembleDebug --stacktrace
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest assembleDebug --stacktrace
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4
@@ -32,3 +35,13 @@ jobs:
           name: app-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+          if-no-files-found: ignore
