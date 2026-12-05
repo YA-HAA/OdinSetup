@@ -2,6 +2,10 @@
 
 Appli Android (Kotlin + Jetpack Compose, thème noir OLED) pour configurer une console AYN Odin 2 Portal ou un smartphone Android dédié à l'émulation : catalogue d'émulateurs (Obtainium Emulation Pack), Booster système via Shizuku, Autopilot 1-clic, détection de l'appareil et des manettes.
 
+## Télécharger l'APK
+
+Chaque build de `main` publie une release : https://github.com/YA-HAA/OdinSetup/releases/latest (fichier `OdinSetup.apk`). Dépôt privé : il faut être connecté à GitHub.
+
 ## Compiler avec GitHub Actions
 
 1. Crée un dépôt GitHub vide, puis pousse le contenu de ce dossier sur la branche `main` :
