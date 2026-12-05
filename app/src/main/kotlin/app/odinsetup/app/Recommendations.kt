@@ -25,8 +25,34 @@ object Reco {
         "de.langerhans.odintools" to "Réglages propres à l'Odin (ventilateur, profils de performance).",
     )
 
+    /** Consoles trop lourdes pour un GPU moyen : non présélectionnées sur le profil « low ». */
+    private val heavy = setOf("dev.eden.eden_emulator", "info.cemu.cemu", "org.vita3k.emulator")
+
     fun isRecommendedEmu(id: String, profile: DeviceProfile?): Boolean =
-        id in emulators && (id != "de.langerhans.odintools" || profile?.id == "ayn_odin2_portal")
+        id in emulators && (id != "de.langerhans.odintools" || profile?.id == "ayn_odin2_portal") &&
+            !(profile?.upscale == "low" && id in heavy)
+
+    /** « Intéressant » : bons choix pour d'autres consoles ou usages, proposés mais jamais cochés d'office. */
+    val optional: Map<String, String> = linkedMapOf(
+        "aenu.aps3e" to "PS3 : le plus avancé sur Android, mais seulement pour les jeux légers.",
+        "com.izzy2lost.x1box" to "Xbox originale (Halo, Fable…).",
+        "xendroid.compose" to "Xbox 360 : expérimental, peu de jeux jouables.",
+        "app.gamenative" to "Jeux PC (Steam, GOG) via une couche de compatibilité.",
+        "org.scummvm.scummvm" to "Jeux d'aventure point & click (Monkey Island, Broken Sword…).",
+        "it.ottaviomiele.chd" to "Convertit tes .iso/.bin en .chd : beaucoup moins de place, mêmes jeux.",
+        "com.github.catfriend1.syncthingfork" to "Synchronise tes sauvegardes entre plusieurs appareils.",
+        "com.limelight" to "Joue aux jeux de ton PC en streaming sur la console.",
+    )
+
+    /** Génération Adreno d'après la puce (pour choisir le pilote Turnip). */
+    fun adreno(soc: String, board: String): Int? = when (soc.uppercase()) {
+        "SM8450", "SM8475" -> 730
+        "SM8550" -> 740
+        "SM8650" -> 750
+        "SM8750" -> 830
+        "SM8850" -> 840
+        else -> when (board.lowercase()) { "taro" -> 730; "kalama" -> 740; "pineapple" -> 750; "sun" -> 830; else -> null }
+    }
 
     /** Console portable : tout. Téléphone : pas de performance fixe ni de Doze off (chauffe et batterie). */
     fun boost(profile: DeviceProfile?): BoostOptions {
@@ -45,6 +71,19 @@ object Reco {
     fun retroUpscale(profile: DeviceProfile?): Pair<RetroUpscale, String> =
         if (profile?.upscale == "low") RetroUpscale.X2 to "Bon compromis pour ce GPU."
         else RetroUpscale.FHD to "Correspond à l'écran 1080p, fluide sur Snapdragon 8 Gen 2 et plus."
+
+    /** Réglé automatiquement par l'installateur, par émulateur (affiché en ✓). */
+    fun autoDone(id: String, roms: String, bios: String): List<String> = when (id) {
+        "xyz.aethersx2.android" -> listOf("Vulkan + upscale", "Dossier des jeux : $roms/ps2", "Dossier BIOS : $bios", "Patchs écran large")
+        "com.github.stenzek.duckstation" -> listOf("Vulkan + upscale + PGXP", "Dossier des jeux : $roms/psx", "Dossier BIOS : $bios")
+        "org.dolphinemu.dolphinemu" -> listOf("Vulkan + upscale", "Dossiers des jeux : $roms/gc et $roms/wii")
+        "org.ppsspp.ppsspp" -> listOf("Vulkan + upscale")
+        "org.azahar_emu.azahar" -> listOf("Vulkan + upscale")
+        "com.flycast.emulator" -> listOf("Dossier des jeux : $roms/dreamcast", "Écran large")
+        "dev.eden.eden_emulator" -> listOf("Vulkan", "Dossier des jeux : $roms/switch")
+        "487343354" -> listOf("Vulkan, thème, ratio, shader", "Dossier BIOS : $bios", "Cœurs téléchargés", "Résolution N64")
+        else -> emptyList()
+    }
 
     /** À faire dans chaque émulateur après l'installation (ce que l'appli ne peut pas faire à ta place). */
     val afterInstall: Map<String, String> = mapOf(

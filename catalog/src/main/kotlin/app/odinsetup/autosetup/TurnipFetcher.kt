@@ -33,6 +33,27 @@ class TurnipFetcher(
         private const val MAX_BYTES = 80L * 1024 * 1024
         private val repoRx = Regex("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
+        /**
+         * Classe les pilotes selon le GPU (génération Adreno : 740, 750, 830, 840…). Les pilotes Turnip « a8xx »
+         * sont écartés sur un Adreno 7xx ; sur un 8xx ils passent en premier. Sans GPU connu : ordre des releases.
+         */
+        fun rank(candidates: List<Candidate>, adreno: Int?): List<Candidate> {
+            if (adreno == null) return candidates
+            val a8 = Regex("a8xx|a8\\d\\d", RegexOption.IGNORE_CASE)
+            fun score(c: Candidate): Int? {
+                val n = c.name.lowercase()
+                return when {
+                    a8.containsMatchIn(n) -> if (adreno >= 800) 4 else null
+                    "turnip" in n -> (if (adreno < 800) 4 else 1) - (if ("gmem" in n) 1 else 0)
+                    "qualcomm" in n || "adpkg" in n -> 2
+                    else -> 1
+                }
+            }
+            return candidates.mapIndexedNotNull { i, c -> score(c)?.let { Triple(c, it, i) } }
+                .sortedWith(compareByDescending<Triple<Candidate, Int, Int>> { it.second }.thenBy { it.third })
+                .map { it.first }
+        }
+
         fun safeFileName(n: String) = n.replace(Regex("[^A-Za-z0-9._-]"), "_")
 
         /** Extrait les .zip d'une réponse `releases` GitHub (la plus récente d'abord). */
@@ -70,7 +91,7 @@ class TurnipFetcher(
     }
 
     /** @return la liste (la 1re = recommandée, jusqu'à [limit] − 1 alternatives). Vide si rien de téléchargeable. */
-    suspend fun discover(repo: String = DEFAULT_REPO, nameRegex: Regex = Regex(".*"), limit: Int = 5): List<Candidate> {
+    suspend fun discover(repo: String = DEFAULT_REPO, nameRegex: Regex = Regex(".*"), limit: Int = 5, adreno: Int? = null): List<Candidate> {
         require(repoRx.matches(repo)) { "Dépôt invalide : $repo" }
         val rel = http.get("https://api.github.com/repos/$repo/releases?per_page=10")
         var found = if (rel.code == 200) parseReleases(rel.body, nameRegex) else emptyList()
@@ -78,7 +99,7 @@ class TurnipFetcher(
             val c = http.get("https://api.github.com/repos/$repo/contents")
             if (c.code == 200) found = parseContents(c.body, nameRegex)
         }
-        return found.filter { it.size == 0L || it.size <= MAX_BYTES }.distinctBy { it.name }.take(limit)
+        return rank(found.filter { it.size == 0L || it.size <= MAX_BYTES }.distinctBy { it.name }, adreno).take(limit)
     }
 
     suspend fun downloadAll(
