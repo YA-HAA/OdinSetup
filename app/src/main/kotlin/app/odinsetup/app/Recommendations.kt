@@ -37,6 +37,7 @@ object Reco {
         "aenu.aps3e" to "PS3 : le plus avancé sur Android, mais seulement pour les jeux légers.",
         "com.izzy2lost.x1box" to "Xbox originale (Halo, Fable…).",
         "xendroid.compose" to "Xbox 360 : expérimental, peu de jeux jouables.",
+        "com.droiddeck.launcher" to "Ta bibliothèque Steam en local, interface type Steam Deck (Proton). Très gourmand en stockage.",
         "app.gamenative" to "Jeux PC (Steam, GOG) via une couche de compatibilité.",
         "org.scummvm.scummvm" to "Jeux d'aventure point & click (Monkey Island, Broken Sword…).",
         "it.ottaviomiele.chd" to "Convertit tes .iso/.bin en .chd : beaucoup moins de place, mêmes jeux.",

@@ -28,6 +28,10 @@ object ConsoleMap {
     val byPackage: Map<String, ConsoleGroup> = mapOf(
         // PlayStation
         "com.github.stenzek.duckstation" to ConsoleGroup.PS1,
+        // PC
+        "com.droiddeck.launcher" to ConsoleGroup.PC,
+        "app.gamenative" to ConsoleGroup.PC,
+        "gamehub.lite" to ConsoleGroup.PC,
         "xyz.aethersx2.android" to ConsoleGroup.PS2,       // NetherSX2
         "xyz.aethersx2.tturnip" to ConsoleGroup.PS2,       // NetherSX2-Turnip
         "com.armsx2" to ConsoleGroup.PS2,

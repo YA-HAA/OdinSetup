@@ -182,6 +182,9 @@ class ControllerMonitor(context: Context) : InputManager.InputDeviceListener {
 
     private fun isGamepad(d: InputDevice): Boolean {
         if (d.isVirtual) return false
+        // Périphériques virtuels de surcouches constructeur (ex. « uinput-xiaomi » de HyperOS) : pas une vraie manette.
+        val n = d.name.orEmpty().lowercase()
+        if (n.startsWith("uinput") || "virtual" in n || n.contains("fingerprint") || n.contains("gpio")) return false
         val s = d.sources
         return (s and InputDevice.SOURCE_GAMEPAD) == InputDevice.SOURCE_GAMEPAD ||
             (s and InputDevice.SOURCE_JOYSTICK) == InputDevice.SOURCE_JOYSTICK
