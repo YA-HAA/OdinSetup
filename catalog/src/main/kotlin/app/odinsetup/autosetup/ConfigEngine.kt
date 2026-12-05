@@ -76,6 +76,8 @@ data class ConfigTarget(
     val createAt: String?,
     val edits: List<Edit>,
     val sep: String = " = ",
+    /** Le dossier de données est choisi par l'utilisateur (PPSSPP, Azahar) : on cherche aussi dans le stockage partagé. */
+    val wideSearch: Boolean = false,
 )
 
 object ConfigProfiles {
@@ -136,7 +138,7 @@ object ConfigProfiles {
         ),
         ConfigTarget(
             "DuckStation (PS1)", listOf("com.github.stenzek.duckstation"),
-            listOf("$D/com.github.stenzek.duckstation/files/settings.ini"), null,
+            listOf("$D/com.github.stenzek.duckstation/files/settings.ini"), "$D/com.github.stenzek.duckstation/files/settings.ini",
             listOf(
                 Edit("GPU", "ResolutionScale", "5"),
                 Edit("GPU", "Renderer", "Vulkan"),
@@ -155,6 +157,7 @@ object ConfigProfiles {
                 Edit("Graphics", "SplineBezierQuality", "2", verified = false),
                 Edit("Graphics", "AnisotropyLevel", "4", verified = false),
             ),
+            wideSearch = true,
         ),
         ConfigTarget(
             "Azahar (3DS)", listOf("org.azahar_emu.azahar"),
@@ -166,6 +169,7 @@ object ConfigProfiles {
                 Edit("Renderer", "async_shader_compilation", "true", verified = false),
             ),
             sep = "=",
+            wideSearch = true,
         ),
         ConfigTarget(
             "Flycast (Dreamcast)", listOf("com.flycast.emulator"),
@@ -195,16 +199,13 @@ object ConfigProfiles {
         ),
         ConfigTarget(
             "Eden (Switch)", listOf("dev.eden.eden_emulator"),
-            listOf("$D/dev.eden.eden_emulator/files/config/qt-config.ini"), null,
+            listOf("$D/dev.eden.eden_emulator/files/config/config.ini", "$D/dev.eden.eden_emulator/files/config/qt-config.ini"), null,
             listOf(
                 // Valeurs documentées dans default_ini de yuzu : backend 0=OpenGL 1=Vulkan ; resolution_setup 2 = 1x.
                 Edit("Renderer", "backend", "1", verified = false, qtDefaultPair = true),
                 Edit("Renderer", "resolution_setup", "2", verified = false, qtDefaultPair = true),
                 Edit("Renderer", "use_asynchronous_shaders", "true", verified = false, qtDefaultPair = true),
                 Edit("Renderer", "use_fast_gpu_time", "true", verified = false, qtDefaultPair = true),
-                Edit("UI", "Paths\\gamedirs\\size", "1", verified = false),
-                Edit("UI", "Paths\\gamedirs\\1\\path", "$ROMS/switch", verified = false),
-                Edit("UI", "Paths\\gamedirs\\1\\deep_scan", "true", verified = false),
             ),
             sep = "=",
         ),
@@ -272,7 +273,11 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
         if (roots.isEmpty() || names.isEmpty()) return null
         val nameExpr = names.joinToString(" -o ") { "-name '$it'" } // noms déjà validés (lettres, chiffres, . _ -)
         val r = shell.exec("find ${roots.joinToString(" ") { Cmd.quote(it) }} -maxdepth 7 -type f \\( $nameExpr \\) 2>/dev/null")
-        return ConfigDiscovery.pick(r.output.lines(), t)
+        val inApp = ConfigDiscovery.pick(r.output.lines(), t)
+        if (inApp != null || !t.wideSearch) return inApp
+        // Dossier choisi par l'utilisateur : on regarde dans le stockage partagé (sans Android/), 5 niveaux au plus.
+        val wide = shell.exec("find /sdcard -maxdepth 5 -path /sdcard/Android -prune -o -type f \\( $nameExpr \\) -print 2>/dev/null")
+        return ConfigDiscovery.pick(wide.output.lines(), t)
     }
 
     private suspend fun writeRemote(path: String, text: String): Boolean {

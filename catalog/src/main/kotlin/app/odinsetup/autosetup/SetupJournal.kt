@@ -138,7 +138,7 @@ class ResetManager(
             for (d in j.createdDirs.filter(Cmd::validPath).sortedByDescending { it.count { c -> c == '/' } }) {
                 val r = shell.exec("rmdir ${Cmd.quote(d)} 2>&1")
                 if (r.ok) { remaining.createdDirs.remove(d); log("dossier retiré : $d", false) }
-                else if (shell.exec("[ -d ${Cmd.quote(d)} ] && echo Y").output.contains("Y")) log("gardé (pas vide) : $d", false)
+                else if (shell.exec("[ -d ${Cmd.quote(d)} ] && echo Y").output.contains("Y")) { remaining.createdDirs.remove(d); log("gardé (contient d'autres fichiers, on ne le suit plus) : $d", false) }
                 else remaining.createdDirs.remove(d)
             }
             tick("Fichiers retirés")

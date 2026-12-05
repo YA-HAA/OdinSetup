@@ -171,6 +171,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             info = DeviceInfo.fromBuild(app), controlMode = prefs.controlMode, aspect = prefs.aspect, confirm = prefs.confirm,
             shader = prefs.shader, menuTheme = prefs.menuTheme, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
+            romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
         ),
     )
     val ui: StateFlow<AppUi> = _ui.asStateFlow()
@@ -229,12 +230,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun toggleEmu(id: String) = _ui.update { it.copy(selectedEmus = if (id in it.selectedEmus) it.selectedEmus - id else it.selectedEmus + id) }
     fun selectEmus(ids: Collection<String>) = _ui.update { it.copy(selectedEmus = ids.toSet()) }
-    fun setStorageBase(b: String) = _ui.update { it.copy(storageBase = b, romsRootOverride = null) }
+    fun setStorageBase(b: String) { prefs.storageBase = b; prefs.romsRootOverride = null; _ui.update { it.copy(storageBase = b, romsRootOverride = null) } }
 
     /** Destination = un dossier précis (existant ou choisi). Le stockage suit le volume de ce dossier. */
-    fun setRomsRoot(path: String) = _ui.update { s ->
-        val vol = s.volumes.filter { path.startsWith(it.base + "/") || path == it.base }.maxByOrNull { it.base.length }
-        s.copy(romsRootOverride = path, storageBase = vol?.base ?: s.storageBase)
+    fun setRomsRoot(path: String) {
+        _ui.update { s ->
+            val vol = s.volumes.filter { path.startsWith(it.base + "/") || path == it.base }.maxByOrNull { it.base.length }
+            s.copy(romsRootOverride = path, storageBase = vol?.base ?: s.storageBase)
+        }
+        prefs.romsRootOverride = path
+        prefs.storageBase = _ui.value.storageBase
     }
 
     /** « Garder mes ROMs où elles sont » : le dossier trouvé devient à la fois source et destination. */
@@ -256,6 +261,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         scanRoots = (s.scanRoots + found.map { it.path }).distinct(),
                     ).let { if (auto != null) it.copy(romsRootOverride = auto.path, destFolders = auto.systems) else it }
                 }
+                _ui.value.romsRootOverride?.let { prefs.romsRootOverride = it }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -500,6 +506,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(log = it.log + LogLine("Erreur : ${e.message}", true)) }
             } finally {
                 _ui.update { it.copy(running = false, setupDone = true, currentItem = null, itemProgress = null) }
+                runCatching { File(getApplication<Application>().filesDir, "last_setup.log").writeText(logText()) }
                 loadEmulators()
             }
         }
@@ -672,7 +679,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("Paquets installés par l'appli : ${j.installedPackages.joinToString().ifBlank { "aucun" }}")
                     appendLine("Fichiers créés : ${j.createdFiles.size} · dossiers créés : ${j.createdDirs.size} · arbres : ${j.createdTrees.size}")
                     appendLine("--- Dernier journal d'installation ---")
-                    s.log.takeLast(120).forEach { appendLine((if (it.error) "[ERREUR] " else "") + it.text) }
+                    if (s.log.isNotEmpty()) s.log.takeLast(120).forEach { appendLine((if (it.error) "[ERREUR] " else "") + it.text) }
+                    else appendLine(runCatching { File(ctx.filesDir, "last_setup.log").readText().lines().takeLast(120).joinToString("\n") }.getOrDefault("(aucun journal enregistré)"))
                 }
                 val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = s.destFolders)
                 val report = DiagnosticsCollector(shizuku).run(header, apps, profile, s.romsRoot, s.biosRoot, footer) { f, item ->

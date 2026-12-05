@@ -29,6 +29,12 @@ class Prefs(context: Context) {
     var menuTheme: MenuTheme
         get() = enum("menu_theme", MenuTheme.OZONE)
         set(v) { p.edit().putString("menu_theme", v.name).apply() }
+    var romsRootOverride: String?
+        get() = p.getString("roms_root", null)
+        set(v) { p.edit().apply { if (v == null) remove("roms_root") else putString("roms_root", v) }.apply() }
+    var storageBase: String?
+        get() = p.getString("storage_base", null)
+        set(v) { p.edit().apply { if (v == null) remove("storage_base") else putString("storage_base", v) }.apply() }
     var manualProfileId: String?
         get() = p.getString("profile_id", null)
         set(v) { p.edit().putString("profile_id", v).apply() }

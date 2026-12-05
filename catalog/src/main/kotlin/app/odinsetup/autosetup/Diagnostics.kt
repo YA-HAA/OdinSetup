@@ -60,6 +60,9 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
         out.appendLine("Volumes : " + lines("ls /storage").joinToString(" "))
         tick("Système")
 
+        h("RACINE DU STOCKAGE (dossiers seulement)")
+        out.appendLine(lines("find /storage/emulated/0 -maxdepth 1 -mindepth 1 -type d | sed 's|/storage/emulated/0/||' | sort", 80).joinToString(", "))
+
         h("DOSSIERS DE JEUX (nombres uniquement)")
         for (root in listOf(romsRoot)) {
             if (!Cmd.validPath(root)) continue
@@ -110,7 +113,12 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
                 val text = sh("cat ${Cmd.quote(path)}")
                 for (e in t.edits) {
                     val now = ConfigDiscovery.valueOf(text, e.section, e.key)
-                    val mark = when { now == null -> "absent"; now == e.value -> "ok" else -> "différent" }
+                    val mark = when {
+                        now == null -> "absent"
+                        now == e.value -> "ok"
+                        now.trim('"').equals(e.value.trim('"'), ignoreCase = true) && e.value.trim('"').startsWith("/") -> "ok (seule la casse du chemin diffère)"
+                        else -> "différent"
+                    }
                     out.appendLine("  ${e.section?.let { "[$it] " } ?: ""}${e.key} : voulu=${e.value} actuel=${now ?: "-"} → $mark" + if (!e.verified) " (clé non recoupée)" else "")
                 }
                 out.appendLine("  début du fichier :")
