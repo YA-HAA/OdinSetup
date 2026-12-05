@@ -176,25 +176,36 @@ internal class HtmlResolver(private val http: Http, private val abis: List<Strin
             page = fetch(next.url, headers)
         }
 
-        // Écarte les APK d'une autre architecture avant de choisir le plus récent.
-        val all = Links.extract(page.body, page.finalUrl)
-        val apkLinks = if (s.customLinkFilterRegex.isBlank()) all.filter {
-            it.url.substringBefore('?').endsWith(".apk", ignoreCase = true)
-        } else all
-        val archOk = ApkSelector.filterArch(
-            apkLinks.map { Asset(Links.lastSegment(it.url), it.url) }, abis,
-        ).map { it.url }.toSet()
-        val candidates = apkLinks.filter { it.url in archOk }
-
-        val chosen = Links.pick(
-            candidates, s.customLinkFilterRegex, false,
-            s.skipSort, s.reverseSort, s.sortByLastLinkSegment, requireApk = true,
-        ) ?: throw ResolveException("${entry.name} : aucun lien APK trouvé sur ${entry.app.url}.")
+        // 1) filtre du catalogue (ou .apk), 2) seulement ensuite l'architecture : sinon un zip Windows « arm64 »
+        //    de la même page écarterait l'APK Android (bug vu sur PPSSPP et Eden).
+        val chosen = chooseApk(Links.extract(page.body, page.finalUrl), s, abis)
+            ?: throw ResolveException("${entry.name} : aucun lien APK trouvé sur ${entry.app.url}.")
 
         // La version se lit d'abord dans le lien, sinon dans le texte de la page.
         val version = Versions.extract(chosen.url, s) ?: Versions.extract(page.body, s) ?: ""
         val name = Links.lastSegment(chosen.url)
         return ResolvedRelease(version, version, Asset(name, chosen.url))
+    }
+
+    companion object {
+        fun chooseApk(all: List<Link>, s: SourceSettings, abis: List<String>): Link? {
+            val apkLinks = if (s.customLinkFilterRegex.isNotBlank()) {
+                val rx = Regex(s.customLinkFilterRegex)
+                all.filter { rx.containsMatchIn(it.url) }
+            } else {
+                all.filter { it.url.substringBefore('?').endsWith(".apk", ignoreCase = true) }
+            }
+            val candidates = if (s.autoApkFilterByArch) {
+                val archOk = ApkSelector.filterArch(
+                    apkLinks.map { Asset(Links.lastSegment(it.url), it.url) }, abis,
+                ).map { it.url }.toSet()
+                apkLinks.filter { it.url in archOk }
+            } else apkLinks
+            return Links.pick(
+                candidates, "", false, s.skipSort, s.reverseSort, s.sortByLastLinkSegment,
+                requireApk = s.customLinkFilterRegex.isBlank(),
+            )
+        }
     }
 
     private suspend fun fetch(url: String, headers: Map<String, String>): Http.Response {
