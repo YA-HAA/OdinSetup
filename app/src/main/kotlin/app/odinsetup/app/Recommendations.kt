@@ -95,7 +95,7 @@ object Reco {
         "org.azahar_emu.azahar" to "Azahar : ajoute ton dossier 3DS dans la liste des jeux au premier lancement.",
         "org.vita3k.emulator" to "Vita3K : installe le firmware PS Vita depuis le menu de l'émulateur.",
         "info.cemu.cemu" to "Cemu : ajoute tes clés Wii U (keys.txt) et ton dossier de jeux.",
-        "487343354" to "RetroArch : au premier lancement, autorise l'accès aux fichiers ; les cœurs sont dans Charger un cœur.",
+        "487343354" to "RetroArch : autorise l'accès aux fichiers, puis Charger un cœur → Installer ou restaurer un cœur → dossier RetroArch/cores (un cœur à la fois : RetroArch ne les lit pas depuis le stockage partagé).",
         "me.magnum.melonds" to "melonDS : indique le dossier de jeux au premier lancement (BIOS DS facultatifs).",
         "org.ppsspp.ppsspp" to "PPSSPP : choisis ton dossier PSP au premier lancement.",
         "com.flycast.emulator" to "Flycast : copie dc_boot.bin et dc_flash.bin dans BIOS pour les jeux qui en ont besoin.",

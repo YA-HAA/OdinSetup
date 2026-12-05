@@ -31,6 +31,7 @@ import app.odinsetup.catalog.Versions
 import app.odinsetup.catalog.SessionInstaller
 import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
+import app.odinsetup.autosetup.GamingImporter
 import app.odinsetup.autosetup.DiagnosticsCollector
 import app.odinsetup.autosetup.DiagApp
 import app.odinsetup.autosetup.PlannedMove
@@ -117,6 +118,12 @@ data class AppUi(
     val romReport: List<LogLine> = emptyList(),
     val resetLog: List<LogLine> = emptyList(),
     val resetProgress: Float? = null,
+    val importRunning: Boolean = false,
+    val importProgress: Float? = null,
+    val importItem: String? = null,
+    val importLog: List<LogLine> = emptyList(),
+    val reapplyRunning: Boolean = false,
+    val reapplyLog: List<LogLine> = emptyList(),
     val diagRunning: Boolean = false,
     val diagProgress: Float? = null,
     val diagItem: String? = null,
@@ -141,8 +148,10 @@ data class AppUi(
     val upscale: UpscaleLevel get() = if (active?.upscale == "low") UpscaleLevel.LOW else UpscaleLevel.HIGH
     val choices: SetupChoices
         get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme, retroUpscale, integerScale, widescreen3d, smoothStretch)
-    val romsRoot: String get() = romsRootOverride ?: "$storageBase/ROMs"
-    val biosRoot: String get() = "$storageBase/BIOS"
+    /** Dossier unique à copier sur l'appareil : BIOS, clés, firmwares et jeux. */
+    val gamingRoot: String get() = "$storageBase/Gaming"
+    val romsRoot: String get() = romsRootOverride ?: "$gamingRoot/Roms"
+    val biosRoot: String get() = "$gamingRoot/BIOS"
 }
 
 data class JournalSummary(val packages: List<String>, val files: Int, val dirs: Int, val romMoves: Boolean, val systemBackup: Boolean) {
@@ -171,6 +180,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             info = DeviceInfo.fromBuild(app), controlMode = prefs.controlMode, aspect = prefs.aspect, confirm = prefs.confirm,
             shader = prefs.shader, menuTheme = prefs.menuTheme, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
+            romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
         ),
     )
     val ui: StateFlow<AppUi> = _ui.asStateFlow()
@@ -229,12 +239,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun toggleEmu(id: String) = _ui.update { it.copy(selectedEmus = if (id in it.selectedEmus) it.selectedEmus - id else it.selectedEmus + id) }
     fun selectEmus(ids: Collection<String>) = _ui.update { it.copy(selectedEmus = ids.toSet()) }
-    fun setStorageBase(b: String) = _ui.update { it.copy(storageBase = b, romsRootOverride = null) }
+    fun setStorageBase(b: String) { prefs.storageBase = b; prefs.romsRootOverride = null; _ui.update { it.copy(storageBase = b, romsRootOverride = null) } }
 
     /** Destination = un dossier précis (existant ou choisi). Le stockage suit le volume de ce dossier. */
-    fun setRomsRoot(path: String) = _ui.update { s ->
-        val vol = s.volumes.filter { path.startsWith(it.base + "/") || path == it.base }.maxByOrNull { it.base.length }
-        s.copy(romsRootOverride = path, storageBase = vol?.base ?: s.storageBase)
+    fun setRomsRoot(path: String) {
+        _ui.update { s ->
+            val vol = s.volumes.filter { path.startsWith(it.base + "/") || path == it.base }.maxByOrNull { it.base.length }
+            s.copy(romsRootOverride = path, storageBase = vol?.base ?: s.storageBase)
+        }
+        prefs.romsRootOverride = path
+        prefs.storageBase = _ui.value.storageBase
     }
 
     /** « Garder mes ROMs où elles sont » : le dossier trouvé devient à la fois source et destination. */
@@ -256,6 +270,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         scanRoots = (s.scanRoots + found.map { it.path }).distinct(),
                     ).let { if (auto != null) it.copy(romsRootOverride = auto.path, destFolders = auto.systems) else it }
                 }
+                _ui.value.romsRootOverride?.let { prefs.romsRootOverride = it }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -500,6 +515,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(log = it.log + LogLine("Erreur : ${e.message}", true)) }
             } finally {
                 _ui.update { it.copy(running = false, setupDone = true, currentItem = null, itemProgress = null) }
+                runCatching { File(getApplication<Application>().filesDir, "last_setup.log").writeText(logText()) }
                 loadEmulators()
             }
         }
@@ -647,6 +663,64 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- Dossier Gaming : création et import des BIOS / clés / firmwares -------------------------
+    fun createGamingTree() {
+        if (_ui.value.importRunning || !requireReady()) return
+        _ui.update { it.copy(importRunning = true, importLog = emptyList(), importProgress = null) }
+        viewModelScope.launch {
+            try {
+                val base = _ui.value.gamingRoot
+                val n = GamingImporter(shizuku, journal).createTree(base)
+                _ui.update { it.copy(importLog = listOf(LogLine("$base prêt ($n dossier(s) créé(s)). Copie tes BIOS, clés et firmwares dedans, puis touche « Importer ».", false))) }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(importLog = listOf(LogLine("Erreur : ${e.message}", true))) }
+            } finally { _ui.update { it.copy(importRunning = false) } }
+        }
+    }
+
+    fun importGaming(grantPermissions: Boolean) {
+        if (_ui.value.importRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(importRunning = true, importLog = emptyList(), importProgress = 0f, importItem = null) }
+        viewModelScope.launch {
+            try {
+                val s = _ui.value
+                GamingImporter(shizuku, journal).import(
+                    s.gamingRoot, s.biosRoot, { versionOf(listOf(it)) != null }, grantPermissions,
+                    onProgress = { f, item -> _ui.update { it.copy(importProgress = f, importItem = item) } },
+                ) { t, e -> _ui.update { it.copy(importLog = it.importLog + LogLine(t, e)) } }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(importLog = it.importLog + LogLine("Erreur : ${e.message}", true)) }
+            } finally {
+                _ui.update { it.copy(importRunning = false, importProgress = null, importItem = null) }
+                reapplyConfigs() // les émulateurs pointent vers le dossier BIOS
+            }
+        }
+    }
+
+    // --- Réappliquer les configs (après le premier lancement des émulateurs) -----------------------
+    fun reapplyConfigs() {
+        if (_ui.value.reapplyRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(reapplyRunning = true, reapplyLog = emptyList()) }
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val folders = refreshDestFolders()
+                val s = _ui.value
+                val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = folders)
+                val lines = ConfigInjector(shizuku, File(ctx.cacheDir, "inject"), journal)
+                    .applyProfile(profile, { versionOf(listOf(it)) != null }, s.applyUnverified, dryRun = false)
+                    .filter { !it.message.startsWith("non installé") }
+                _ui.update { it.copy(reapplyLog = lines.map { l -> LogLine("${l.target} : ${l.message}", !l.ok) }.ifEmpty { listOf(LogLine("Aucun émulateur à configurer.", false)) }) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(reapplyLog = listOf(LogLine("Erreur : ${e.message}", true))) }
+            } finally {
+                _ui.update { it.copy(reapplyRunning = false) }
+            }
+        }
+    }
+
     // --- Diagnostic -----------------------------------------------------------------------------
     fun runDiagnostic() {
         if (_ui.value.diagRunning || job?.isActive == true || !requireReady()) return
@@ -672,7 +746,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("Paquets installés par l'appli : ${j.installedPackages.joinToString().ifBlank { "aucun" }}")
                     appendLine("Fichiers créés : ${j.createdFiles.size} · dossiers créés : ${j.createdDirs.size} · arbres : ${j.createdTrees.size}")
                     appendLine("--- Dernier journal d'installation ---")
-                    s.log.takeLast(120).forEach { appendLine((if (it.error) "[ERREUR] " else "") + it.text) }
+                    if (s.log.isNotEmpty()) s.log.takeLast(120).forEach { appendLine((if (it.error) "[ERREUR] " else "") + it.text) }
+                    else appendLine(runCatching { File(ctx.filesDir, "last_setup.log").readText().lines().takeLast(120).joinToString("\n") }.getOrDefault("(aucun journal enregistré)"))
                 }
                 val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = s.destFolders)
                 val report = DiagnosticsCollector(shizuku).run(header, apps, profile, s.romsRoot, s.biosRoot, footer) { f, item ->

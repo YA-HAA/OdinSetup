@@ -706,6 +706,8 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
                 OutlinedButton(onOpenTools) { Text("⚙ Outils (catalogue complet, optimisation, réglages)") }
             }
         }
+        item { Section("BIOS, clés et firmwares") { ImportCard(vm, ui) } }
+        item { Section("Après les premiers lancements") { ReapplyCard(vm, ui) } }
         item { Section("Diagnostic") { DiagnosticCard(vm, ui) } }
         item { Section("Revenir en arrière") { ResetCard(vm, ui) } }
     }
