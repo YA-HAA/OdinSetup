@@ -18,7 +18,7 @@ fun ReapplyCard(vm: AppViewModel, ui: AppUi) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Premier lancement guidé", style = MaterialTheme.typography.titleMedium)
         Text(
-            "Ouvre RetroArch, Flycast et Eden quelques secondes chacun (ils créent leurs fichiers seuls), puis PPSSPP et Azahar l'un après l'autre : choisis leur dossier (par exemple Gaming/Psp et Gaming/Azahar) et accepte les autorisations, puis reviens ici et touche « J'ai fini ». Les réglages sont écrits à la fin.",
+            "Ouvre RetroArch, Flycast et Eden quelques secondes chacun (ils créent leurs fichiers seuls), puis PPSSPP et Azahar l'un après l'autre : choisis leur dossier (par exemple Gaming/Psp et Gaming/Azahar) et accepte les autorisations, puis ferme l'émulateur : le suivant s'ouvre tout seul. Tu peux rester devant sans toucher Odin Setup. Les réglages sont écrits à la fin.",
             style = MaterialTheme.typography.bodySmall,
         )
         Button(vm::firstLaunchAll, enabled = !ui.firstLaunchRunning && !ui.reapplyRunning && !ui.running && !ui.resetting) {
@@ -29,8 +29,8 @@ fun ReapplyCard(vm: AppViewModel, ui: AppUi) {
             ui.firstLaunchItem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
         }
         ui.firstLaunchWait?.let { name ->
-            Text("Dans ${name} : choisis le dossier demandé, accepte les autorisations jusqu'à son menu principal, puis reviens à Odin Setup.", style = MaterialTheme.typography.bodySmall)
-            Button(vm::firstLaunchContinue) { Text("J'ai fini avec $name") }
+            Text("Dans ${name} : choisis le dossier demandé, accepte les autorisations jusqu'à son menu principal, puis ferme-le (retour à l'accueil) : la suite démarre seule.", style = MaterialTheme.typography.bodySmall)
+            androidx.compose.material3.OutlinedButton(vm::firstLaunchContinue) { Text("Passer $name") }
         }
         Text("Réappliquer les réglages", style = MaterialTheme.typography.titleMedium)
         Text(

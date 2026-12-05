@@ -753,15 +753,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 for ((name, pk) in manual) {
                     val pkg = pk.firstOrNull { versionOf(listOf(it)) != null } ?: continue
-                    _ui.update { it.copy(firstLaunchItem = "$name est ouvert", firstLaunchWait = name) }
+                    _ui.update { it.copy(firstLaunchItem = "$name est ouvert : choisis ses dossiers, puis ferme-le, le suivant s'ouvrira seul", firstLaunchWait = name) }
                     val gate = CompletableDeferred<Unit>().also { firstLaunchGate = it }
                     shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
-                    gate.await()
+                    // On attend que l'utilisateur ferme l'émulateur (retour à l'accueil ou ailleurs) ; le sélecteur de dossier
+                    // et les demandes d'autorisation du système comptent comme « encore dedans ». Bouton « J'ai fini » en secours.
+                    val helpers = Regex("permissioncontroller|documentsui|packageinstaller|externalstorage")
+                    var seen = false
+                    var away = 0
+                    val t0 = System.currentTimeMillis()
+                    while (!gate.isCompleted && System.currentTimeMillis() - t0 < 15 * 60_000L) {
+                        delay(2000)
+                        val top = shizuku.exec("dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity|mResumedActivity' | head -3").output
+                        val inside = top.contains(pkg) || helpers.containsMatchIn(top)
+                        if (inside) { seen = true; away = 0 } else if (seen) away++ else if (System.currentTimeMillis() - t0 > 25_000L) away = 3
+                        if (away >= 3) break
+                    }
                     shizuku.exec("am force-stop $pkg")
                     _ui.update { it.copy(firstLaunchWait = null) }
-                    shizuku.exec(back)
                     delay(800)
                 }
+                shizuku.exec(back)
             } finally {
                 firstLaunchGate = null
                 _ui.update { it.copy(firstLaunchRunning = false, firstLaunchItem = null, firstLaunchWait = null) }
