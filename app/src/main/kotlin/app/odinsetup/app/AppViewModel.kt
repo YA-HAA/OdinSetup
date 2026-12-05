@@ -31,6 +31,7 @@ import app.odinsetup.catalog.Versions
 import app.odinsetup.catalog.SessionInstaller
 import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
+import app.odinsetup.autosetup.GamingImporter
 import app.odinsetup.autosetup.DiagnosticsCollector
 import app.odinsetup.autosetup.DiagApp
 import app.odinsetup.autosetup.PlannedMove
@@ -117,6 +118,10 @@ data class AppUi(
     val romReport: List<LogLine> = emptyList(),
     val resetLog: List<LogLine> = emptyList(),
     val resetProgress: Float? = null,
+    val importRunning: Boolean = false,
+    val importProgress: Float? = null,
+    val importItem: String? = null,
+    val importLog: List<LogLine> = emptyList(),
     val reapplyRunning: Boolean = false,
     val reapplyLog: List<LogLine> = emptyList(),
     val diagRunning: Boolean = false,
@@ -143,8 +148,10 @@ data class AppUi(
     val upscale: UpscaleLevel get() = if (active?.upscale == "low") UpscaleLevel.LOW else UpscaleLevel.HIGH
     val choices: SetupChoices
         get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme, retroUpscale, integerScale, widescreen3d, smoothStretch)
-    val romsRoot: String get() = romsRootOverride ?: "$storageBase/ROMs"
-    val biosRoot: String get() = "$storageBase/BIOS"
+    /** Dossier unique à copier sur l'appareil : BIOS, clés, firmwares et jeux. */
+    val gamingRoot: String get() = "$storageBase/Gaming"
+    val romsRoot: String get() = romsRootOverride ?: "$gamingRoot/Roms"
+    val biosRoot: String get() = "$gamingRoot/BIOS"
 }
 
 data class JournalSummary(val packages: List<String>, val files: Int, val dirs: Int, val romMoves: Boolean, val systemBackup: Boolean) {
@@ -652,6 +659,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsSel = emptySet()) }
                 loadEmulators()
+            }
+        }
+    }
+
+    // --- Dossier Gaming : création et import des BIOS / clés / firmwares -------------------------
+    fun createGamingTree() {
+        if (_ui.value.importRunning || !requireReady()) return
+        _ui.update { it.copy(importRunning = true, importLog = emptyList(), importProgress = null) }
+        viewModelScope.launch {
+            try {
+                val base = _ui.value.gamingRoot
+                val n = GamingImporter(shizuku, journal).createTree(base)
+                _ui.update { it.copy(importLog = listOf(LogLine("$base prêt ($n dossier(s) créé(s)). Copie tes BIOS, clés et firmwares dedans, puis touche « Importer ».", false))) }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(importLog = listOf(LogLine("Erreur : ${e.message}", true))) }
+            } finally { _ui.update { it.copy(importRunning = false) } }
+        }
+    }
+
+    fun importGaming(grantPermissions: Boolean) {
+        if (_ui.value.importRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(importRunning = true, importLog = emptyList(), importProgress = 0f, importItem = null) }
+        viewModelScope.launch {
+            try {
+                val s = _ui.value
+                GamingImporter(shizuku, journal).import(
+                    s.gamingRoot, s.biosRoot, { versionOf(listOf(it)) != null }, grantPermissions,
+                    onProgress = { f, item -> _ui.update { it.copy(importProgress = f, importItem = item) } },
+                ) { t, e -> _ui.update { it.copy(importLog = it.importLog + LogLine(t, e)) } }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(importLog = it.importLog + LogLine("Erreur : ${e.message}", true)) }
+            } finally {
+                _ui.update { it.copy(importRunning = false, importProgress = null, importItem = null) }
+                reapplyConfigs() // les émulateurs pointent vers le dossier BIOS
             }
         }
     }
