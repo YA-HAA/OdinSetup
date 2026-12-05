@@ -43,6 +43,7 @@ class SetupJournal(private val file: File) {
     )
 
     @Synchronized fun addPackage(p: String) { if (data.installedPackages.add(p)) save() }
+    @Synchronized fun removePackage(p: String) { if (data.installedPackages.remove(p)) save() }
     @Synchronized fun addFile(p: String) { if (data.createdFiles.add(p)) save() }
     @Synchronized fun addDir(p: String) { if (data.createdDirs.add(p)) save() }
     @Synchronized fun addTree(p: String) { if (data.createdTrees.add(p)) save() }
@@ -91,9 +92,14 @@ class ResetManager(
     /** Désinstallation de secours avec confirmation Android (si `pm uninstall` est refusé). */
     private val uninstallWithConfirmation: suspend (String) -> Boolean,
 ) {
-    suspend fun run(o: ResetOptions, log: suspend (String, Boolean) -> Unit) {
+    suspend fun run(o: ResetOptions, onProgress: (Float, String?) -> Unit = { _, _ -> }, log: suspend (String, Boolean) -> Unit) {
         val j = journal.snapshot()
         val remaining = journal.snapshot()
+        val pkgs = if (o.uninstallApps) j.installedPackages.filter(Cmd::validPackage) else emptyList()
+        val units = (if (o.putRomsBack) 1 else 0) + (if (o.restoreConfigs) 1 else 0) + pkgs.size + (if (o.removeFiles) 1 else 0) + (if (o.restoreSystem) 1 else 0)
+        var done = 0
+        fun tick(item: String?) { done++; onProgress(if (units == 0) 1f else done / units.toFloat(), item) }
+        onProgress(0f, null)
 
         if (o.putRomsBack) {
             log("▶ ROMs remises à leur emplacement d'origine", false)
@@ -101,18 +107,22 @@ class ResetManager(
             for (org in romOrganizers) org.undo().forEach { r -> n++; log(r, r.startsWith("échec")) }
             if (n == 0) log("Aucun déplacement de ROM à annuler.", false)
             remaining.romRoots.clear()
+            tick("ROMs remises en place")
         }
         if (o.restoreConfigs) {
             log("▶ Configurations d'origine (.bak)", false)
             injector.restoreBackups(profile).filter { !it.message.startsWith("aucune") }.forEach { log("${it.target} : ${it.message}", !it.ok) }
+            tick("Configurations restaurées")
         }
         if (o.uninstallApps) {
             log("▶ Désinstallation des applis installées par Odin Setup (${j.installedPackages.size})", false)
-            for (p in j.installedPackages.filter(Cmd::validPackage)) {
+            for (p in pkgs) {
+                onProgress(done / units.toFloat(), "Désinstallation de $p")
                 val r = shell.exec("pm uninstall $p")
                 val ok = r.ok && r.output.contains("Success") || uninstallWithConfirmation(p)
                 if (ok) remaining.installedPackages.remove(p)
                 log((if (ok) "désinstallé : " else "toujours installé : ") + p, !ok)
+                tick("$p traité")
             }
         }
         if (o.removeFiles) {
@@ -131,10 +141,12 @@ class ResetManager(
                 else if (shell.exec("[ -d ${Cmd.quote(d)} ] && echo Y").output.contains("Y")) log("gardé (pas vide) : $d", false)
                 else remaining.createdDirs.remove(d)
             }
+            tick("Fichiers retirés")
         }
         if (o.restoreSystem) {
             log("▶ Réglages Android d'origine", false)
             booster.restore().forEach { log((if (it.ok) "OK  " else "ÉCHEC  ") + it.label, !it.ok) }
+            tick("Réglages Android restaurés")
         }
         journal.replace(remaining)
         log(if (journal.isEmpty) "Terminé : l'appareil est revenu à son état d'avant Odin Setup." else "Terminé, avec des éléments restants (voir ci-dessus). Tu peux relancer « Tout annuler ».", !journal.isEmpty)

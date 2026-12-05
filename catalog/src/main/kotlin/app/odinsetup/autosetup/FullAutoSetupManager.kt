@@ -96,6 +96,8 @@ data class SetupOptions(
     val turnipNameRegex: String = ".*",
     /** Génération du GPU (740, 750, 830…), pour choisir le bon pilote. null = inconnue. */
     val adreno: Int? = null,
+    /** Coupe temporairement la vérification Play Protect des installations par Shizuku (remise à la fin de l'étape). */
+    val quietInstall: Boolean = true,
     val boost: app.odinsetup.booster.BoostOptions = app.odinsetup.booster.BoostOptions(),
     /** Dossiers choisis pour les ROMs et les BIOS (interne ou carte microSD). */
     val romsRoot: String = ConfigProfiles.ROMS,
@@ -144,6 +146,10 @@ class FullAutoSetupManager(
     fun isInstalled(pkg: String): Boolean = runCatching { @Suppress("DEPRECATION") pm.getPackageInfo(pkg, 0) }.isSuccess
 
     private suspend fun FlowCollector<SetupEvent>.log(text: String, error: Boolean = false) = emit(SetupEvent.Log(text, error))
+
+    private suspend fun closeApp(pkg: String) {
+        if (Cmd.validPackage(pkg)) shell.exec("am force-stop $pkg")
+    }
 
     private data class Pending(val entry: CatalogEntry, val apk: File, val pkg: String, val wasInstalled: Boolean, val version: String)
 
@@ -220,17 +226,33 @@ class FullAutoSetupManager(
         // 3 — Installation
         step(3) {
             var all = true
-            pending.forEachIndexed { idx, p ->
-                report(3, idx / pending.size.toFloat(), "Installation de ${p.entry.name}", null)
-                val result = installer.install(p.apk)
-                p.apk.delete()
-                when (result) {
-                    InstallResult.Success -> {
-                        if (!p.wasInstalled) journal?.addPackage(p.pkg)
-                        log("${p.entry.name} ${p.version} : installé")
+            val key = "verifier_verify_adb_installs"
+            var origVerify: String? = null
+            val quiet = o.quietInstall && !o.dryRun && pending.isNotEmpty()
+            if (quiet) {
+                val r = shell.exec("settings get global $key")
+                origVerify = r.output.trim().takeIf { r.ok && it.isNotEmpty() && it != "null" }
+                val set = shell.exec("settings put global $key 0")
+                log(if (set.ok) "Vérification Play Protect coupée pendant l'installation (remise après)." else "Vérification Play Protect : réglage refusé, des avertissements peuvent apparaître.")
+            }
+            try {
+                pending.forEachIndexed { idx, p ->
+                    report(3, idx / pending.size.toFloat(), "Installation de ${p.entry.name} (${idx + 1}/${pending.size})", null)
+                    val result = installer.install(p.apk)
+                    p.apk.delete()
+                    when (result) {
+                        InstallResult.Success -> {
+                            if (!p.wasInstalled) journal?.addPackage(p.pkg)
+                            log("${p.entry.name} ${p.version} : installé")
+                            closeApp(p.pkg)
+                        }
+                        InstallResult.Cancelled -> { log("${p.entry.name} : annulé", true); all = false }
+                        is InstallResult.Failure -> { log("${p.entry.name} : ${result.message}", true); all = false }
                     }
-                    InstallResult.Cancelled -> { log("${p.entry.name} : annulé", true); all = false }
-                    is InstallResult.Failure -> { log("${p.entry.name} : ${result.message}", true); all = false }
+                }
+            } finally {
+                if (quiet) kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                    shell.exec(if (origVerify != null && Cmd.validValue(origVerify)) "settings put global $key $origVerify" else "settings delete global $key")
                 }
             }
             if (pending.isEmpty()) log("Rien à installer.")
@@ -298,6 +320,12 @@ class FullAutoSetupManager(
             lines.all { it.ok }
         }
 
+        // On ferme tout ce qui a pu s'ouvrir (installateur « Ouvrir », premier lancement) et on revient sur Odin Setup.
+        if (!o.dryRun && pending.isNotEmpty()) {
+            pending.forEach { closeApp(it.pkg) }
+            shell.exec("monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1")
+            log("Émulateurs fermés en arrière-plan.")
+        }
         emit(SetupEvent.Finished(ok, failed))
     }
 }

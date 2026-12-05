@@ -25,6 +25,9 @@ import app.odinsetup.booster.BoostOptions
 import app.odinsetup.catalog.ConsoleGroup
 import app.odinsetup.catalog.ConsoleMap
 import app.odinsetup.catalog.InstallResult
+import app.odinsetup.booster.Cmd
+import app.odinsetup.catalog.UpdateState
+import app.odinsetup.catalog.Versions
 import app.odinsetup.catalog.SessionInstaller
 import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
@@ -104,6 +107,110 @@ data class AppUi(
     val installCores: Boolean = true,
     val useTurnip: Boolean = true,
     val setupDone: Boolean = false,
+    // --- Onglet « Mes applis » ------------------------------------------------------------------
+    val installedApps: List<EmuChoice> get() = _ui.value.emulators.filter { it.installedVersion != null }
+
+    fun toggleAppSel(id: String) = _ui.update { it.copy(appsSel = if (id in it.appsSel) it.appsSel - id else it.appsSel + id) }
+    fun selectAllApps() = _ui.update { s -> s.copy(appsSel = s.emulators.filter { it.installedVersion != null }.map { it.id }.toSet()) }
+    fun clearAppSel() = _ui.update { it.copy(appsSel = emptySet()) }
+
+    fun appHasUpdate(e: EmuChoice): Boolean {
+        val remote = _ui.value.appsRemote[e.id] ?: return false
+        val local = e.installedVersion ?: return false
+        return Versions.state(local, remote) == UpdateState.UPDATE_AVAILABLE
+    }
+
+    fun checkAppUpdates() {
+        if (_ui.value.appsChecking || _ui.value.appsBusy != null) return
+        _ui.update { it.copy(appsChecking = true, appsLog = emptyList()) }
+        viewModelScope.launch {
+            try {
+                loadEmulators()
+                val entries = catalogRepo.load().entries
+                val resolver = ReleaseResolver(http, android.os.Build.SUPPORTED_ABIS.toList())
+                val found = mutableMapOf<String, String>()
+                for (e in installedApps) {
+                    val entry = entries.firstOrNull { it.id == e.id } ?: continue
+                    runCatching { resolver.resolve(entry) }.onSuccess { found[e.id] = it.version }
+                        .onFailure { err -> _ui.update { s -> s.copy(appsLog = s.appsLog + LogLine("${e.name} : ${err.message}", true)) } }
+                    _ui.update { it.copy(appsRemote = found.toMap()) }
+                }
+            } finally {
+                _ui.update { it.copy(appsChecking = false) }
+            }
+        }
+    }
+
+    /** Met à jour les applis données (ou toutes celles qui ont une mise à jour si [ids] est vide). */
+    fun updateApps(ids: Collection<String>) {
+        if (job?.isActive == true || _ui.value.appsBusy != null || !requireReady()) return
+        val targets = installedApps.filter { (ids.isEmpty() || it.id in ids) && (ids.isNotEmpty() || appHasUpdate(it)) }
+        if (targets.isEmpty()) { _ui.update { it.copy(appsLog = listOf(LogLine("Rien à mettre à jour.", false))) }; return }
+        manualCount = 0
+        _ui.update { it.copy(appsBusy = "Mise à jour", appsProgress = 0f, appsLog = emptyList(), appsItem = null, appsItemProgress = null) }
+        job = viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val entries = catalogRepo.load().entries
+                val resolver = ReleaseResolver(http, android.os.Build.SUPPORTED_ABIS.toList())
+                val installer = buildInstaller(ctx)
+                targets.forEachIndexed { i, e ->
+                    val base = i / targets.size.toFloat()
+                    val entry = entries.firstOrNull { it.id == e.id } ?: return@forEachIndexed
+                    fun note(t: String, err: Boolean = false) = _ui.update { it.copy(appsLog = it.appsLog + LogLine(t, err)) }
+                    try {
+                        _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : recherche", appsItemProgress = null, appsProgress = base) }
+                        val rel = resolver.resolve(entry)
+                        val apk = downloader.download(rel.asset, "${entry.id}-${rel.version}.apk") { f ->
+                            _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : téléchargement", appsItemProgress = f, appsProgress = base + 0.6f * f / targets.size) }
+                        }
+                        val pkg = ApkDownloader.packageNameOf(ctx.packageManager, apk)
+                        if (pkg == null || pkg !in entry.packageCandidates) { apk.delete(); note("${e.name} : APK refusé (paquet inattendu : $pkg)", true); return@forEachIndexed }
+                        _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : installation, ne touche à rien", appsItemProgress = null, appsProgress = base + 0.7f / targets.size) }
+                        when (val r = installer.install(apk)) {
+                            InstallResult.Success -> { note("${e.name} ${rel.version} : à jour"); shizuku.exec("am force-stop $pkg") }
+                            InstallResult.Cancelled -> note("${e.name} : annulé", true)
+                            is InstallResult.Failure -> note("${e.name} : ${r.message}", true)
+                        }
+                        apk.delete()
+                    } catch (c: CancellationException) { throw c } catch (x: Exception) { note("${e.name} : ${x.message}", true) }
+                }
+                shizuku.exec("monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1")
+            } finally {
+                _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsItemProgress = null, appsSel = emptySet()) }
+                loadEmulators()
+                checkAppUpdates()
+            }
+        }
+    }
+
+    /** Désinstalle les applis données avec une barre de progression. Jamais de ROMs touchées. */
+    fun uninstallApps(ids: Collection<String>) {
+        if (job?.isActive == true || _ui.value.appsBusy != null || !requireReady()) return
+        val targets = installedApps.filter { it.id in ids }
+        if (targets.isEmpty()) return
+        _ui.update { it.copy(appsBusy = "Désinstallation", appsProgress = 0f, appsLog = emptyList(), appsItem = null, appsItemProgress = null) }
+        job = viewModelScope.launch {
+            try {
+                var done = 0
+                for (e in targets) {
+                    _ui.update { it.copy(appsItem = "${e.name} (${done + 1}/${targets.size})", appsProgress = done / targets.size.toFloat()) }
+                    for (pkg in e.packages.filter { Cmd.validPackage(it) && versionOf(listOf(it)) != null }) {
+                        val r = shizuku.exec("pm uninstall $pkg")
+                        val ok = (r.ok && r.output.contains("Success")) || uninstallWithConfirmation(pkg)
+                        if (ok) journal.removePackage(pkg)
+                        _ui.update { it.copy(appsLog = it.appsLog + LogLine((if (ok) "désinstallé : " else "toujours installé : ") + e.name, !ok)) }
+                    }
+                    done++
+                    _ui.update { it.copy(appsProgress = done / targets.size.toFloat()) }
+                }
+            } finally {
+                _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsSel = emptySet()) }
+                loadEmulators()
+            }
+        }
+    }
+
     // --- ROMs ---
     val romPlan: RomPlan? = null,
     val romChoices: Map<String, String?> = emptyMap(),
@@ -111,6 +218,17 @@ data class AppUi(
     val romBusyFraction: Float? = null,
     val romReport: List<LogLine> = emptyList(),
     val resetLog: List<LogLine> = emptyList(),
+    val resetProgress: Float? = null,
+    val resetItem: String? = null,
+    // --- Onglet « Mes applis » ---
+    val appsSel: Set<String> = emptySet(),
+    val appsRemote: Map<String, String> = emptyMap(),
+    val appsChecking: Boolean = false,
+    val appsBusy: String? = null,
+    val appsProgress: Float? = null,
+    val appsItem: String? = null,
+    val appsItemProgress: Float? = null,
+    val appsLog: List<LogLine> = emptyList(),
     val resetting: Boolean = false,
     val boosterLines: List<LogLine> = emptyList(),
     val message: String? = null,
@@ -273,7 +391,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetAll(o: ResetOptions) {
         if (job?.isActive == true || !requireReady()) return
-        _ui.update { it.copy(resetLog = emptyList(), resetting = true) }
+        _ui.update { it.copy(resetLog = emptyList(), resetting = true, resetProgress = 0f, resetItem = null) }
         job = viewModelScope.launch {
             try {
                 val ctx = getApplication<Application>()
@@ -284,25 +402,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     injector = ConfigInjector(shizuku, File(ctx.cacheDir, "inject")),
                     romOrganizers = roots.map { RomOrganizer(shizuku, it, _ui.value.biosRoot) },
                     profile = ProfileBuilder.build(_ui.value.choices, romsRoot = _ui.value.romsRoot, biosRoot = _ui.value.biosRoot, folderNames = _ui.value.destFolders),
-                    uninstallWithConfirmation = { pkg ->
-                        // Android demande confirmation ; on attend (2 min max) que l'appli ait disparu.
-                        runCatching {
-                            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_DELETE, android.net.Uri.parse("package:$pkg")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-                        }
-                        var gone = false
-                        for (i in 0 until 120) {
-                            kotlinx.coroutines.delay(1000)
-                            if (versionOf(listOf(pkg)) == null) { gone = true; break }
-                        }
-                        gone
-                    },
-                ).run(o) { t, e -> _ui.update { it.copy(resetLog = it.resetLog + LogLine(t, e)) } }
+                    uninstallWithConfirmation = { pkg -> uninstallWithConfirmation(pkg) },
+                ).run(o, onProgress = { f, item -> _ui.update { it.copy(resetProgress = f, resetItem = item) } }) { t, e -> _ui.update { it.copy(resetLog = it.resetLog + LogLine(t, e)) } }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _ui.update { it.copy(resetLog = it.resetLog + LogLine("Erreur : ${e.message}", true)) }
             } finally {
-                _ui.update { it.copy(resetting = false) }
+                _ui.update { it.copy(resetting = false, resetProgress = null, resetItem = null) }
                 loadEmulators()
             }
         }
@@ -457,21 +564,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     catalog = entries,
                     resolver = ReleaseResolver(http, android.os.Build.SUPPORTED_ABIS.toList()),
                     downloader = downloader,
-                    installer = FallbackApkInstaller(
-                        ShizukuApkInstaller(shizuku),
-                        object : ApkInstaller { override suspend fun install(apk: File): InstallResult = SessionInstaller(ctx).install(apk) },
-                        onRestricted = { msg ->
-                            val d = CompletableDeferred<Boolean>()
-                            restrictedAnswer = d
-                            _ui.update { it.copy(log = it.log + LogLine("⚠ $msg", true), installBlocked = msg, currentItem = "En attente de ton choix…", itemProgress = null) }
-                            try { d.await() } finally { restrictedAnswer = null; _ui.update { it.copy(installBlocked = null) } }
-                        },
-                        onManual = { apk ->
-                            manualCount++
-                            if (manualCount > 1) delay(1500) // laisse l'écran de l'installateur se refermer avant la fenêtre suivante
-                            _ui.update { it.copy(currentItem = "Confirme dans la fenêtre Android : ${apk.nameWithoutExtension} (une seule à la fois)", itemProgress = null) }
-                        },
-                    ),
+                    installer = buildInstaller(ctx),
                     pm = ctx.packageManager,
                     injector = ConfigInjector(shizuku, work, journal),
                     coreInstaller = RetroArchCoreInstaller(shizuku, downloader, work, journal),
@@ -510,11 +603,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
     private var restrictedAnswer: CompletableDeferred<Boolean>? = null
     private var manualCount = 0
 
     /** Réponse à « installation silencieuse bloquée » : true = réessayer en silencieux, false = confirmer à la main. */
     fun answerInstallBlocked(retrySilent: Boolean) { restrictedAnswer?.complete(retrySilent) }
+
+    private fun buildInstaller(ctx: Application): ApkInstaller = FallbackApkInstaller(
+        ShizukuApkInstaller(shizuku),
+        object : ApkInstaller { override suspend fun install(apk: File): InstallResult = SessionInstaller(ctx).install(apk) },
+        onRestricted = { msg ->
+            val d = CompletableDeferred<Boolean>()
+            restrictedAnswer = d
+            _ui.update { it.copy(log = it.log + LogLine("⚠ $msg", true), installBlocked = msg, currentItem = "En attente de ton choix…", itemProgress = null) }
+            try { d.await() } finally { restrictedAnswer = null; _ui.update { it.copy(installBlocked = null) } }
+        },
+        onManual = { apk ->
+            manualCount++
+            if (manualCount > 1) delay(1500) // laisse l'écran de l'installateur se refermer avant la fenêtre suivante
+            _ui.update { it.copy(currentItem = "Confirme dans la fenêtre Android : ${apk.nameWithoutExtension} (une seule à la fois)", itemProgress = null) }
+        },
+    )
+
+    /** Désinstallation de secours : Android demande confirmation ; on attend (2 min max) que l'appli ait disparu. */
+    private suspend fun uninstallWithConfirmation(pkg: String): Boolean {
+        val ctx = getApplication<Application>()
+        runCatching {
+            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_DELETE, android.net.Uri.parse("package:$pkg")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        for (i in 0 until 120) {
+            delay(1000)
+            if (versionOf(listOf(pkg)) == null) return true
+        }
+        return false
+    }
 
     fun cancelAutoSetup() { job?.cancel() }
 
