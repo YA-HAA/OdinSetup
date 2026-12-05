@@ -35,6 +35,8 @@ class Prefs(context: Context) {
     var storageBase: String?
         get() = p.getString("storage_base", null)
         set(v) { p.edit().apply { if (v == null) remove("storage_base") else putString("storage_base", v) }.apply() }
+    fun learnedPackages(): Map<String, String> = p.all.filterKeys { it.startsWith("pkg_") }.mapKeys { it.key.removePrefix("pkg_") }.mapValues { it.value.toString() }
+    fun saveLearnedPackage(id: String, pkg: String) { p.edit().putString("pkg_$id", pkg).apply() }
     var restoreUrl: String
         get() = p.getString("restore_url", "") ?: ""
         set(v) { p.edit().putString("restore_url", v).apply() }

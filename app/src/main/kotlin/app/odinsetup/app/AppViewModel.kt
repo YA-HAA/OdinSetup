@@ -33,6 +33,7 @@ import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
 import app.odinsetup.autosetup.GamingImporter
 import app.odinsetup.autosetup.LanFetcher
+import app.odinsetup.autosetup.DiagnosticUploader
 import app.odinsetup.autosetup.UrlRestorer
 import app.odinsetup.autosetup.DiagnosticsCollector
 import app.odinsetup.autosetup.DiagApp
@@ -46,6 +47,9 @@ import app.odinsetup.booster.FileBackupStore
 import app.odinsetup.booster.ShizukuShell
 import app.odinsetup.catalog.ApkDownloader
 import app.odinsetup.catalog.CatalogRepository
+import app.odinsetup.catalog.CatalogExtras
+import app.odinsetup.autosetup.BiosCheck
+import app.odinsetup.autosetup.BiosStatus
 import app.odinsetup.catalog.Http
 import app.odinsetup.catalog.ReleaseResolver
 import kotlinx.coroutines.CancellationException
@@ -134,6 +138,13 @@ data class AppUi(
     val diagProgress: Float? = null,
     val diagItem: String? = null,
     val diagReport: String? = null,
+    val selfUpdateRunning: Boolean = false,
+    val selfUpdateProgress: Float? = null,
+    val selfUpdateMsg: String? = null,
+    val biosStatus: List<BiosStatus> = emptyList(),
+    val biosChecking: Boolean = false,
+    val diagSending: Boolean = false,
+    val diagSent: String? = null,
     val resetItem: String? = null,
     // --- Onglet « Mes applis » ---
     val appsSel: Set<String> = emptySet(),
@@ -197,6 +208,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val deadListener = Shizuku.OnBinderDeadListener { refreshShizuku() }
 
     init {
+        CatalogExtras.bind(getApplication<Application>().getSharedPreferences("odinsetup", 0))
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListener(binderListener)
         Shizuku.addBinderDeadListener(deadListener)
@@ -676,8 +688,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val base = _ui.value.gamingRoot
-                val n = GamingImporter(shizuku, journal).createTree(base)
-                _ui.update { it.copy(importLog = listOf(LogLine("$base prêt ($n dossier(s) créé(s)). Copie tes BIOS, clés et firmwares dedans, puis touche « Importer ».", false))) }
+                val folders = runCatching { refreshDestFolders() }.getOrDefault(emptyMap())
+                val roms = _ui.value.romsRoot
+                val n = GamingImporter(shizuku, journal).createTree(base) +
+                    GamingImporter(shizuku, journal).createConsoleFolders(roms, folders)
+                _ui.update { it.copy(importLog = listOf(LogLine("$base et $roms prêts ($n dossier(s) créé(s), un par console). Copie tes BIOS, clés et firmwares dedans, puis touche « Importer ».", false))) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 _ui.update { it.copy(importLog = listOf(LogLine("Erreur : ${e.message}", true))) }
             } finally { _ui.update { it.copy(importRunning = false) } }
@@ -828,6 +843,88 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(reapplyRunning = false) }
             }
+        }
+    }
+
+    /** Met à jour Odin Setup lui-même depuis la dernière release du dépôt, installée par Shizuku (pas de fichier à ouvrir à la main). */
+    fun selfUpdate() {
+        if (_ui.value.selfUpdateRunning || job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(selfUpdateRunning = true, selfUpdateProgress = null, selfUpdateMsg = "Recherche de la dernière version…") }
+        viewModelScope.launch {
+            val msg: String = try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val ctx = getApplication<Application>()
+                    val token = prefs.githubToken
+                    if (token.isBlank()) return@withContext "Colle d'abord ton jeton GitHub dans Réglages (le dépôt est privé)."
+                    fun req(url: String, accept: String) = okhttp3.Request.Builder().url(url)
+                        .header("Authorization", "Bearer $token").header("Accept", accept).header("User-Agent", Http.USER_AGENT).build()
+                    val api = "https://api.github.com/repos/${DiagnosticUploader.REPO}"
+                    val rel = client.newCall(req("$api/releases/latest", "application/vnd.github+json")).execute().use { r ->
+                        if (!r.isSuccessful) return@withContext "GitHub a répondu ${r.code} : le jeton doit avoir le droit « Contents : lecture » sur le dépôt."
+                        kotlinx.serialization.json.Json.parseToJsonElement(r.body?.string().orEmpty())
+                    }
+                    val o = rel as kotlinx.serialization.json.JsonObject
+                    val tag = (o["tag_name"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty()
+                    val latest = tag.removePrefix("build-").toLongOrNull() ?: return@withContext "Release inattendue : $tag"
+                    @Suppress("DEPRECATION")
+                    val mine = ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) }
+                    val notes = (o["body"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty().trim().take(1500)
+                    if (latest <= mine) return@withContext "Déjà à jour (0.1.$mine).\n$notes"
+                    val asset = (o["assets"] as? kotlinx.serialization.json.JsonArray)?.map { it as kotlinx.serialization.json.JsonObject }
+                        ?.firstOrNull { (it["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.endsWith(".apk") == true }
+                        ?: return@withContext "Aucun APK dans la release $tag."
+                    val id = (asset["id"] as kotlinx.serialization.json.JsonPrimitive).content
+                    val apk = File(ctx.cacheDir, "self-update.apk")
+                    client.newCall(req("$api/releases/assets/$id", "application/octet-stream")).execute().use { r ->
+                        if (!r.isSuccessful) return@withContext "Téléchargement refusé (${r.code})."
+                        val body = r.body ?: return@withContext "Réponse vide."
+                        val total = body.contentLength().coerceAtLeast(1L)
+                        var got = 0L
+                        apk.outputStream().use { out -> body.byteStream().use { inp ->
+                            val buf = ByteArray(128 * 1024)
+                            while (true) { val n = inp.read(buf); if (n < 0) break; out.write(buf, 0, n); got += n
+                                _ui.update { it.copy(selfUpdateProgress = (got / total.toFloat()).coerceIn(0f, 1f), selfUpdateMsg = "Téléchargement de 0.1.$latest…") } }
+                        } }
+                    }
+                    if (ApkDownloader.packageNameOf(ctx.packageManager, apk) != ctx.packageName) { apk.delete(); return@withContext "Fichier refusé : ce n'est pas Odin Setup." }
+                    val tmp = "/data/local/tmp/odinsetup-update.apk"
+                    if (!shizuku.exec("cat > $tmp", stdin = apk).ok) return@withContext "Copie refusée par le système."
+                    apk.delete()
+                    _ui.update { it.copy(selfUpdateMsg = "Installation de 0.1.$latest : l'appli va se fermer et se rouvrir seule.", selfUpdateProgress = null) }
+                    // Détaché : l'installation tue notre propre processus, la suite doit continuer sans nous.
+                    shizuku.exec("nohup sh -c 'sleep 1; pm install -r $tmp; rm -f $tmp; monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1' >/dev/null 2>&1 &")
+                    "Installation de 0.1.$latest lancée : l'appli va se fermer et se rouvrir seule. Si rien ne se passe, active « Installer via USB » dans les options développeur.\n$notes"
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) { "Mise à jour impossible : ${e.message}" }
+            _ui.update { it.copy(selfUpdateRunning = false, selfUpdateProgress = null, selfUpdateMsg = msg) }
+        }
+    }
+
+    fun checkBios() {
+        if (_ui.value.biosChecking || !requireReady()) return
+        _ui.update { it.copy(biosChecking = true) }
+        viewModelScope.launch {
+            val root = _ui.value.biosRoot
+            val names = if (Cmd.validPath(root))
+                shizuku.exec("find ${Cmd.quote(root)} -maxdepth 3 -type f 2>/dev/null | sed 's|.*/||'").output.lines() else emptyList()
+            _ui.update { it.copy(biosChecking = false, biosStatus = BiosCheck.status(names)) }
+        }
+    }
+
+    /** Dépose le dernier diagnostic dans une issue du dépôt privé. */
+    fun sendDiagnostic(note: String) {
+        val report = _ui.value.diagReport ?: return
+        if (_ui.value.diagSending) return
+        _ui.update { it.copy(diagSending = true, diagSent = null) }
+        viewModelScope.launch {
+            val s = _ui.value
+            val title = "Diagnostic ${s.info.marketName.ifBlank { s.info.model }} · ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.FRANCE).format(java.util.Date())}"
+            val r = DiagnosticUploader(client, prefs.githubToken).send(title, note, report)
+            val msg = when (r) {
+                is DiagnosticUploader.Result.Sent -> "Envoyé : diagnostic n° ${r.number}. Dis simplement « fait » à Claude."
+                is DiagnosticUploader.Result.Failed -> r.message
+            }
+            _ui.update { it.copy(diagSending = false, diagSent = msg) }
         }
     }
 

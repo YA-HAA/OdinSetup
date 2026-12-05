@@ -88,7 +88,7 @@ data class CatalogEntry(
 
     /** Noms de paquet à tester pour savoir si l'app est installée. */
     val packageCandidates: List<String>
-        get() = PackageAliases.byCatalogId[app.id] ?: listOf(app.id)
+        get() = PackageAliases.byCatalogId[app.id] ?: CatalogExtras.learned[app.id]?.let { listOf(it) } ?: listOf(app.id)
 }
 
 object PackageAliases {

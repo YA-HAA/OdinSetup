@@ -42,6 +42,18 @@ class GamingImporter(private val shell: PrivilegedShell, private val journal: Se
         return n
     }
 
+    /** Un dossier par console dans le dossier de jeux (nom existant respecté : « Gb », « 3ds »…). */
+    suspend fun createConsoleFolders(romsRoot: String, existing: Map<String, String> = emptyMap()): Int {
+        var n = 0
+        for (sys in RomSystems.all) {
+            val p = "$romsRoot/${existing[sys.key] ?: sys.key}"
+            if (!Cmd.validPath(p)) continue
+            if (!isDir(p)) n++
+            shell.mkdirsJournaled(p, journal)
+        }
+        return n
+    }
+
     /** Dossier d'un émulateur dans Gaming, sans tenir compte des majuscules. */
     private suspend fun emuDir(base: String, name: String): String? =
         shell.exec("find ${Cmd.quote(base)} -mindepth 1 -maxdepth 1 -type d -iname '$name' 2>/dev/null").output

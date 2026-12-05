@@ -54,7 +54,7 @@ data class CatalogUiState(
 
 class CatalogViewModel(app: Application) : AndroidViewModel(app) {
 
-    private val prefs = app.getSharedPreferences("odinsetup", 0)
+    private val prefs = app.getSharedPreferences("odinsetup", 0).also { CatalogExtras.bind(it) }
     private val client = Http.defaultClient(app.cacheDir)
     private val http = Http(client) { prefs.getString("github_token", null) }
     private val repo = CatalogRepository(app, http)
@@ -124,8 +124,8 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Preset « Pack Complet Odin 2 Portal » : sélectionne ce qui manque ou a une mise à jour. */
-    fun selectPreset() = _state.update { s ->
-        val wanted = ConsoleMap.odinPortalPreset.filter { id -> s.items.any { it.entry.id == id && it.entry.installable } }
+    fun selectPreset(ids: List<String> = CatalogExtras.fullPortal) = _state.update { s ->
+        val wanted = ids.filter { id -> s.items.any { it.entry.id == id && it.entry.installable } }
         s.copy(selected = wanted.filter { id -> s.items.first { it.entry.id == id }.status != AppStatus.UP_TO_DATE }.toSet())
     }
 
@@ -143,7 +143,7 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                     patch(id) { it.copy(step = "Téléchargement ${rel.version}", progress = 0f) }
                     val apk = downloader.download(rel.asset, "${item.entry.id}-${rel.version}.apk") { p -> patch(id) { it.copy(progress = p) } }
                     val pkg = ApkDownloader.packageNameOf(pm, apk)
-                    if (pkg == null || pkg !in item.entry.packageCandidates) {
+                    if (pkg == null || !item.entry.acceptsPackage(pkg, _state.value.items.map { it.entry })) {
                         apk.delete()
                         patch(id) { it.copy(error = "APK refusé : paquet inattendu ($pkg).", step = null, progress = null) }
                         continue

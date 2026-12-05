@@ -49,10 +49,14 @@ fun CatalogScreen(vm: CatalogViewModel = viewModel()) {
                     OutlinedButton(onClick = vm::refreshCatalog, enabled = !s.refreshing) {
                         Text(if (s.refreshing) "Actualisation…" else "Actualiser le catalogue")
                     }
-                    OutlinedButton(onClick = vm::selectPreset, enabled = !s.installing) { Text("Pack Odin 2 Portal") }
                     Button(onClick = vm::installSelected, enabled = s.selected.isNotEmpty() && !s.installing) {
                         Text("Installer (${s.selected.size})")
                     }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.fullPortal) }, enabled = !s.installing) { Text("Pack complet") }
+                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.retroOnly) }, enabled = !s.installing) { Text("Rétro seul") }
+                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.streamingAndPorts) }, enabled = !s.installing) { Text("Streaming et ports") }
                 }
             }
         },

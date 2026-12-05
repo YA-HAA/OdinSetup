@@ -78,7 +78,8 @@ class CatalogRepository(private val context: Context, private val http: Http) {
         fun parse(json: String): List<CatalogEntry> {
             val pack = CatalogJson.decodeFromString(ObtainiumPack.serializer(), json)
             require(pack.apps.isNotEmpty()) { "Catalogue vide" }
-            return pack.apps
+            val urls = pack.apps.map { it.url.trimEnd('/').lowercase() }.toSet()
+            return (pack.apps + CatalogExtras.apps.filter { it.url.lowercase() !in urls && pack.apps.none { a -> a.id == it.id } })
                 .filter { it.url.startsWith("https://") && it.id.isNotBlank() }
                 .map { CatalogEntry(it, SourceSettings.parse(it.additionalSettings), ConsoleMap.groupOf(it)) }
                 .sortedWith(compareBy({ it.group.ordinal }, { it.name.lowercase() }))
