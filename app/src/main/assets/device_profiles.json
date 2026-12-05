@@ -18,10 +18,10 @@
     {
       "id": "smartphone_snapdragon",
       "title": "Smartphone Snapdragon haut de gamme",
-      "subtitle": "8 Gen 2 / 3 / Elite",
+      "subtitle": "8 Gen 2 / 8 Gen 3 / 8 Elite et plus récents",
       "image_asset": "devices/phone_gamepad.png",
       "image_url": null,
-      "match": { "models": [], "manufacturers": [], "socs": ["SM8550", "SM8650", "SM8750"] },
+      "match": { "models": [], "manufacturers": [], "socs": ["SM8550", "SM8650", "SM8750", "SM8850"], "soc_regex": "^SM8[5-9][0-9]0", "boards": ["kalama", "pineapple", "sun"] },
       "forceRefresh": false,
       "refreshHz": 120,
       "allowDebloatDefault": false,

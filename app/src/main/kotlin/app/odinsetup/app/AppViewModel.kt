@@ -86,7 +86,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _ui = MutableStateFlow(
         AppUi(
-            info = DeviceInfo.fromBuild(), controlMode = prefs.controlMode, aspect = prefs.aspect, confirm = prefs.confirm,
+            info = DeviceInfo.fromBuild(app), controlMode = prefs.controlMode, aspect = prefs.aspect, confirm = prefs.confirm,
             shader = prefs.shader, menuTheme = prefs.menuTheme, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
         ),

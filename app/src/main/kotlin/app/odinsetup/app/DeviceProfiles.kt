@@ -19,6 +19,10 @@ data class DeviceMatch(
     val models: List<String> = emptyList(),
     val manufacturers: List<String> = emptyList(),
     val socs: List<String> = emptyList(),
+    /** Expression régulière sur la référence de la puce (ex. ^SM8[5-9][0-9]0 = Snapdragon 8 Gen 2 et plus récents). */
+    @SerialName("soc_regex") val socRegex: String = "",
+    /** Noms de code de carte mère (Build.BOARD / HARDWARE) quand la référence de la puce n'est pas exposée. */
+    val boards: List<String> = emptyList(),
 )
 
 @Serializable
@@ -42,13 +46,74 @@ data class DeviceProfile(
 @Serializable
 data class DeviceProfilesFile(val version: Int = 1, val profiles: List<DeviceProfile> = emptyList())
 
-data class DeviceInfo(val model: String, val manufacturer: String, val soc: String) {
+data class DeviceInfo(
+    val model: String,
+    val manufacturer: String,
+    val soc: String,
+    /** Nom commercial (ex. « POCO F8 Ultra ») quand le système le donne, sinon vide. */
+    val marketName: String = "",
+    val socMaker: String = "",
+    val board: String = "",
+) {
+    /** Nom à afficher : nom commercial, sinon fabricant + modèle. */
+    val displayName: String
+        get() = marketName.ifBlank { listOf(manufacturer, model).filter { it.isNotBlank() }.joinToString(" ") }
+
+    /** Puce à afficher : nom connu (ex. « Snapdragon 8 Gen 2 ») + référence. */
+    val socLabel: String
+        get() {
+            val known = SocNames.nameOf(soc, board)
+            val ref = soc.ifBlank { board }
+            return when {
+                known != null && ref.isNotBlank() -> "$known ($ref)"
+                known != null -> known
+                ref.isNotBlank() -> ref
+                else -> "puce inconnue"
+            }
+        }
+
     companion object {
-        fun fromBuild() = DeviceInfo(
+        fun fromBuild(ctx: android.content.Context? = null) = DeviceInfo(
             model = Build.MODEL.orEmpty(),
             manufacturer = Build.MANUFACTURER.orEmpty(),
-            soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL.orEmpty() else Build.HARDWARE.orEmpty(),
+            soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL.orEmpty() else "",
+            marketName = MarketName.read(ctx, Build.MODEL.orEmpty()),
+            socMaker = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MANUFACTURER.orEmpty() else "",
+            board = listOf(Build.BOARD, Build.HARDWARE).firstOrNull { !it.isNullOrBlank() && it != "unknown" }.orEmpty(),
         )
+    }
+}
+
+/** Correspondances vérifiables publiquement entre références Qualcomm / noms de code et noms commerciaux. */
+object SocNames {
+    private val bySoc = mapOf(
+        "SM8450" to "Snapdragon 8 Gen 1",
+        "SM8475" to "Snapdragon 8+ Gen 1",
+        "SM8550" to "Snapdragon 8 Gen 2",
+        "SM8650" to "Snapdragon 8 Gen 3",
+        "SM8750" to "Snapdragon 8 Elite",
+        "SM8850" to "Snapdragon 8 Elite Gen 5",
+    )
+    private val byBoard = mapOf("taro" to "Snapdragon 8 Gen 1", "kalama" to "Snapdragon 8 Gen 2", "pineapple" to "Snapdragon 8 Gen 3", "sun" to "Snapdragon 8 Elite")
+
+    fun nameOf(soc: String, board: String): String? =
+        bySoc[soc.uppercase()] ?: byBoard[board.lowercase()]
+            ?: if (soc.uppercase().startsWith("SM8")) "Snapdragon 8 (série haut de gamme)" else null
+}
+
+/** Nom commercial : propriétés système des constructeurs, puis « Nom de l'appareil » d'Android. */
+object MarketName {
+    private val props = listOf("ro.product.marketname", "ro.product.vendor.marketname", "ro.config.marketing_name", "ro.vendor.oplus.market.name", "ro.product.odm.marketname")
+
+    private fun getprop(key: String): String = runCatching {
+        val p = ProcessBuilder("getprop", key).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().readText().trim().also { p.waitFor() }
+    }.getOrDefault("")
+
+    fun read(ctx: android.content.Context?, model: String): String {
+        props.forEach { k -> getprop(k).takeIf { it.isNotBlank() && !it.equals(model, true) }?.let { return it } }
+        val dn = ctx?.let { runCatching { android.provider.Settings.Global.getString(it.contentResolver, android.provider.Settings.Global.DEVICE_NAME) }.getOrNull() }
+        return dn?.takeIf { it.isNotBlank() && !it.equals(model, true) }.orEmpty()
     }
 }
 
@@ -61,9 +126,12 @@ object DeviceProfileDetector {
     fun detect(profiles: List<DeviceProfile>, info: DeviceInfo): DeviceProfile? {
         profiles.firstOrNull { p ->
             !p.fallback && (
-                p.match.models.any { info.model.contains(it, ignoreCase = true) } ||
+                p.match.models.any { m -> info.model.contains(m, ignoreCase = true) || info.marketName.contains(m, ignoreCase = true) } ||
                     p.match.manufacturers.any { info.manufacturer.equals(it, ignoreCase = true) } ||
-                    p.match.socs.any { info.soc.equals(it, ignoreCase = true) }
+                    p.match.socs.any { info.soc.equals(it, ignoreCase = true) } ||
+                    (p.match.socRegex.isNotBlank() && info.soc.isNotBlank() &&
+                        runCatching { Regex(p.match.socRegex, RegexOption.IGNORE_CASE).containsMatchIn(info.soc) }.getOrDefault(false)) ||
+                    p.match.boards.any { info.board.equals(it, ignoreCase = true) }
                 )
         }?.let { return it }
         return profiles.firstOrNull { it.fallback } ?: profiles.lastOrNull()
