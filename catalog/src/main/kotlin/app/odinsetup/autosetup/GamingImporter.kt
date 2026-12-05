@@ -25,7 +25,7 @@ class GamingImporter(private val shell: PrivilegedShell, private val journal: Se
             "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE",
             "android.permission.POST_NOTIFICATIONS",
         )
-        val AZAHAR_PERMS = listOf("android.permission.RECORD_AUDIO", "android.permission.CAMERA")
+        val AZAHAR_PERMS = listOf("android.permission.RECORD_AUDIO", "android.permission.CAMERA", "android.permission.ACCESS_LOCAL_NETWORK", "android.permission.NEARBY_WIFI_DEVICES")
     }
 
     private suspend fun isDir(p: String) = shell.exec("[ -d ${Cmd.quote(p)} ] && echo Y").output.contains("Y")
