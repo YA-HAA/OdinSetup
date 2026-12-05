@@ -74,6 +74,12 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
             out.appendLine("BIOS ($biosRoot) :")
             lines("ls -1 ${Cmd.quote(biosRoot)} 2>/dev/null", 60).ifEmpty { listOf("(vide ou absent)") }.forEach { out.appendLine("  $it") }
         }
+        val gaming = biosRoot.substringBeforeLast('/')
+        if (Cmd.validPath(gaming) && gaming.length > 1) {
+            out.appendLine("Dossier Gaming (arborescence hors Roms/BIOS, noms et tailles) :")
+            lines("find ${Cmd.quote(gaming)} -mindepth 1 -maxdepth 4 -not -path ${Cmd.quote("$gaming/Roms/*")} -not -path ${Cmd.quote("$gaming/BIOS/*")} -printf '%P (%s o)\\n' 2>/dev/null | sort", 120)
+                .ifEmpty { listOf("(vide ou absent)") }.forEach { out.appendLine("  $it") }
+        }
         tick("Dossiers de jeux")
 
         h("RETROARCH")

@@ -146,6 +146,7 @@ object ConfigProfiles {
                 Edit("GPU", "PGXPTextureCorrection", "true", verified = false),
                 Edit("BIOS", "SearchDirectory", BIOS, verified = false),
                 Edit("GameList", "RecursivePaths", "$ROMS/psx", verified = false),
+                Edit("Main", "SetupWizardIncomplete", "false", verified = false),
             ),
         ),
         ConfigTarget(

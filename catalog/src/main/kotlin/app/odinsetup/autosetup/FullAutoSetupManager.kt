@@ -14,6 +14,8 @@ import app.odinsetup.catalog.ReleaseResolver
 import app.odinsetup.catalog.UpdateState
 import app.odinsetup.catalog.Versions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
@@ -171,6 +173,7 @@ class FullAutoSetupManager(
         suspend fun step(i: Int, body: suspend FlowCollector<SetupEvent>.() -> Boolean) {
             emit(SetupEvent.StepStarted(i, total, TITLES[i - 1]))
             report(i, 0f, null, null)
+            val t0 = System.nanoTime()
             val good = try {
                 collector.body()
             } catch (e: CancellationException) {
@@ -178,6 +181,8 @@ class FullAutoSetupManager(
             } catch (e: Exception) {
                 emit(SetupEvent.Log("Erreur : ${e.message}", true)); false
             }
+            val secs = (System.nanoTime() - t0) / 1_000_000_000
+            emit(SetupEvent.Log("⏱ ${TITLES[i - 1]} : ${secs / 60} min ${secs % 60} s", false))
             if (good) ok++ else failed++
             emit(SetupEvent.StepDone(i, good))
             report(i, 1f, null, null)
@@ -200,33 +205,58 @@ class FullAutoSetupManager(
         // 2 — Tout télécharger d'abord (les installations s'enchaînent ensuite sans attente)
         val pending = mutableListOf<Pending>()
         step(2) {
-            var all = true
             val ids = o.installPackages
-            ids.forEachIndexed { idx, id ->
-                val entry = catalog.firstOrNull { it.id == id && it.installable }
-                if (entry == null) { log("$id : absent du catalogue", true); all = false; return@forEachIndexed }
-                try {
-                    report(2, idx / ids.size.toFloat(), "${entry.name} : recherche de la version", null)
-                    val rel = resolver.resolve(entry)
-                    val local = installedVersion(entry)
-                    if (local != null && Versions.state(local, rel.version) == UpdateState.UP_TO_DATE) {
-                        log("${entry.name} : déjà à jour ($local)"); return@forEachIndexed
+            class Res(val logs: List<Pair<String, Boolean>>, val pending: Pending?, val ok: Boolean)
+            val progress = java.util.concurrent.atomic.AtomicIntegerArray(ids.size) // millièmes
+            val results = kotlinx.coroutines.coroutineScope {
+                val gate = kotlinx.coroutines.sync.Semaphore(3) // 3 téléchargements à la fois
+                val jobs = ids.mapIndexed { idx, id ->
+                    async(kotlinx.coroutines.Dispatchers.IO) {
+                        gate.withPermit {
+                            val entry = catalog.firstOrNull { it.id == id && it.installable }
+                                ?: return@withPermit Res(listOf("$id : absent du catalogue" to true), null, false)
+                            try {
+                                val rel = resolver.resolve(entry)
+                                val local = installedVersion(entry)
+                                if (local != null && Versions.state(local, rel.version) == UpdateState.UP_TO_DATE) {
+                                    progress.set(idx, 1000)
+                                    return@withPermit Res(listOf("${entry.name} : déjà à jour ($local)" to false), null, true)
+                                }
+                                if (o.dryRun) {
+                                    progress.set(idx, 1000)
+                                    return@withPermit Res(listOf("(test) ${entry.name} : téléchargerait ${rel.version}" to false), null, true)
+                                }
+                                val t0 = System.nanoTime()
+                                val apk = downloader.download(rel.asset, "${entry.id}-${rel.version}.apk") { f -> progress.set(idx, (f * 1000).toInt()) }
+                                val secs = (System.nanoTime() - t0) / 1_000_000_000
+                                progress.set(idx, 1000)
+                                val pkg = packageNameOf(apk)
+                                if (pkg == null || pkg !in entry.packageCandidates) {
+                                    apk.delete()
+                                    return@withPermit Res(listOf("${entry.name} : APK refusé (paquet inattendu : $pkg)" to true), null, false)
+                                }
+                                Res(listOf("${entry.name} ${rel.version} : téléchargé en ${secs} s" to false), Pending(entry, apk, pkg, local != null, rel.version), true)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                progress.set(idx, 1000)
+                                Res(listOf("${entry.name} : ${e.message}" to true), null, false)
+                            }
+                        }
                     }
-                    if (o.dryRun) { log("(test) ${entry.name} : téléchargerait ${rel.version}"); return@forEachIndexed }
-                    val apk = downloader.download(rel.asset, "${entry.id}-${rel.version}.apk") { f ->
-                        report(2, (idx + f) / ids.size, "${entry.name} ${rel.version}", f)
-                    }
-                    val pkg = packageNameOf(apk)
-                    if (pkg == null || pkg !in entry.packageCandidates) {
-                        apk.delete(); log("${entry.name} : APK refusé (paquet inattendu : $pkg)", true); all = false; return@forEachIndexed
-                    }
-                    pending += Pending(entry, apk, pkg, local != null, rel.version)
-                    log("${entry.name} ${rel.version} : téléchargé")
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    log("${entry.name} : ${e.message}", true); all = false
                 }
+                while (jobs.any { it.isActive }) {
+                    val done = (0 until ids.size).sumOf { progress.get(it) } / (1000f * ids.size.coerceAtLeast(1))
+                    report(2, done, "Téléchargement (3 à la fois) : ${jobs.count { !it.isActive }}/${ids.size}", done)
+                    delay(300)
+                }
+                jobs.map { it.await() }
+            }
+            var all = true
+            for (r in results) {
+                r.logs.forEach { (t, e) -> log(t, e) }
+                r.pending?.let { pending += it }
+                if (!r.ok) all = false
             }
             if (!o.dryRun) log("${pending.size} appli(s) prête(s) à installer.")
             all
