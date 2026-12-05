@@ -53,6 +53,7 @@ class RomOrganizer(
     private val shell: PrivilegedShell,
     val romsRoot: String = "/storage/emulated/0/ROMs",
     val biosRoot: String = "/storage/emulated/0/BIOS",
+    private val journal: SetupJournal? = null,
 ) {
     private val logPath get() = "$romsRoot/.odinsetup_moves.log"
 
@@ -228,7 +229,7 @@ class RomOrganizer(
         moves.forEachIndexed { i, m ->
             onProgress(i, moves.size)
             if (!Cmd.validPath(m.from) || !Cmd.validPath(m.to)) { report += "ignoré (chemin refusé) : ${m.from}"; return@forEachIndexed }
-            shell.exec("mkdir -p ${Cmd.quote(m.to.substringBeforeLast('/'))}")
+            shell.mkdirsJournaled(m.to.substringBeforeLast('/'), journal)
             if (shell.exec("[ -e ${Cmd.quote(m.to)} ] && echo Y").output.contains("Y")) {
                 report += "déjà présent, laissé en place : ${m.from.substringAfterLast('/')}"; return@forEachIndexed
             }
@@ -253,7 +254,10 @@ class RomOrganizer(
             val r = shell.exec("mv -n ${Cmd.quote(to)} ${Cmd.quote(from)}")
             report += if (r.ok) "remis : $from" else "échec : $from"
         }
-        if (report.isNotEmpty()) shell.exec("mv ${Cmd.quote(logPath)} ${Cmd.quote("$logPath.annule")}")
+        if (report.isNotEmpty()) {
+            if (report.none { it.startsWith("échec") }) shell.exec("rm -f ${Cmd.quote(logPath)}")
+            else shell.exec("mv ${Cmd.quote(logPath)} ${Cmd.quote("$logPath.annule")}")
+        }
         return report
     }
 }

@@ -18,6 +18,7 @@ class RetroArchCoreInstaller(
     private val shell: PrivilegedShell,
     private val downloader: ApkDownloader,
     private val workDir: File,
+    private val journal: SetupJournal? = null,
 ) {
     companion object {
         const val BASE = "https://buildbot.libretro.com"
@@ -63,8 +64,11 @@ class RetroArchCoreInstaller(
 
     private suspend fun push(local: File, remotePath: String): Boolean {
         if (!Cmd.validPath(remotePath)) return false
-        shell.exec("mkdir -p ${Cmd.quote(remotePath.substringBeforeLast('/'))}")
-        return shell.exec("cat > ${Cmd.quote(remotePath)}", stdin = local).ok
+        shell.mkdirsJournaled(remotePath.substringBeforeLast('/'), journal)
+        val existed = shell.exec("[ -e ${Cmd.quote(remotePath)} ] && echo Y").output.contains("Y")
+        val ok = shell.exec("cat > ${Cmd.quote(remotePath)}", stdin = local).ok
+        if (ok && !existed) journal?.addFile(remotePath)
+        return ok
     }
 
     /** @return nombre de cœurs copiés. Les échecs (404, etc.) sont journalisés sans arrêter les autres. */
@@ -101,6 +105,7 @@ class RetroArchCoreInstaller(
             val zip = downloader.download(Asset(name, url), name) { }
             val remoteZip = "${destDir.substringBeforeLast('/')}/$name"
             if (!push(zip, remoteZip)) { log("$name : copie refusée", true); return false }
+            if (!shell.exec("[ -d ${Cmd.quote(destDir)} ] && echo Y").output.contains("Y")) journal?.addTree(destDir)
             shell.exec("mkdir -p ${Cmd.quote(destDir)}")
             val r = shell.exec("unzip -o ${Cmd.quote(remoteZip)} -d ${Cmd.quote(destDir)}")
             if (r.ok) { shell.exec("rm ${Cmd.quote(remoteZip)}"); log("$name décompressé dans $destDir", false); return true }

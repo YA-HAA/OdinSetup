@@ -23,6 +23,7 @@ class TurnipFetcher(
     private val http: Http,
     private val downloader: ApkDownloader,
     private val shell: PrivilegedShell,
+    private val journal: SetupJournal? = null,
 ) {
     data class Candidate(val name: String, val url: String, val size: Long, val origin: String)
 
@@ -81,13 +82,15 @@ class TurnipFetcher(
     }
 
     suspend fun downloadAll(candidates: List<Candidate>, log: suspend (String, Boolean) -> Unit): Int {
-        shell.exec("mkdir -p ${Cmd.quote(DEST_DIR)}")
+        shell.mkdirsJournaled(DEST_DIR, journal)
         var ok = 0
         for (c in candidates) {
             try {
                 val zip = downloader.download(Asset(c.name, c.url, c.size), "turnip-${safeFileName(c.name)}") { }
                 val dest = "$DEST_DIR/${safeFileName(c.name)}"
+                val existed = shell.exec("[ -e ${Cmd.quote(dest)} ] && echo Y").output.contains("Y")
                 val r = shell.exec("cat > ${Cmd.quote(dest)}", stdin = zip)
+                if (r.ok && !existed) journal?.addFile(dest)
                 zip.delete()
                 if (r.ok) { ok++; log("Pilote ${c.name} (${c.origin}) → $dest", false) } else log("Pilote ${c.name} : copie refusée", true)
             } catch (e: kotlinx.coroutines.CancellationException) {

@@ -46,15 +46,28 @@ import app.odinsetup.autosetup.ShaderChoice
 import coil.compose.SubcomposeAsyncImage
 
 @Composable
-internal fun <T> Choice(title: String, options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+internal fun <T> Choice(
+    title: String,
+    options: List<T>,
+    selected: T,
+    label: (T) -> String,
+    recommended: Pair<T, String>? = null,
+    onSelect: (T) -> Unit,
+) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         options.chunked(2).forEach { rowOpts ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 rowOpts.forEach { o ->
-                    FilterChip(selected = o == selected, onClick = { onSelect(o) }, label = { Text(label(o)) })
+                    FilterChip(
+                        selected = o == selected, onClick = { onSelect(o) },
+                        label = { Text(label(o) + if (recommended?.first == o) "  ★" else "") },
+                    )
                 }
             }
+        }
+        recommended?.let { (o, why) ->
+            Text("★ Recommandé : ${label(o)}. $why", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFD54F))
         }
     }
 }

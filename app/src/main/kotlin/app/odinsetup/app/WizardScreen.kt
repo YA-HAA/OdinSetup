@@ -85,7 +85,7 @@ private fun CheckRow(label: String, note: String?, checked: Boolean, enabled: Bo
 
 /** Assistant pas à pas : rien ne se lance avant le récapitulatif. */
 @Composable
-fun HomeScreen(vm: AppViewModel = viewModel()) {
+fun HomeScreen(vm: AppViewModel = viewModel(), onOpenTools: () -> Unit = {}) {
     val ui by vm.ui.collectAsState()
     val step = ui.step
     val canNext = when (step) {
@@ -97,10 +97,13 @@ fun HomeScreen(vm: AppViewModel = viewModel()) {
     Column(Modifier.fillMaxSize()) {
         // En-tête : étape courante + progression de l'assistant
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Text(
-                "Étape ${step + 1}/${WizardSteps.titles.size} · ${WizardSteps.titles[step]}",
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Étape ${step + 1}/${WizardSteps.titles.size} · ${WizardSteps.titles[step]}",
+                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
+                )
+                TextButton(onOpenTools, enabled = !ui.running) { Text("⚙ Outils") }
+            }
             LinearProgressIndicator(progress = { (step + 1f) / WizardSteps.titles.size }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
         }
 
@@ -113,14 +116,15 @@ fun HomeScreen(vm: AppViewModel = viewModel()) {
                 WizardSteps.SYSTEM -> SystemStep(vm, ui)
                 WizardSteps.SUMMARY -> SummaryStep(vm, ui)
                 WizardSteps.RUN -> RunStep(vm, ui)
-                else -> RomsStep(vm, ui)
+                WizardSteps.ROMS -> RomsStep(vm, ui)
+                else -> DoneStep(vm, ui, onOpenTools)
             }
         }
 
         // Barre de navigation : toujours au même endroit, utilisable au D-pad
         if (step != WizardSteps.RUN || !ui.running) {
             Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (step > 0 && step != WizardSteps.ROMS) {
+                if (step > 0 && step != WizardSteps.ROMS && step != WizardSteps.DONE) {
                     OutlinedButton({ vm.goStep(if (step == WizardSteps.RUN) WizardSteps.SUMMARY else step - 1) }, Modifier.weight(1f).height(52.dp)) { Text("◀ Retour") }
                 }
                 when (step) {
@@ -128,7 +132,8 @@ fun HomeScreen(vm: AppViewModel = viewModel()) {
                         Text(if (ui.dryRun) "LANCER (MODE TEST)" else "LANCER L'INSTALLATION")
                     }
                     WizardSteps.RUN -> Button({ vm.goStep(WizardSteps.ROMS) }, Modifier.weight(2f).height(52.dp), enabled = ui.setupDone) { Text("Suivant : mes ROMs ▶") }
-                    WizardSteps.ROMS -> OutlinedButton({ vm.goStep(WizardSteps.DEVICE) }, Modifier.weight(1f).height(52.dp)) { Text("Revenir au début") }
+                    WizardSteps.ROMS -> Button({ vm.goStep(WizardSteps.DONE) }, Modifier.weight(2f).height(52.dp)) { Text("Terminer ▶") }
+                    WizardSteps.DONE -> OutlinedButton({ vm.goStep(WizardSteps.DEVICE) }, Modifier.weight(1f).height(52.dp)) { Text("Recommencer l'assistant") }
                     else -> Button({ vm.goStep(step + 1) }, Modifier.weight(2f).height(52.dp), enabled = canNext) { Text("Suivant ▶") }
                 }
             }
@@ -180,35 +185,60 @@ private fun ProfilePicker(vm: AppViewModel, ui: AppUi, onClose: () -> Unit) {
 
 // 2 — Émulateurs ----------------------------------------------------------------------------
 @Composable
+private fun EmuRow(vm: AppViewModel, ui: AppUi, e: EmuChoice, star: Boolean) {
+    CheckRow(
+        e.name + if (star) "  ★ recommandé" else "",
+        listOfNotNull(if (star) e.why else null, e.installedVersion?.let { "Installé : $it" } ?: "Non installé").joinToString(" · "),
+        e.id in ui.selectedEmus,
+    ) { vm.toggleEmu(e.id) }
+}
+
+@Composable
 private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
+    val expanded = remember { mutableStateOf(setOf<String>()) }
     val groups = ui.emulators.groupBy { it.group }
+    val withReco = groups.filter { (_, l) -> l.any { Reco.isRecommendedEmu(it.id, ui.active) } }
+    val others = groups.filter { (g, _) -> g !in withReco.keys }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
-            Text("Coche les émulateurs à installer ou mettre à jour. Ceux déjà installés et à jour seront simplement vérifiés.", style = MaterialTheme.typography.bodyMedium)
+            Text("Pour chaque console, l'émulateur ★ est celui qu'on conseille. Les autres sont des alternatives, décochées par défaut.", style = MaterialTheme.typography.bodyMedium)
         }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({ vm.selectEmus(ui.emulators.filter { it.recommended }.map { it.id }) }) { Text("Pack recommandé") }
+                Button(vm::applyRecommendedEmus) { Text("★ Recommandé") }
                 OutlinedButton({ vm.selectEmus(ui.emulators.map { it.id }) }) { Text("Tout") }
                 OutlinedButton({ vm.selectEmus(emptyList()) }) { Text("Aucun") }
             }
             Text("${ui.selectedEmus.size} sélectionné(s)", style = MaterialTheme.typography.labelMedium, color = Muted)
         }
         if (ui.emulators.isEmpty()) item { Text("Chargement du catalogue…") }
-        groups.forEach { (g, list) ->
+        withReco.forEach { (g, list) ->
             item(key = g.name) {
                 Section(g.label) {
-                    list.forEach { e ->
-                        CheckRow(
-                            e.name + if (e.recommended) "  ★" else "",
-                            e.installedVersion?.let { "Installé : $it" } ?: "Non installé",
-                            e.id in ui.selectedEmus,
-                        ) { vm.toggleEmu(e.id) }
+                    val (reco, alt) = list.partition { Reco.isRecommendedEmu(it.id, ui.active) }
+                    reco.forEach { EmuRow(vm, ui, it, star = true) }
+                    if (alt.isNotEmpty()) {
+                        val open = g.name in expanded.value
+                        TextButton({ expanded.value = if (open) expanded.value - g.name else expanded.value + g.name }) {
+                            Text((if (open) "▾ " else "▸ ") + "Autres choix (${alt.size})")
+                        }
+                        if (open) alt.forEach { EmuRow(vm, ui, it, star = false) }
                     }
                 }
             }
         }
-        item { Text("★ = recommandé pour l'Odin 2 Portal.", style = MaterialTheme.typography.bodySmall, color = Muted) }
+        if (others.isNotEmpty()) item(key = "others") {
+            val open = "others" in expanded.value
+            Section("Autres consoles et outils", "Pas de recommandation : à installer seulement si tu en as besoin.") {
+                TextButton({ expanded.value = if (open) expanded.value - "others" else expanded.value + "others" }) {
+                    Text((if (open) "▾ Masquer" else "▸ Afficher") + " (${others.values.sumOf { it.size }})")
+                }
+                if (open) others.forEach { (g, list) ->
+                    Text(g.label, style = MaterialTheme.typography.titleSmall)
+                    list.forEach { EmuRow(vm, ui, it, star = false) }
+                }
+            }
+        }
     }
 }
 
@@ -285,21 +315,22 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
 @Composable
 private fun GameStep(vm: AppViewModel, ui: AppUi) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { Button(vm::applyRecommendedGame) { Text("★ Tout mettre sur les réglages recommandés") } }
         item {
-            Choice("Contrôles", ControlMode.entries, ui.controlMode, { it.label }, vm::setControlMode)
+            Choice("Contrôles", ControlMode.entries, ui.controlMode, { it.label }, ControlMode.AUTO to "S'adapte tout seul si tu branches une manette.", vm::setControlMode)
             Text(
                 if (ui.touchOverlays) "Les boutons tactiles des émulateurs resteront affichés." else "Les boutons tactiles seront masqués (manette).",
                 style = MaterialTheme.typography.bodySmall, color = Muted,
             )
         }
-        item { Choice("Ratio rétro", AspectChoice.entries, ui.aspect, { it.label }, vm::setAspect) }
+        item { Choice("Ratio rétro", AspectChoice.entries, ui.aspect, { it.label }, Reco.aspect, vm::setAspect) }
         item { AspectPreview(ui.aspect) }
-        item { Choice("Bouton Valider", ConfirmButton.entries, ui.confirm, { it.label }, vm::setConfirm) }
+        item { Choice("Bouton Valider", ConfirmButton.entries, ui.confirm, { it.label }, Reco.confirm, vm::setConfirm) }
         item { ButtonsPreview(ui.confirm) }
-        item { Choice("Shader RetroArch", ShaderChoice.entries, ui.shader, { it.label }, vm::setShader) }
+        item { Choice("Shader RetroArch", ShaderChoice.entries, ui.shader, { it.label }, Reco.shader, vm::setShader) }
         item { ShaderPreview(ui.shader) }
         item { UpscalePreview(ui.upscale) }
-        item { Choice("Thème du menu RetroArch", MenuTheme.entries, ui.menuTheme, { it.label }, vm::setMenuTheme) }
+        item { Choice("Thème du menu RetroArch", MenuTheme.entries, ui.menuTheme, { it.label }, Reco.theme, vm::setMenuTheme) }
         item { ThemePreview(ui.menuTheme) }
     }
 }
@@ -308,21 +339,27 @@ private fun GameStep(vm: AppViewModel, ui: AppUi) {
 @Composable
 private fun SystemStep(vm: AppViewModel, ui: AppUi) {
     val b = ui.boost
+    val r = Reco.boost(ui.active)
+    fun star(on: Boolean) = if (on) "  ★" else ""
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
+            Button(vm::applyRecommendedSystem) { Text("★ Réglages recommandés pour « ${ui.active?.title ?: "cet appareil"} »") }
+            Text("★ = recommandé pour ce profil.", style = MaterialTheme.typography.bodySmall, color = Muted)
+        }
+        item {
             Section("Optimisations système", "Toutes réversibles : onglet Optimisation → « Restaurer les valeurs d'origine ».") {
-                CheckRow("Écran à ${ui.active?.refreshHz?.toInt() ?: 120} Hz en permanence", "Plus fluide, consomme un peu plus.", b.refresh) { vm.setBoost(b.copy(refresh = it)) }
-                CheckRow("Animations système désactivées", "Menus instantanés.", b.animations) { vm.setBoost(b.copy(animations = it)) }
-                CheckRow("Mode performance fixe", "Évite les baisses de fréquence ; plus de chauffe.", b.performance) { vm.setBoost(b.copy(performance = it)) }
-                CheckRow("Désactiver Doze (mise en veille profonde)", "Les téléchargements ne s'arrêtent pas écran éteint ; plus de batterie consommée en veille.", b.doze) { vm.setBoost(b.copy(doze = it)) }
-                CheckRow("Exclure les émulateurs de l'optimisation batterie", null, b.whitelist) { vm.setBoost(b.copy(whitelist = it)) }
-                CheckRow("Geler les applis inutiles (debloat)", "5 applis Google maximum, réactivables. Déconseillé sur un téléphone.", ui.allowDebloat) { vm.setAllowDebloat(it) }
+                CheckRow("Écran à ${ui.active?.refreshHz?.toInt() ?: 120} Hz en permanence" + star(r.refresh), "Plus fluide, consomme un peu plus.", b.refresh) { vm.setBoost(b.copy(refresh = it)) }
+                CheckRow("Animations système désactivées" + star(r.animations), "Menus instantanés.", b.animations) { vm.setBoost(b.copy(animations = it)) }
+                CheckRow("Mode performance fixe" + star(r.performance), "Évite les baisses de fréquence ; plus de chauffe.", b.performance) { vm.setBoost(b.copy(performance = it)) }
+                CheckRow("Désactiver Doze (mise en veille profonde)" + star(r.doze), "Les téléchargements ne s'arrêtent pas écran éteint ; plus de batterie consommée en veille.", b.doze) { vm.setBoost(b.copy(doze = it)) }
+                CheckRow("Exclure les émulateurs de l'optimisation batterie" + star(r.whitelist), null, b.whitelist) { vm.setBoost(b.copy(whitelist = it)) }
+                CheckRow("Geler les applis inutiles (debloat)" + star(Reco.debloat(ui.active)), "5 applis Google maximum, réactivables. Déconseillé sur un téléphone.", ui.allowDebloat) { vm.setAllowDebloat(it) }
             }
         }
         item {
             Section("Émulation") {
-                CheckRow("Cœurs RetroArch (SNES, NES, GBA, GB, Mega Drive, arcade, PC Engine, Saturn, N64)", "Téléchargés depuis libretro.", ui.installCores) { vm.setInstallCores(it) }
-                CheckRow("Pilotes GPU Turnip", if (ui.active?.useTurnip == false) "Déconseillé avec ce profil (GPU non Adreno)." else "Copiés dans Drivers_Turnip, à choisir ensuite dans chaque émulateur.", ui.useTurnip) { vm.setUseTurnip(it) }
+                CheckRow("Cœurs RetroArch (SNES, NES, GBA, GB, Mega Drive, arcade, PC Engine, Saturn, N64)  ★", "Téléchargés depuis libretro.", ui.installCores) { vm.setInstallCores(it) }
+                CheckRow("Pilotes GPU Turnip" + star(ui.active?.useTurnip != false), if (ui.active?.useTurnip == false) "Déconseillé avec ce profil (GPU non Adreno)." else "Copiés dans Drivers_Turnip, à choisir ensuite dans chaque émulateur.", ui.useTurnip) { vm.setUseTurnip(it) }
                 CheckRow("Écrire aussi les clés de config non vérifiées", "Une copie .bak est faite avant toute modification.", ui.applyUnverified) { vm.setApplyUnverified(it) }
             }
         }
@@ -487,5 +524,27 @@ private fun RomsStep(vm: AppViewModel, ui: AppUi) {
             confirmButton = { TextButton({ confirm = false; vm.confirmRomMove() }) { Text("Déplacer") } },
             dismissButton = { TextButton({ confirm = false }) { Text("Annuler") } },
         )
+    }
+}
+
+// 9 — Terminé -----------------------------------------------------------------------------------
+@Composable
+private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
+    val todo = ui.emulators.filter { it.id in ui.selectedEmus && it.installedVersion != null }.mapNotNull { Reco.afterInstall[it.id] }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Text("Installation terminée ✓", style = MaterialTheme.typography.headlineSmall, color = Ok) }
+        item {
+            Section("À faire dans les émulateurs", "Ce que l'appli ne peut pas faire à ta place (fichiers qui t'appartiennent, choix au premier lancement).") {
+                if (todo.isEmpty()) Text("Rien de particulier.", color = Muted)
+                todo.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        item {
+            Section("Et ensuite ?") {
+                Text("Les outils (catalogue complet, optimisation, réglages) restent accessibles avec « ⚙ Outils ».", style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onOpenTools) { Text("Ouvrir les outils") }
+            }
+        }
+        item { Section("Revenir en arrière") { ResetCard(vm, ui) } }
     }
 }

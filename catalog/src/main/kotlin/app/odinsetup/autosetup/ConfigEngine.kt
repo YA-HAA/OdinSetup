@@ -217,7 +217,7 @@ object ConfigProfiles {
 
 data class InjectLine(val target: String, val ok: Boolean, val message: String)
 
-class ConfigInjector(private val shell: PrivilegedShell, private val workDir: File) {
+class ConfigInjector(private val shell: PrivilegedShell, private val workDir: File, private val journal: SetupJournal? = null) {
 
     private suspend fun exists(path: String) = shell.exec("[ -f ${Cmd.quote(path)} ] && echo Y").output.contains("Y")
     private suspend fun readRemote(path: String) = shell.exec("cat ${Cmd.quote(path)}").output
@@ -293,7 +293,9 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
             if (text.isNotEmpty() && !exists(bak) && !shell.exec("cp ${Cmd.quote(target)} ${Cmd.quote(bak)}").ok) {
                 out += InjectLine(t.name, false, "sauvegarde .bak impossible, fichier non modifié"); continue
             }
+            if (text.isEmpty()) shell.mkdirsJournaled(target.substringBeforeLast('/'), journal)
             val ok = writeRemote(target, lines.joinToString("\n"))
+            if (ok && text.isEmpty()) journal?.addFile(target)
             out += InjectLine(t.name, ok, if (ok) note else "écriture refusée")
         }
         return out

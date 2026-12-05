@@ -28,6 +28,9 @@ import app.odinsetup.catalog.SessionInstaller
 import app.odinsetup.autosetup.ApkInstaller
 import app.odinsetup.autosetup.FallbackApkInstaller
 import app.odinsetup.autosetup.PlannedMove
+import app.odinsetup.autosetup.SetupJournal
+import app.odinsetup.autosetup.ResetManager
+import app.odinsetup.autosetup.ResetOptions
 import app.odinsetup.autosetup.DetectedRomFolder
 import app.odinsetup.booster.DebloatCatalog
 import app.odinsetup.booster.FileBackupStore
@@ -91,6 +94,8 @@ data class AppUi(
     val romChoices: Map<String, String?> = emptyMap(),
     val romBusy: String? = null,
     val romReport: List<LogLine> = emptyList(),
+    val resetLog: List<LogLine> = emptyList(),
+    val resetting: Boolean = false,
     val boosterLines: List<LogLine> = emptyList(),
     val message: String? = null,
 ) {
@@ -104,7 +109,11 @@ data class AppUi(
     val biosRoot: String get() = "$storageBase/BIOS"
 }
 
-data class EmuChoice(val id: String, val name: String, val group: ConsoleGroup, val installedVersion: String?, val recommended: Boolean)
+data class JournalSummary(val packages: List<String>, val files: Int, val dirs: Int, val romMoves: Boolean, val systemBackup: Boolean) {
+    val isEmpty get() = packages.isEmpty() && files == 0 && dirs == 0 && !romMoves && !systemBackup
+}
+
+data class EmuChoice(val id: String, val name: String, val group: ConsoleGroup, val installedVersion: String?, val recommended: Boolean, val why: String? = null)
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = Prefs(app)
@@ -116,6 +125,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val shizuku = ShizukuShell(app)
     private val store = FileBackupStore(File(app.filesDir, "booster_backup.json"))
     private val monitor = ControllerMonitor(app)
+    private val journal = SetupJournal(File(app.filesDir, "setup_journal.json"))
 
     private val _ui = MutableStateFlow(
         AppUi(
@@ -142,7 +152,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val detected = DeviceProfileDetector.detect(profiles, _ui.value.info)
             _ui.update { s ->
                 val active = profiles.firstOrNull { it.id == s.manualProfileId } ?: detected
-                s.copy(profiles = profiles, detected = detected, allowDebloat = prefs.allowDebloat ?: (active?.allowDebloatDefault ?: false))
+                s.copy(
+                    profiles = profiles, detected = detected,
+                    allowDebloat = prefs.allowDebloat ?: Reco.debloat(active),
+                    useTurnip = active?.useTurnip ?: true, boost = Reco.boost(active),
+                )
             }
         }
         refreshShizuku()
@@ -159,9 +173,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val preset = ConsoleMap.odinPortalPreset.toSet()
         val list = entries
             .filter { it.group != ConsoleGroup.STREAMING && it.group != ConsoleGroup.FRONTEND || it.id in preset }
-            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset) }
+            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset, Reco.emulators[it.id]) }
             .sortedWith(compareBy({ it.group.ordinal }, { !it.recommended }, { it.name.lowercase() }))
-        _ui.update { s -> s.copy(emulators = list, selectedEmus = if (s.selectedEmus.isEmpty()) list.filter { it.recommended }.map { it.id }.toSet() else s.selectedEmus) }
+        _ui.update { s -> s.copy(emulators = list, selectedEmus = if (s.selectedEmus.isEmpty()) list.filter { Reco.isRecommendedEmu(it.id, s.active) }.map { it.id }.toSet() else s.selectedEmus) }
     }
 
     fun refreshVolumes() {
@@ -221,6 +235,60 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun addScanRoot(path: String) = _ui.update { if (path in it.scanRoots) it else it.copy(scanRoots = it.scanRoots + path) }
     fun removeScanRoot(path: String) = _ui.update { it.copy(scanRoots = it.scanRoots - path) }
     fun setBoost(b: BoostOptions) = _ui.update { it.copy(boost = b) }
+    fun applyRecommendedEmus() = _ui.update { s -> s.copy(selectedEmus = s.emulators.filter { Reco.isRecommendedEmu(it.id, s.active) }.map { it.id }.toSet()) }
+    fun applyRecommendedGame() {
+        setAspect(Reco.aspect.first); setConfirm(Reco.confirm.first); setShader(Reco.shader.first); setMenuTheme(Reco.theme.first)
+        setControlMode(ControlMode.AUTO)
+    }
+    fun applyRecommendedSystem() {
+        val p = _ui.value.active
+        setAllowDebloat(Reco.debloat(p))
+        _ui.update { it.copy(boost = Reco.boost(p), installCores = true, useTurnip = p?.useTurnip ?: true, applyUnverified = true) }
+        prefs.applyUnverified = true
+    }
+
+    // --- Tout annuler --------------------------------------------------------------------------
+    val journalSummary: JournalSummary get() = journal.snapshot().let { j ->
+        JournalSummary(j.installedPackages.toList(), j.createdFiles.size + j.createdTrees.size, j.createdDirs.size, j.romRoots.isNotEmpty(), store.load() != null)
+    }
+
+    fun resetAll(o: ResetOptions) {
+        if (job?.isActive == true || !requireReady()) return
+        _ui.update { it.copy(resetLog = emptyList(), resetting = true) }
+        job = viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val j = journal.snapshot()
+                val roots = (j.romRoots + _ui.value.romsRoot).distinct()
+                ResetManager(
+                    shell = shizuku, journal = journal, booster = booster(),
+                    injector = ConfigInjector(shizuku, File(ctx.cacheDir, "inject")),
+                    romOrganizers = roots.map { RomOrganizer(shizuku, it, _ui.value.biosRoot) },
+                    profile = ProfileBuilder.build(_ui.value.choices, romsRoot = _ui.value.romsRoot, biosRoot = _ui.value.biosRoot, folderNames = _ui.value.destFolders),
+                    uninstallWithConfirmation = { pkg ->
+                        // Android demande confirmation ; on attend (2 min max) que l'appli ait disparu.
+                        runCatching {
+                            ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_DELETE, android.net.Uri.parse("package:$pkg")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                        var gone = false
+                        for (i in 0 until 120) {
+                            kotlinx.coroutines.delay(1000)
+                            if (versionOf(listOf(pkg)) == null) { gone = true; break }
+                        }
+                        gone
+                    },
+                ).run(o) { t, e -> _ui.update { it.copy(resetLog = it.resetLog + LogLine(t, e)) } }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _ui.update { it.copy(resetLog = it.resetLog + LogLine("Erreur : ${e.message}", true)) }
+            } finally {
+                _ui.update { it.copy(resetting = false) }
+                loadEmulators()
+            }
+        }
+    }
+
     fun setInstallCores(v: Boolean) = _ui.update { it.copy(installCores = v) }
     fun setUseTurnip(v: Boolean) = _ui.update { it.copy(useTurnip = v) }
 
@@ -358,10 +426,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         object : ApkInstaller { override suspend fun install(apk: File): InstallResult = SessionInstaller(ctx).install(apk) },
                     ) { msg -> _ui.update { it.copy(log = it.log + LogLine("⚠ $msg", true)) } },
                     pm = ctx.packageManager,
-                    injector = ConfigInjector(shizuku, work),
-                    coreInstaller = RetroArchCoreInstaller(shizuku, downloader, work),
-                    turnip = TurnipFetcher(http, downloader, shizuku),
+                    injector = ConfigInjector(shizuku, work, journal),
+                    coreInstaller = RetroArchCoreInstaller(shizuku, downloader, work, journal),
+                    turnip = TurnipFetcher(http, downloader, shizuku, journal),
                     packageNameOf = { ApkDownloader.packageNameOf(ctx.packageManager, it) },
+                    journal = journal,
                 )
                 val opts = SetupOptions(
                     dryRun = s.dryRun, applyUnverifiedKeys = s.applyUnverified, choices = s.choices,
@@ -394,7 +463,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelAutoSetup() { job?.cancel() }
 
     // --- ROMs ---------------------------------------------------------------------------------
-    private fun organizer(s: AppUi = _ui.value) = RomOrganizer(shizuku, s.romsRoot, s.biosRoot)
+    private fun organizer(s: AppUi = _ui.value) = RomOrganizer(shizuku, s.romsRoot, s.biosRoot, journal)
 
     fun scanRoms() {
         if (!requireReady() || _ui.value.romBusy != null) return
@@ -430,6 +499,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val moves = pendingMoves()
         viewModelScope.launch {
             try {
+                journal.addRomRoot(s.romsRoot)
                 val rep = organizer(s).execute(moves, confirmed = true) { i, n -> _ui.update { it.copy(romBusy = "Déplacement $i / $n…") } }
                 _ui.update { it.copy(romPlan = null, romReport = rep.map { r -> LogLine(r, r.startsWith("échec")) }) }
             } finally {
