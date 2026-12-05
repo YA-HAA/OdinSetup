@@ -104,6 +104,7 @@ data class AppUi(
     val romPlan: RomPlan? = null,
     val romChoices: Map<String, String?> = emptyMap(),
     val romBusy: String? = null,
+    val romBusyFraction: Float? = null,
     val romReport: List<LogLine> = emptyList(),
     val resetLog: List<LogLine> = emptyList(),
     val resetting: Boolean = false,
@@ -505,7 +506,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 refreshDestFolders()
-                val plan = organizer(s).plan(s.scanRoots) { msg -> _ui.update { it.copy(romBusy = msg) } }
+                val plan = organizer(s).plan(s.scanRoots) { msg, f -> _ui.update { it.copy(romBusy = msg, romBusyFraction = f) } }
                 val choices = plan.items.filter { !it.isBios && it.companionOf == null }.associate { it.path to it.system }
                 _ui.update { it.copy(romPlan = plan, romChoices = choices) }
             } catch (e: CancellationException) {
@@ -513,7 +514,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _ui.update { it.copy(romReport = listOf(LogLine("Analyse impossible : ${e.message}", true))) }
             } finally {
-                _ui.update { it.copy(romBusy = null) }
+                _ui.update { it.copy(romBusy = null, romBusyFraction = null) }
             }
         }
     }
@@ -533,10 +534,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 journal.addRomRoot(s.romsRoot)
-                val rep = organizer(s).execute(moves, confirmed = true) { i, n -> _ui.update { it.copy(romBusy = "Déplacement $i / $n…") } }
+                val rep = organizer(s).execute(moves, confirmed = true) { i, n -> _ui.update { it.copy(romBusy = "Déplacement $i / $n…", romBusyFraction = if (n == 0) 1f else i / n.toFloat()) } }
                 _ui.update { it.copy(romPlan = null, romReport = rep.map { r -> LogLine(r, r.startsWith("échec")) }) }
             } finally {
-                _ui.update { it.copy(romBusy = null) }
+                _ui.update { it.copy(romBusy = null, romBusyFraction = null) }
             }
         }
     }

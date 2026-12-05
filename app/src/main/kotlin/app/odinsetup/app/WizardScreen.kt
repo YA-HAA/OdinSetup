@@ -213,7 +213,7 @@ private fun EmuPicker(list: List<EmuChoice>, current: EmuChoice, onPick: (String
 private fun ConsoleRow(vm: AppViewModel, ui: AppUi, group: ConsoleGroup, list: List<EmuChoice>) {
     val chosen = list.firstOrNull { it.id in ui.selectedEmus }
     val reco = list.firstOrNull { Reco.isRecommendedEmu(it.id, ui.active) }
-    val shown = chosen ?: reco ?: list.firstOrNull { it.id in Reco.optional } ?: list.first()
+    val shown = chosen ?: reco ?: Reco.optional.keys.firstNotNullOfOrNull { k -> list.firstOrNull { it.id == k } } ?: list.first()
     val isReco = reco != null && shown.id == reco.id
     val isOptional = shown.id in Reco.optional
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).padding(horizontal = 4.dp, vertical = 6.dp)) {
@@ -561,7 +561,12 @@ private fun RomsStep(vm: AppViewModel, ui: AppUi) {
                 Button(vm::scanRoms, enabled = ui.romBusy == null && ui.scanRoots.isNotEmpty()) { Text(if (plan == null) "Chercher mes ROMs" else "Relancer l'analyse") }
                 OutlinedButton({ vm.goStep(WizardSteps.STORAGE) }) { Text("Changer les dossiers") }
             }
-            ui.romBusy?.let { Text(it, color = MaterialTheme.colorScheme.primary); LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+            ui.romBusy?.let { msg ->
+                val f = ui.romBusyFraction
+                Text((if (f != null) "${(f * 100).toInt()} % · " else "") + msg, color = MaterialTheme.colorScheme.primary, maxLines = 2)
+                if (f != null) LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth().height(8.dp))
+                else LinearProgressIndicator(modifier = Modifier.fillMaxWidth().height(8.dp))
+            }
         }
         if (plan != null) {
             val toChoose = plan.toChoose
@@ -624,7 +629,10 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Text(if (ui.dryRun) "Simulation terminée" else "C'est installé ✓", style = MaterialTheme.typography.headlineSmall, color = Ok)
-            Text(
+            if (ui.dryRun) Text(
+                "Mode test : rien n'a été installé ni modifié. ${missing.size} appli(s) seraient installées. Décoche « Simuler » au récapitulatif pour lancer pour de vrai.",
+                style = MaterialTheme.typography.bodyMedium,
+            ) else Text(
                 "${installed.size} émulateur(s) prêt(s)" + (if (missing.isNotEmpty()) ", ${missing.size} non installé(s)" else "") +
                     if (todoTotal > 0) ". Il reste $todoLeft petite(s) action(s) à faire toi-même, une par émulateur, expliquées ci-dessous." else ".",
                 style = MaterialTheme.typography.bodyMedium,
@@ -655,7 +663,10 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
                 } else if (auto.isNotEmpty()) Text("Rien d'autre à faire.", style = MaterialTheme.typography.bodySmall, color = Muted)
             }
         }
-        if (missing.isNotEmpty()) item {
+        if (missing.isNotEmpty() && ui.dryRun) item {
+            Section("Seraient installés") { missing.forEach { Text("• ${it.name}", style = MaterialTheme.typography.bodySmall) } }
+        }
+        if (missing.isNotEmpty() && !ui.dryRun) item {
             Section("Non installés") {
                 missing.forEach { Text("• ${it.name}", style = MaterialTheme.typography.bodySmall, color = Err) }
                 Text("Relance l'installation, ou regarde « À regarder » à l'étape Installation.", style = MaterialTheme.typography.bodySmall, color = Muted)

@@ -151,11 +151,13 @@ class RomOrganizer(
     }
 
     /** Parcourt [roots] (sans descendre dans Android/ ni dans les dossiers déjà rangés). */
-    suspend fun plan(roots: List<String>, onProgress: suspend (String) -> Unit = {}): RomPlan {
+    /** [onProgress] : message + avancement 0..1 (null = recherche des fichiers, durée inconnue). */
+    suspend fun plan(roots: List<String>, onProgress: suspend (String, Float?) -> Unit = { _, _ -> }): RomPlan {
         val items = mutableListOf<RomCandidate>()
         val seen = HashSet<String>()
-        for (root in roots.filter(Cmd::validPath).distinct()) {
-            onProgress("Analyse de $root…")
+        val rootList = roots.filter(Cmd::validPath).distinct()
+        for ((ri, root) in rootList.withIndex()) {
+            onProgress("Recherche des fichiers dans $root (${ri + 1}/${rootList.size})…", null)
             // Dossiers d'applis et de médias ignorés (seulement à la racine du stockage, pour ne pas sauter un dossier de ROMs « PSP »).
             val prune = (skipAtStorageRoot.map { "$root/$it" }.filter { root.count { c -> c == '/' } <= 3 } + "$romsRoot" + "$biosRoot")
                 .joinToString(" -o ") { "-path ${Cmd.quote(it)}" }
@@ -166,7 +168,11 @@ class RomOrganizer(
                 .toList()
             val cueStems = files.filter { ext(it) in setOf("cue", "gdi") }.associateBy { it.substringBeforeLast('.') }
             var zips = 0
-            for (p in files) {
+            for ((fi, p) in files.withIndex()) {
+                if (fi % 10 == 0 || ext(p) == "zip") {
+                    val f = (ri + fi / files.size.coerceAtLeast(1).toFloat()) / rootList.size
+                    onProgress("Analyse de ${files.size} fichier(s) : ${p.substringAfterLast('/')}", f)
+                }
                 val e = ext(p)
                 val c = when {
                     isBios(p) -> RomCandidate(p, null, "BIOS reconnu", isBios = true)
@@ -192,6 +198,7 @@ class RomOrganizer(
                 if (c != null) items += c
             }
         }
+        onProgress("Analyse terminée", 1f)
         return RomPlan(items, romsRoot, biosRoot)
     }
 
