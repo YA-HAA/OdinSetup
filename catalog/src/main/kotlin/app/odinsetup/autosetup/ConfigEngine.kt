@@ -240,10 +240,13 @@ object ConfigDiscovery {
     }
 
     /** Parmi les fichiers trouvés, préfère celui dont la fin de chemin ressemble à un chemin connu, puis le moins profond. */
-    fun pick(found: List<String>, t: ConfigTarget): String? {
+    fun pick(found: List<String>, t: ConfigTarget, newestFirst: Boolean = false): String? {
         val good = found.map { it.trim() }.filter { it.startsWith("/") && !it.endsWith(".bak") && !it.contains("/cache/") && Cmd.validPath(it) }
         if (good.isEmpty()) return null
         val tails = (t.candidates + listOfNotNull(t.createAt)).map { it.split('/').takeLast(2).joinToString("/") }
+        if (newestFirst) { // la liste arrive triée du plus récent au plus ancien : le fichier réellement utilisé est celui que l'émulateur a écrit en dernier
+            return good.withIndex().minWithOrNull(compareBy({ (_, g) -> if (tails.any { g.endsWith(it) }) 0 else 1 }, { it.index }))?.value
+        }
         return good.minWithOrNull(compareBy({ g -> if (tails.any { g.endsWith(it) }) 0 else 1 }, { it.count { c -> c == '/' } }, { it.length }))
     }
 
@@ -277,8 +280,8 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
         val inApp = ConfigDiscovery.pick(r.output.lines(), t)
         if (inApp != null || !t.wideSearch) return inApp
         // Dossier choisi par l'utilisateur : on regarde dans le stockage partagé (sans Android/), 5 niveaux au plus.
-        val wide = shell.exec("find /storage/emulated/0 -maxdepth 5 -path /storage/emulated/0/Android -prune -o -type f \\( $nameExpr \\) -print 2>/dev/null")
-        return ConfigDiscovery.pick(wide.output.lines(), t)
+        val wide = shell.exec("find /storage/emulated/0 -maxdepth 5 -path /storage/emulated/0/Android -prune -o -type f \\( $nameExpr \\) -printf '%T@ %p\\n' 2>/dev/null | sort -rn | cut -d' ' -f2-")
+        return ConfigDiscovery.pick(wide.output.lines(), t, newestFirst = true)
     }
 
     private suspend fun writeRemote(path: String, text: String): Boolean {
