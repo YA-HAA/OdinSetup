@@ -1,0 +1,70 @@
+package app.odinsetup.booster
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.IBinder
+import android.os.ParcelFileDescriptor
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import rikka.shizuku.Shizuku
+import java.io.File
+import kotlin.system.exitProcess
+
+/** Service lancé par Shizuku dans le processus shell (uid 2000). Non testé sur Odin : à valider sur la console. */
+class ShellUserService : IShellService.Stub() {
+    override fun destroy() { exitProcess(0) }
+
+    override fun run(command: String, stdin: ParcelFileDescriptor?): String {
+        val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
+        if (stdin != null) {
+            ParcelFileDescriptor.AutoCloseInputStream(stdin).use { input -> p.outputStream.use { input.copyTo(it) } }
+        } else {
+            p.outputStream.close()
+        }
+        val out = p.inputStream.bufferedReader().readText()
+        return "${p.waitFor()}\n$out"
+    }
+}
+
+class ShizukuShell(private val context: Context) : PrivilegedShell {
+
+    enum class State { NOT_RUNNING, NO_PERMISSION, READY }
+
+    fun state(): State = when {
+        !Shizuku.pingBinder() -> State.NOT_RUNNING
+        Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> State.NO_PERMISSION
+        else -> State.READY
+    }
+
+    fun requestPermission(requestCode: Int = 4242) = Shizuku.requestPermission(requestCode)
+
+    @Volatile private var service: IShellService? = null
+
+    private suspend fun service(): IShellService {
+        service?.let { if (it.asBinder().pingBinder()) return it }
+        val ready = CompletableDeferred<IShellService>()
+        val conn = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) { ready.complete(IShellService.Stub.asInterface(binder)) }
+            override fun onServiceDisconnected(name: ComponentName) { service = null }
+        }
+        val args = Shizuku.UserServiceArgs(ComponentName(context.packageName, ShellUserService::class.java.name))
+            .processNameSuffix("shell").daemon(false).debuggable(false).version(1)
+        Shizuku.bindUserService(args, conn)
+        return withTimeout(15_000) { ready.await() }.also { service = it }
+    }
+
+    override suspend fun exec(command: String, stdin: File?): ShellResult = withContext(Dispatchers.IO) {
+        val pfd = stdin?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
+        try {
+            val raw = service().run(command, pfd)
+            val nl = raw.indexOf('\n')
+            ShellResult(raw.substring(0, nl).toIntOrNull() ?: -1, if (nl >= 0) raw.substring(nl + 1) else "")
+        } finally {
+            pfd?.close()
+        }
+    }
+}

@@ -1,0 +1,57 @@
+package app.odinsetup.app
+
+import android.content.Context
+import app.odinsetup.autosetup.AspectChoice
+import app.odinsetup.autosetup.ConfirmButton
+import app.odinsetup.autosetup.MenuTheme
+import app.odinsetup.autosetup.ShaderChoice
+import app.odinsetup.autosetup.TurnipFetcher
+
+/** Partage le fichier « odinsetup » avec le catalogue (clé github_token). */
+class Prefs(context: Context) {
+    private val p = context.getSharedPreferences("odinsetup", 0)
+
+    private inline fun <reified E : Enum<E>> enum(key: String, def: E): E =
+        p.getString(key, null)?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: def
+
+    var controlMode: ControlMode
+        get() = enum("control_mode", ControlMode.AUTO)
+        set(v) { p.edit().putString("control_mode", v.name).apply() }
+    var aspect: AspectChoice
+        get() = enum("aspect", AspectChoice.ORIGINAL_4_3)
+        set(v) { p.edit().putString("aspect", v.name).apply() }
+    var confirm: ConfirmButton
+        get() = enum("confirm", ConfirmButton.SOUTH)
+        set(v) { p.edit().putString("confirm", v.name).apply() }
+    var shader: ShaderChoice
+        get() = enum("shader", ShaderChoice.NONE)
+        set(v) { p.edit().putString("shader", v.name).apply() }
+    var menuTheme: MenuTheme
+        get() = enum("menu_theme", MenuTheme.OZONE)
+        set(v) { p.edit().putString("menu_theme", v.name).apply() }
+    var manualProfileId: String?
+        get() = p.getString("profile_id", null)
+        set(v) { p.edit().putString("profile_id", v).apply() }
+    /** null = suit la valeur par défaut du profil. */
+    var allowDebloat: Boolean?
+        get() = if (p.contains("allow_debloat")) p.getBoolean("allow_debloat", false) else null
+        set(v) { p.edit().apply { if (v == null) remove("allow_debloat") else putBoolean("allow_debloat", v) }.apply() }
+    var applyUnverified: Boolean
+        get() = p.getBoolean("apply_unverified", true)
+        set(v) { p.edit().putBoolean("apply_unverified", v).apply() }
+    var sharedCoresDir: Boolean
+        get() = p.getBoolean("shared_cores_dir", false)
+        set(v) { p.edit().putBoolean("shared_cores_dir", v).apply() }
+    var githubToken: String
+        get() = p.getString("github_token", "").orEmpty()
+        set(v) { p.edit().putString("github_token", v.trim()).apply() }
+    var profilesUrl: String
+        get() = p.getString("profiles_url", "").orEmpty()
+        set(v) { p.edit().putString("profiles_url", v.trim()).apply() }
+    var turnipRepo: String
+        get() = p.getString("turnip_repo", TurnipFetcher.DEFAULT_REPO) ?: TurnipFetcher.DEFAULT_REPO
+        set(v) { p.edit().putString("turnip_repo", v.trim()).apply() }
+    var turnipRegex: String
+        get() = p.getString("turnip_regex", ".*") ?: ".*"
+        set(v) { p.edit().putString("turnip_regex", v).apply() }
+}

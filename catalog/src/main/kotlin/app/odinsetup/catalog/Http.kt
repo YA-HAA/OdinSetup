@@ -1,0 +1,47 @@
+package app.odinsetup.catalog
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.Cache
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+/**
+ * Client HTTP commun. Le cache disque d'OkHttp rejoue les requêtes conditionnelles (ETag) :
+ * une réponse 304 de GitHub ne compte pas dans la limite de 60 requêtes/heure sans jeton.
+ */
+class Http(
+    private val client: OkHttpClient,
+    private val githubToken: () -> String? = { null },
+) {
+    data class Response(val code: Int, val body: String, val finalUrl: String)
+
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): Response =
+        withContext(Dispatchers.IO) {
+            require(url.startsWith("https://")) { "HTTPS obligatoire : $url" }
+            val rb = Request.Builder().url(url).header("User-Agent", USER_AGENT)
+            headers.forEach { (k, v) -> rb.header(k, v) }
+            // Le jeton ne part que vers l'API GitHub, jamais vers un autre hôte.
+            if (url.startsWith("https://api.github.com/")) {
+                rb.header("Accept", "application/vnd.github+json")
+                githubToken()?.takeIf { it.isNotBlank() }?.let { rb.header("Authorization", "Bearer $it") }
+            }
+            client.newCall(rb.build()).execute().use { r ->
+                Response(r.code, r.body?.string().orEmpty(), r.request.url.toString())
+            }
+        }
+
+    companion object {
+        const val USER_AGENT = "OdinSetup/1.0"
+
+        fun defaultClient(cacheDir: File): OkHttpClient = OkHttpClient.Builder()
+            .cache(Cache(File(cacheDir, "http"), 20L * 1024 * 1024))
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(60, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(false) // refuse une redirection https -> http
+            .build()
+    }
+}

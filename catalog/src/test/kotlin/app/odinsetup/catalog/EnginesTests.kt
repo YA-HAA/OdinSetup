@@ -1,0 +1,90 @@
+package app.odinsetup.catalog
+
+import app.odinsetup.autosetup.AspectChoice
+import app.odinsetup.autosetup.ConfigInjector
+import app.odinsetup.autosetup.ConfigProfiles
+import app.odinsetup.autosetup.ConfirmButton
+import app.odinsetup.autosetup.IniEditor
+import app.odinsetup.autosetup.MenuTheme
+import app.odinsetup.autosetup.ProfileBuilder
+import app.odinsetup.autosetup.RetroArchCoreInstaller
+import app.odinsetup.autosetup.SetupChoices
+import app.odinsetup.autosetup.ShaderChoice
+import app.odinsetup.autosetup.TurnipFetcher
+import app.odinsetup.autosetup.UpscaleLevel
+import app.odinsetup.booster.DebloatCatalog
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class EnginesTests {
+    private fun edits(c: SetupChoices, name: String) = ProfileBuilder.build(c).first { it.name.startsWith(name) }.edits
+
+    @Test fun lowUpscaleOverridesValues() {
+        val e = edits(SetupChoices(upscale = UpscaleLevel.LOW), "NetherSX2")
+        assertEquals("2", e.first { it.key == "upscale_multiplier" }.value)
+        val hi = edits(SetupChoices(upscale = UpscaleLevel.HIGH), "NetherSX2")
+        assertEquals("3", hi.first { it.key == "upscale_multiplier" }.value)
+    }
+
+    @Test fun retroArchChoicesAreApplied() {
+        val e = edits(SetupChoices(AspectChoice.STRETCH_16_9, ConfirmButton.EAST, ShaderChoice.CRT_GEOM, touchOverlays = true, menuTheme = MenuTheme.XMB), "RetroArch")
+        assertEquals("\"xmb\"", e.single { it.key == "menu_driver" }.value)
+        assertEquals("\"true\"", e.single { it.key == "input_overlay_enable" }.value)
+        assertEquals("\"1\"", e.single { it.key == "aspect_ratio_index" }.value)
+        assertTrue(e.single { it.key == "video_shader" }.value.endsWith("crt/crt-geom.slangp\""))
+    }
+
+    @Test fun edenEditsCarryDefaultPairs() {
+        val eden = ConfigProfiles.odin2Portal.first { it.name.startsWith("Eden") }
+        assertTrue(eden.edits.filter { it.section == "Renderer" }.all { it.qtDefaultPair })
+    }
+
+    @Test fun qtDefaultPairIsWritten() {
+        val lines = IniEditor.parse("[Renderer]\nbackend\\default=true\nbackend=0")
+        IniEditor.set(lines, "Renderer", "backend", "1", "=")
+        IniEditor.set(lines, "Renderer", "backend\\default", "false", "=")
+        assertEquals(listOf("[Renderer]", "backend\\default=false", "backend=1"), lines)
+    }
+
+    @Test fun zipSlipNamesAreRejected() {
+        assertNull(RetroArchCoreInstaller.safeEntryName("../evil.so"))
+        assertNull(RetroArchCoreInstaller.safeEntryName("/abs/evil.so"))
+        assertNull(RetroArchCoreInstaller.safeEntryName("a/../../b"))
+        assertEquals("snes9x_libretro_android.so", RetroArchCoreInstaller.safeEntryName("snes9x_libretro_android.so"))
+    }
+
+    @Test fun coreUrlsUseTheLibretroBuildbot() {
+        assertEquals(
+            "https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/mgba_libretro_android.so.zip",
+            RetroArchCoreInstaller.coreUrl("mgba"),
+        )
+        assertEquals(9, RetroArchCoreInstaller.cores.size)
+    }
+
+    @Test fun turnipReleasesParsing() {
+        val json = """[{"tag_name":"v1","draft":false,"assets":[
+            {"name":"turnip_a740.zip","browser_download_url":"https://x/a.zip","size":100},
+            {"name":"notes.txt","browser_download_url":"https://x/n.txt","size":1}]},
+            {"tag_name":"v0","draft":true,"assets":[{"name":"d.zip","browser_download_url":"https://x/d.zip","size":1}]}]"""
+        val c = TurnipFetcher.parseReleases(json, Regex("740"))
+        assertEquals(1, c.size)
+        assertEquals("turnip_a740.zip", c[0].name)
+        assertTrue(TurnipFetcher.parseReleases("{}", Regex(".*")).isEmpty())
+    }
+
+    @Test fun turnipContentsParsing() {
+        val json = """[{"name":"a.zip","type":"file","download_url":"https://raw/a.zip","size":5},{"name":"dir","type":"dir","download_url":null}]"""
+        assertEquals(1, TurnipFetcher.parseContents(json, Regex(".*")).size)
+    }
+
+    @Test fun debloatNeverTouchesVendorPackages() {
+        assertTrue(DebloatCatalog.isProtected("com.ayn.launcher"))
+        assertTrue(DebloatCatalog.isProtected("com.qualcomm.qti.x"))
+        assertFalse(DebloatCatalog.items.any { DebloatCatalog.isProtected(it.pkg) })
+        assertNotNull(DebloatCatalog.items.firstOrNull())
+    }
+}

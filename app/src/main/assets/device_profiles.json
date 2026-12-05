@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "profiles": [
+    {
+      "id": "ayn_odin2_portal",
+      "title": "AYN Odin 2 Portal",
+      "subtitle": "Snapdragon 8 Gen 2 · console portable",
+      "image_asset": "devices/odin2_portal.png",
+      "image_url": null,
+      "match": { "models": ["Odin 2 Portal", "Odin2 Portal", "Q515"], "manufacturers": ["AYN"], "socs": [] },
+      "forceRefresh": true,
+      "refreshHz": 120,
+      "allowDebloatDefault": true,
+      "useTurnip": true,
+      "upscale": "high",
+      "hideTouchControls": true
+    },
+    {
+      "id": "smartphone_snapdragon",
+      "title": "Smartphone Snapdragon haut de gamme",
+      "subtitle": "8 Gen 2 / 3 / Elite",
+      "image_asset": "devices/phone_gamepad.png",
+      "image_url": null,
+      "match": { "models": [], "manufacturers": [], "socs": ["SM8550", "SM8650", "SM8750"] },
+      "forceRefresh": false,
+      "refreshHz": 120,
+      "allowDebloatDefault": false,
+      "useTurnip": true,
+      "upscale": "high",
+      "hideTouchControls": false
+    },
+    {
+      "id": "smartphone_mali_exynos",
+      "title": "Smartphone Mali / Exynos / Tensor / milieu de gamme",
+      "subtitle": "Pilote Vulkan du système, upscale 2x",
+      "image_asset": "devices/phone_touch.png",
+      "image_url": null,
+      "match": { "models": [], "manufacturers": [], "socs": [] },
+      "fallback": true,
+      "forceRefresh": false,
+      "refreshHz": 60,
+      "allowDebloatDefault": false,
+      "useTurnip": false,
+      "upscale": "low",
+      "hideTouchControls": false
+    }
+  ]
+}

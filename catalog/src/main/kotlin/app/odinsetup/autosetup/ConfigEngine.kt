@@ -1,0 +1,318 @@
+package app.odinsetup.autosetup
+
+import app.odinsetup.booster.Cmd
+import app.odinsetup.booster.PrivilegedShell
+import java.io.File
+
+// ---------------------------------------------------------------------------------------------
+// Édition de fichiers .ini / .cfg / .opt (port Kotlin de la logique du script .bat)
+// ---------------------------------------------------------------------------------------------
+
+object IniEditor {
+    enum class Result { SAME, CHANGED, ADDED }
+
+    /**
+     * Modifie [key] dans [section] (null = fichier sans sections, ex. retroarch.cfg).
+     * Ajoute la clé (et la section) si elle manque. Ne touche à aucune autre ligne.
+     */
+    fun set(lines: MutableList<String>, section: String?, key: String, value: String, sep: String = " = "): Result {
+        var start = -1
+        var end = lines.size
+        if (section != null) {
+            var found = false
+            for (i in lines.indices) {
+                val t = lines[i].trim()
+                if (t.startsWith("[") && t.endsWith("]")) {
+                    if (found) { end = i; break }
+                    if (t.substring(1, t.length - 1) == section) { found = true; start = i }
+                }
+            }
+            if (!found) {
+                if (lines.isNotEmpty() && lines.last().isNotBlank()) lines.add("")
+                lines.add("[$section]")
+                lines.add(key + sep + value)
+                return Result.ADDED
+            }
+        }
+        val rx = Regex("^(\\s*" + Regex.escape(key) + "\\s*=\\s*)(.*)$")
+        for (i in (start + 1) until end) {
+            val m = rx.find(lines[i]) ?: continue
+            if (m.groupValues[2].trim() == value) return Result.SAME
+            lines[i] = m.groupValues[1] + value
+            return Result.CHANGED
+        }
+        var ins = end
+        while (ins > start + 1 && lines[ins - 1].isBlank()) ins--
+        lines.add(ins, key + sep + value)
+        return Result.ADDED
+    }
+
+    fun parse(text: String): MutableList<String> = text.split(Regex("\r?\n")).toMutableList()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Profils : une cible = un fichier de config d'un émulateur
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * @param verified true seulement si la clé est recoupée (script de départ + documentation de l'émulateur).
+ *   Les clés non vérifiées sont écrites aussi par défaut (choix de l'utilisateur), mais signalées dans le journal.
+ * @param qtDefaultPair pour les configs Qt (yuzu/Eden) : ajoute aussi `<clé>\default=false`, sinon la valeur est ignorée.
+ */
+data class Edit(
+    val section: String?,
+    val key: String,
+    val value: String,
+    val verified: Boolean = true,
+    val qtDefaultPair: Boolean = false,
+)
+
+data class ConfigTarget(
+    val name: String,
+    val packages: List<String>,
+    /** Chemins candidats ; le premier existant est utilisé. */
+    val candidates: List<String>,
+    /** Où créer le fichier s'il n'existe pas encore (null = ne jamais créer). */
+    val createAt: String?,
+    val edits: List<Edit>,
+    val sep: String = " = ",
+)
+
+object ConfigProfiles {
+    private const val D = "/sdcard/Android/data"
+    const val ROMS = "/storage/emulated/0/ROMs"
+    const val BIOS = "/storage/emulated/0/BIOS"
+    const val RETROARCH_DIR = "/storage/emulated/0/RetroArch"
+
+    private val retroArchCfgCandidates = listOf(
+        "$RETROARCH_DIR/config/retroarch.cfg",
+        "$RETROARCH_DIR/retroarch.cfg",
+        "$D/com.retroarch.aarch64/files/retroarch.cfg",
+        "$D/com.retroarch/files/retroarch.cfg",
+    )
+
+    /** Étape optionnelle et EXPÉRIMENTALE : pointer RetroArch vers les cœurs du stockage partagé. */
+    val retroArchPublicCores = ConfigTarget(
+        "RetroArch : dossier de cœurs partagé (expérimental)", listOf("com.retroarch.aarch64", "com.retroarch"),
+        retroArchCfgCandidates, null,
+        listOf(
+            Edit(null, "libretro_directory", "\"$RETROARCH_DIR/cores\"", verified = false),
+            Edit(null, "libretro_info_path", "\"$RETROARCH_DIR/info\"", verified = false),
+            Edit(null, "assets_directory", "\"$RETROARCH_DIR/assets\"", verified = false),
+        ),
+    )
+
+    val odin2Portal: List<ConfigTarget> = listOf(
+        ConfigTarget(
+            "NetherSX2 (PS2)", listOf("xyz.aethersx2.android"),
+            listOf("$D/xyz.aethersx2.android/files/inis/PCSX2.ini"), "$D/xyz.aethersx2.android/files/inis/PCSX2.ini",
+            listOf(
+                Edit("EmuCore/GS", "upscale_multiplier", "3"),
+                Edit("EmuCore/GS", "Renderer", "14"),
+                Edit("EmuCore", "EnableWideScreenPatches", "true"),
+                Edit("EmuCore", "EnableNoInterlacingPatches", "true"),
+                Edit("Folders", "Bios", BIOS, verified = false),
+                Edit("GameList", "RecursivePaths", "$ROMS/ps2", verified = false),
+            ),
+        ),
+        ConfigTarget(
+            "Dolphin : vidéo (GC/Wii)", listOf("org.dolphinemu.dolphinemu"),
+            listOf("$D/org.dolphinemu.dolphinemu/files/Config/GFX.ini"), "$D/org.dolphinemu.dolphinemu/files/Config/GFX.ini",
+            listOf(
+                Edit("Settings", "InternalResolution", "3"),
+                Edit("Settings", "BackendMultithreading", "True"),
+                Edit("Settings", "WaitForShadersBeforeStarting", "True", verified = false),
+            ),
+        ),
+        ConfigTarget(
+            "Dolphin : général", listOf("org.dolphinemu.dolphinemu"),
+            listOf("$D/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini"), "$D/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini",
+            listOf(
+                Edit("Core", "GFXBackend", "Vulkan"),
+                Edit("General", "ISOPaths", "2", verified = false),
+                Edit("General", "ISOPath0", "$ROMS/gc", verified = false),
+                Edit("General", "ISOPath1", "$ROMS/wii", verified = false),
+            ),
+        ),
+        ConfigTarget(
+            "DuckStation (PS1)", listOf("com.github.stenzek.duckstation"),
+            listOf("$D/com.github.stenzek.duckstation/files/settings.ini"), null,
+            listOf(
+                Edit("GPU", "ResolutionScale", "5"),
+                Edit("GPU", "Renderer", "Vulkan"),
+                Edit("GPU", "PGXPEnable", "true"),
+                Edit("GPU", "PGXPTextureCorrection", "true", verified = false),
+                Edit("BIOS", "SearchDirectory", BIOS, verified = false),
+                Edit("GameList", "RecursivePaths", "$ROMS/psx", verified = false),
+            ),
+        ),
+        ConfigTarget(
+            "PPSSPP (PSP)", listOf("org.ppsspp.ppsspp", "org.ppsspp.ppssppgold"),
+            listOf("/sdcard/PSP/SYSTEM/ppsspp.ini", "$D/org.ppsspp.ppsspp/files/PSP/SYSTEM/ppsspp.ini"), null,
+            listOf(
+                Edit("Graphics", "InternalResolution", "4"),
+                Edit("Graphics", "GraphicsBackend", "3 (VULKAN)"),
+                Edit("Graphics", "SplineBezierQuality", "2", verified = false),
+                Edit("Graphics", "AnisotropyLevel", "4", verified = false),
+            ),
+        ),
+        ConfigTarget(
+            "Azahar (3DS)", listOf("org.azahar_emu.azahar"),
+            listOf("/sdcard/Azahar/config/config.ini", "$D/org.azahar_emu.azahar/files/config/config.ini"), null,
+            listOf(
+                Edit("Renderer", "graphics_api", "2"),
+                Edit("Renderer", "resolution_factor", "4"),
+                Edit("Renderer", "use_shader_jit", "true", verified = false),
+                Edit("Renderer", "async_shader_compilation", "true", verified = false),
+            ),
+            sep = "=",
+        ),
+        ConfigTarget(
+            "Flycast (Dreamcast)", listOf("com.flycast.emulator"),
+            listOf("$D/com.flycast.emulator/files/emu.cfg", "$D/com.flycast.emulator/files/data/emu.cfg"), null,
+            listOf(
+                // Dreamcast.ContentPath est documenté dans le wiki Flycast ; les trois autres clés ne sont pas recoupées.
+                Edit("config", "Dreamcast.ContentPath", "$ROMS/dreamcast"),
+                Edit("config", "pvr.rend", "4", verified = false),
+                Edit("config", "rend.Resolution", "1080", verified = false),
+                Edit("config", "rend.WideScreen", "yes", verified = false),
+            ),
+        ),
+        ConfigTarget(
+            "RetroArch", listOf("com.retroarch.aarch64", "com.retroarch"),
+            retroArchCfgCandidates, null,
+            listOf(
+                Edit(null, "video_driver", "\"vulkan\""),
+                Edit(null, "menu_driver", "\"ozone\""),
+                Edit(null, "video_hard_sync", "\"true\""),
+                Edit(null, "input_overlay_enable", "\"false\""),
+                Edit(null, "savestate_auto_save", "\"true\""),
+                Edit(null, "savestate_auto_load", "\"true\""),
+                Edit(null, "system_directory", "\"$BIOS\""),
+                Edit(null, "rgui_browser_directory", "\"$ROMS\"", verified = false),
+                Edit(null, "video_fullscreen", "\"true\"", verified = false),
+            ),
+        ),
+        ConfigTarget(
+            "Eden (Switch)", listOf("dev.eden.eden_emulator"),
+            listOf("$D/dev.eden.eden_emulator/files/config/qt-config.ini"), null,
+            listOf(
+                // Valeurs documentées dans default_ini de yuzu : backend 0=OpenGL 1=Vulkan ; resolution_setup 2 = 1x.
+                Edit("Renderer", "backend", "1", verified = false, qtDefaultPair = true),
+                Edit("Renderer", "resolution_setup", "2", verified = false, qtDefaultPair = true),
+                Edit("Renderer", "use_asynchronous_shaders", "true", verified = false, qtDefaultPair = true),
+                Edit("Renderer", "use_fast_gpu_time", "true", verified = false, qtDefaultPair = true),
+                Edit("UI", "Paths\\gamedirs\\size", "1", verified = false),
+                Edit("UI", "Paths\\gamedirs\\1\\path", "$ROMS/switch", verified = false),
+                Edit("UI", "Paths\\gamedirs\\1\\deep_scan", "true", verified = false),
+            ),
+            sep = "=",
+        ),
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Injection
+// ---------------------------------------------------------------------------------------------
+
+data class InjectLine(val target: String, val ok: Boolean, val message: String)
+
+class ConfigInjector(private val shell: PrivilegedShell, private val workDir: File) {
+
+    private suspend fun exists(path: String) = shell.exec("[ -f ${Cmd.quote(path)} ] && echo Y").output.contains("Y")
+    private suspend fun readRemote(path: String) = shell.exec("cat ${Cmd.quote(path)}").output
+
+    private suspend fun writeRemote(path: String, text: String): Boolean {
+        val tmp = File(workDir, "inject.tmp").also { it.parentFile?.mkdirs(); it.writeText(text) }
+        val dir = path.substringBeforeLast('/')
+        shell.exec("mkdir -p ${Cmd.quote(dir)}")
+        return shell.exec("cat > ${Cmd.quote(path)}", stdin = tmp).ok
+    }
+
+    /**
+     * @param isInstalled  l'émulateur doit être installé, sinon on ne touche à rien.
+     * @param applyUnverified  applique aussi les clés non recoupées.
+     * @param dryRun  ne modifie rien, ne fait que décrire.
+     */
+    suspend fun applyProfile(
+        profile: List<ConfigTarget>,
+        isInstalled: (String) -> Boolean,
+        applyUnverified: Boolean,
+        dryRun: Boolean,
+        launchOnce: suspend (String) -> Unit = {},
+    ): List<InjectLine> {
+        val out = mutableListOf<InjectLine>()
+        for (t in profile) {
+            val pkg = t.packages.firstOrNull(isInstalled)
+            if (pkg == null) { out += InjectLine(t.name, true, "non installé, ignoré"); continue }
+
+            var found: String? = t.candidates.firstOrNull { exists(it) }
+            if (found == null && !dryRun) {
+                launchOnce(pkg) // démarre brièvement l'appli pour qu'elle crée ses dossiers
+                found = t.candidates.firstOrNull { exists(it) }
+            }
+            val target: String
+            val text: String
+            if (found != null) {
+                target = found; text = readRemote(found)
+            } else {
+                val create = t.createAt
+                if (create == null) {
+                    out += InjectLine(t.name, false, "fichier de config introuvable : lance l'émulateur une fois, puis relance l'auto-setup")
+                    continue
+                }
+                target = create; text = ""
+            }
+
+            val lines = IniEditor.parse(text)
+            val applied = mutableListOf<String>()
+            val unverifiedApplied = mutableListOf<String>()
+            val skipped = mutableListOf<String>()
+            var changed = false
+            for (e in t.edits) {
+                if (!e.verified && !applyUnverified) { skipped += e.key; continue }
+                var r = IniEditor.set(lines, e.section, e.key, e.value, t.sep)
+                if (e.qtDefaultPair) {
+                    val r2 = IniEditor.set(lines, e.section, e.key + "\\default", "false", t.sep)
+                    if (r2 != IniEditor.Result.SAME && r == IniEditor.Result.SAME) r = r2
+                }
+                if (r != IniEditor.Result.SAME) {
+                    changed = true; applied += e.key
+                    if (!e.verified) unverifiedApplied += e.key
+                }
+            }
+            val note = buildString {
+                append(if (applied.isEmpty()) "déjà à jour" else "modifié : ${applied.joinToString()}")
+                if (unverifiedApplied.isNotEmpty()) append(" · clés non recoupées appliquées : ${unverifiedApplied.joinToString()}")
+                if (skipped.isNotEmpty()) append(" · non appliqué : ${skipped.joinToString()}")
+            }
+            if (!changed || dryRun) { out += InjectLine(t.name, true, (if (dryRun && changed) "(test) " else "") + note); continue }
+
+            // Sauvegarde .bak, une seule fois : on ne remplace jamais l'original par une version déjà modifiée.
+            val bak = "$target.bak"
+            if (text.isNotEmpty() && !exists(bak) && !shell.exec("cp ${Cmd.quote(target)} ${Cmd.quote(bak)}").ok) {
+                out += InjectLine(t.name, false, "sauvegarde .bak impossible, fichier non modifié"); continue
+            }
+            val ok = writeRemote(target, lines.joinToString("\n"))
+            out += InjectLine(t.name, ok, if (ok) note else "écriture refusée")
+        }
+        return out
+    }
+
+    /** Remet chaque fichier modifié à son état d'origine à partir du .bak (le .bak est conservé). */
+    suspend fun restoreBackups(profile: List<ConfigTarget>): List<InjectLine> {
+        val out = mutableListOf<InjectLine>()
+        for (t in profile) {
+            var any = false
+            for (c in t.candidates) {
+                val bak = "$c.bak"
+                if (!exists(bak)) continue
+                any = true
+                val r = shell.exec("cp ${Cmd.quote(bak)} ${Cmd.quote(c)}")
+                out += InjectLine(t.name, r.ok, if (r.ok) "restauré depuis $bak" else "restauration refusée")
+            }
+            if (!any) out += InjectLine(t.name, true, "aucune sauvegarde .bak")
+        }
+        return out
+    }
+}
