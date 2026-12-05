@@ -41,20 +41,26 @@ class ShizukuApkInstaller(private val shell: PrivilegedShell) : ApkInstaller {
 class FallbackApkInstaller(
     private val primary: ApkInstaller,
     private val fallback: ApkInstaller,
-    private val onFallback: suspend (String) -> Unit,
+    /**
+     * Appelée quand le système bloque l'installation silencieuse. Renvoie true pour réessayer en silencieux
+     * (l'utilisateur vient d'activer les options développeur), false pour passer aux confirmations Android.
+     */
+    private val onRestricted: suspend (String) -> Boolean,
+    /** Appelée avant chaque installation avec confirmation (n-ième, nom du fichier). */
+    private val onManual: suspend (File) -> Unit = {},
 ) : ApkInstaller {
     private var useFallback = false
     override suspend fun install(apk: File): InstallResult {
-        if (!useFallback) {
+        while (!useFallback) {
             val r = primary.install(apk)
             if (r !is InstallResult.Failure || !isUserRestricted(r.message)) return r
-            useFallback = true
-            onFallback(
+            val retry = onRestricted(
                 "Installation silencieuse bloquée par le système (INSTALL_FAILED_USER_RESTRICTED). " +
-                    "Sur Xiaomi / POCO / Redmi : Options développeur → active « Installer via USB » et « Débogage USB (paramètres de sécurité) ». " +
-                    "En attendant, Android va te demander de confirmer chaque installation.",
+                    "Sur Xiaomi / POCO / Redmi : Options développeur → active « Installer via USB » et « Débogage USB (paramètres de sécurité) ».",
             )
+            if (!retry) useFallback = true
         }
+        onManual(apk)
         return fallback.install(apk)
     }
 
@@ -283,6 +289,8 @@ class FullAutoSetupManager(
                         shell.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
                         delay(4000)
                         shell.exec("am force-stop $pkg")
+                        // on ramène Odin Setup devant, sinon l'émulateur reste affiché
+                        shell.exec("monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1")
                     }
                 },
             )

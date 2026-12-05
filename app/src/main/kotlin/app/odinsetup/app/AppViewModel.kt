@@ -41,7 +41,9 @@ import app.odinsetup.catalog.CatalogRepository
 import app.odinsetup.catalog.Http
 import app.odinsetup.catalog.ReleaseResolver
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,6 +78,8 @@ data class AppUi(
     val shizukuDownload: Float? = null,
     val dryRun: Boolean = false,
     val running: Boolean = false,
+    /** Non null : l'installation silencieuse est bloquée, on attend le choix de l'utilisateur. */
+    val installBlocked: String? = null,
     val stepTitle: String = "",
     val progress: Float = 0f,
     val currentItem: String? = null,
@@ -439,6 +443,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun runAutoSetup() {
         if (job?.isActive == true || !requireReady()) return
         val s = _ui.value
+        manualCount = 0
         _ui.update { it.copy(running = true, setupDone = false, log = emptyList(), progress = 0f, stepTitle = "Préparation…", message = null, step = WizardSteps.RUN, stepStates = emptyMap(), currentStep = 0, currentItem = null, itemProgress = null) }
         job = viewModelScope.launch {
             try {
@@ -455,7 +460,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     installer = FallbackApkInstaller(
                         ShizukuApkInstaller(shizuku),
                         object : ApkInstaller { override suspend fun install(apk: File): InstallResult = SessionInstaller(ctx).install(apk) },
-                    ) { msg -> _ui.update { it.copy(log = it.log + LogLine("⚠ $msg", true)) } },
+                        onRestricted = { msg ->
+                            val d = CompletableDeferred<Boolean>()
+                            restrictedAnswer = d
+                            _ui.update { it.copy(log = it.log + LogLine("⚠ $msg", true), installBlocked = msg, currentItem = "En attente de ton choix…", itemProgress = null) }
+                            try { d.await() } finally { restrictedAnswer = null; _ui.update { it.copy(installBlocked = null) } }
+                        },
+                        onManual = { apk ->
+                            manualCount++
+                            if (manualCount > 1) delay(1500) // laisse l'écran de l'installateur se refermer avant la fenêtre suivante
+                            _ui.update { it.copy(currentItem = "Confirme dans la fenêtre Android : ${apk.nameWithoutExtension} (une seule à la fois)", itemProgress = null) }
+                        },
+                    ),
                     pm = ctx.packageManager,
                     injector = ConfigInjector(shizuku, work, journal),
                     coreInstaller = RetroArchCoreInstaller(shizuku, downloader, work, journal),
@@ -493,6 +509,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    private var restrictedAnswer: CompletableDeferred<Boolean>? = null
+    private var manualCount = 0
+
+    /** Réponse à « installation silencieuse bloquée » : true = réessayer en silencieux, false = confirmer à la main. */
+    fun answerInstallBlocked(retrySilent: Boolean) { restrictedAnswer?.complete(retrySilent) }
 
     fun cancelAutoSetup() { job?.cancel() }
 

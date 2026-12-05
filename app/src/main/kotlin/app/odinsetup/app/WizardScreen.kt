@@ -466,6 +466,26 @@ private fun SummaryStep(vm: AppViewModel, ui: AppUi) {
 private fun RunStep(vm: AppViewModel, ui: AppUi) {
     val ctx = LocalContext.current
     var showLog by remember { mutableStateOf(false) }
+    if (ui.installBlocked != null) AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Installation silencieuse bloquée") },
+        text = {
+            Text(
+                "Ton téléphone (HyperOS / MIUI) refuse les installations sans confirmation. Pour que tout s'installe seul :\n\n" +
+                    "1. Ouvre les Options développeur\n2. Active « Installer via USB »\n3. Active « Débogage USB (paramètres de sécurité) »\n4. Reviens ici et touche « Réessayer ».\n\n" +
+                    "Sinon, « Confirmer à la main » : Android te demandera chaque appli, une seule fenêtre à la fois.",
+            )
+        },
+        confirmButton = { TextButton({ vm.answerInstallBlocked(true) }) { Text("Réessayer en silencieux") } },
+        dismissButton = {
+            Row {
+                TextButton({
+                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }) { Text("Options dév.") }
+                TextButton({ vm.answerInstallBlocked(false) }) { Text("Confirmer à la main") }
+            }
+        },
+    )
     val pct = (ui.progress * 100).toInt()
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
