@@ -320,7 +320,7 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
             } else {
                 val create = t.createAt
                 if (create == null) {
-                    out += InjectLine(t.name, false, "fichier de config introuvable : lance l'émulateur une fois, puis relance l'auto-setup")
+                    out += InjectLine(t.name, true, "config pas encore créée par l'émulateur : ouvre-le une fois, choisis ses dossiers, puis appuie sur « Réappliquer les réglages »")
                     continue
                 }
                 target = create; text = ""

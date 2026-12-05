@@ -305,16 +305,6 @@ class FullAutoSetupManager(
                 if (o.retroArchSharedCoresDir) listOf(ConfigProfiles.retroArchPublicCores) else emptyList()
             val lines = injector.applyProfile(
                 profile, { isInstalled(it) }, o.applyUnverifiedKeys, o.dryRun,
-                launchOnce = { pkg ->
-                    if (Cmd.validPackage(pkg)) {
-                        report(6, 0.5f, "Premier lancement de $pkg (création de ses dossiers)", null)
-                        shell.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
-                        delay(4000)
-                        shell.exec("am force-stop $pkg")
-                        // on ramène Odin Setup devant, sinon l'émulateur reste affiché
-                        shell.exec("monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1")
-                    }
-                },
             )
             lines.forEach { log("${it.target} : ${it.message}", !it.ok) }
             lines.all { it.ok }
