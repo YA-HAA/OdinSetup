@@ -94,7 +94,9 @@ private fun DeviceCard(ui: AppUi, onClick: () -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(p?.title ?: "Appareil inconnu", style = MaterialTheme.typography.titleMedium)
             Text(p?.subtitle.orEmpty(), style = MaterialTheme.typography.bodySmall)
-            Text("${ui.info.manufacturer} ${ui.info.model} · SoC ${ui.info.soc}", style = MaterialTheme.typography.bodySmall)
+            Text(ui.info.displayName, style = MaterialTheme.typography.bodyMedium)
+            Text(ui.info.socLabel, style = MaterialTheme.typography.bodySmall)
+            if (ui.info.marketName.isNotBlank()) Text("Modèle : ${ui.info.manufacturer} ${ui.info.model}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A8A94))
             Text(
                 if (ui.gamepadConnected) "Manette : ${ui.controllers.first()}" else "Manette : aucune détectée",
                 style = MaterialTheme.typography.bodySmall,
