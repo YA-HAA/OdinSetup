@@ -277,7 +277,7 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
         val inApp = ConfigDiscovery.pick(r.output.lines(), t)
         if (inApp != null || !t.wideSearch) return inApp
         // Dossier choisi par l'utilisateur : on regarde dans le stockage partagé (sans Android/), 5 niveaux au plus.
-        val wide = shell.exec("find /sdcard -maxdepth 5 -path /sdcard/Android -prune -o -type f \\( $nameExpr \\) -print 2>/dev/null")
+        val wide = shell.exec("find /storage/emulated/0 -maxdepth 5 -path /storage/emulated/0/Android -prune -o -type f \\( $nameExpr \\) -print 2>/dev/null")
         return ConfigDiscovery.pick(wide.output.lines(), t)
     }
 
