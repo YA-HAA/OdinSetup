@@ -8,6 +8,7 @@ import app.odinsetup.autosetup.ConfigInjector
 import app.odinsetup.autosetup.ConfirmButton
 import app.odinsetup.autosetup.FullAutoSetupManager
 import app.odinsetup.autosetup.MenuTheme
+import app.odinsetup.autosetup.RetroUpscale
 import app.odinsetup.autosetup.ProfileBuilder
 import app.odinsetup.autosetup.RetroArchCoreInstaller
 import app.odinsetup.autosetup.RomOrganizer
@@ -62,6 +63,8 @@ data class AppUi(
     val confirm: ConfirmButton = ConfirmButton.SOUTH,
     val shader: ShaderChoice = ShaderChoice.NONE,
     val menuTheme: MenuTheme = MenuTheme.OZONE,
+    val retroUpscale: RetroUpscale = RetroUpscale.FHD,
+    val integerScale: Boolean = false,
     val allowDebloat: Boolean = false,
     val applyUnverified: Boolean = true,
     val sharedCoresDir: Boolean = false,
@@ -72,6 +75,11 @@ data class AppUi(
     val running: Boolean = false,
     val stepTitle: String = "",
     val progress: Float = 0f,
+    val currentItem: String? = null,
+    val itemProgress: Float? = null,
+    /** État de chaque étape d'installation : null = à venir, true = OK, false = erreur. */
+    val stepStates: Map<Int, Boolean> = emptyMap(),
+    val currentStep: Int = 0,
     val log: List<LogLine> = emptyList(),
     // --- Assistant ---
     val step: Int = 0,
@@ -104,7 +112,7 @@ data class AppUi(
     val touchOverlays: Boolean get() = ControlsResolver.touchOverlays(controlMode, active, gamepadConnected)
     val upscale: UpscaleLevel get() = if (active?.upscale == "low") UpscaleLevel.LOW else UpscaleLevel.HIGH
     val choices: SetupChoices
-        get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme)
+        get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme, retroUpscale, integerScale)
     val romsRoot: String get() = romsRootOverride ?: "$storageBase/ROMs"
     val biosRoot: String get() = "$storageBase/BIOS"
 }
@@ -155,7 +163,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 s.copy(
                     profiles = profiles, detected = detected,
                     allowDebloat = prefs.allowDebloat ?: Reco.debloat(active),
-                    useTurnip = active?.useTurnip ?: true, boost = Reco.boost(active),
+                    useTurnip = active?.useTurnip ?: true, boost = Reco.boost(active), retroUpscale = Reco.retroUpscale(active).first,
                 )
             }
         }
@@ -238,6 +246,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun applyRecommendedEmus() = _ui.update { s -> s.copy(selectedEmus = s.emulators.filter { Reco.isRecommendedEmu(it.id, s.active) }.map { it.id }.toSet()) }
     fun applyRecommendedGame() {
         setAspect(Reco.aspect.first); setConfirm(Reco.confirm.first); setShader(Reco.shader.first); setMenuTheme(Reco.theme.first)
+        setRetroUpscale(Reco.retroUpscale(_ui.value.active).first); setIntegerScale(false)
         setControlMode(ControlMode.AUTO)
     }
     fun applyRecommendedSystem() {
@@ -329,6 +338,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setAspect(v: AspectChoice) { prefs.aspect = v; _ui.update { it.copy(aspect = v) } }
     fun setConfirm(v: ConfirmButton) { prefs.confirm = v; _ui.update { it.copy(confirm = v) } }
     fun setShader(v: ShaderChoice) { prefs.shader = v; _ui.update { it.copy(shader = v) } }
+    fun setRetroUpscale(v: RetroUpscale) = _ui.update { it.copy(retroUpscale = v) }
+    fun setIntegerScale(v: Boolean) = _ui.update { it.copy(integerScale = v) }
     fun setMenuTheme(v: MenuTheme) { prefs.menuTheme = v; _ui.update { it.copy(menuTheme = v) } }
     fun setDryRun(v: Boolean) = _ui.update { it.copy(dryRun = v) }
     fun setAllowDebloat(v: Boolean) { prefs.allowDebloat = v; _ui.update { it.copy(allowDebloat = v) } }
@@ -408,7 +419,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun runAutoSetup() {
         if (job?.isActive == true || !requireReady()) return
         val s = _ui.value
-        _ui.update { it.copy(running = true, setupDone = false, log = emptyList(), progress = 0f, stepTitle = "Préparation…", message = null, step = WizardSteps.RUN) }
+        _ui.update { it.copy(running = true, setupDone = false, log = emptyList(), progress = 0f, stepTitle = "Préparation…", message = null, step = WizardSteps.RUN, stepStates = emptyMap(), currentStep = 0, currentItem = null, itemProgress = null) }
         job = viewModelScope.launch {
             try {
                 val ctx = getApplication<Application>()
@@ -431,6 +442,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     turnip = TurnipFetcher(http, downloader, shizuku, journal),
                     packageNameOf = { ApkDownloader.packageNameOf(ctx.packageManager, it) },
                     journal = journal,
+                    onProgress = { p -> _ui.update { it.copy(progress = p.overall, currentItem = p.item, itemProgress = p.itemFraction) } },
                 )
                 val opts = SetupOptions(
                     dryRun = s.dryRun, applyUnverifiedKeys = s.applyUnverified, choices = s.choices,
@@ -443,7 +455,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 manager.run(opts).collect { ev ->
                     when (ev) {
-                        is SetupEvent.StepStarted -> _ui.update { it.copy(stepTitle = "Étape ${ev.index}/${ev.total} : ${ev.title}", log = it.log + LogLine("▶ ${ev.title}", false)) }
+                        is SetupEvent.StepStarted -> _ui.update { it.copy(currentStep = ev.index, stepTitle = ev.title, log = it.log + LogLine("▶ ${ev.title}", false)) }
+                        is SetupEvent.StepDone -> _ui.update { it.copy(stepStates = it.stepStates + (ev.index to ev.ok)) }
                         is SetupEvent.Log -> _ui.update { it.copy(log = it.log + LogLine(ev.text, ev.error)) }
                         is SetupEvent.Progress -> _ui.update { it.copy(progress = ev.fraction) }
                         is SetupEvent.Finished -> _ui.update { it.copy(message = "Terminé : ${ev.okSteps} étape(s) OK, ${ev.failedSteps} avec erreur(s).") }
@@ -454,7 +467,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 _ui.update { it.copy(log = it.log + LogLine("Erreur : ${e.message}", true)) }
             } finally {
-                _ui.update { it.copy(running = false, setupDone = true) }
+                _ui.update { it.copy(running = false, setupDone = true, currentItem = null, itemProgress = null) }
                 loadEmulators()
             }
         }

@@ -56,6 +56,18 @@ class EnginesTests {
         assertEquals("gbc", app.odinsetup.autosetup.RomOrganizer.folderKey("Gbc"))
     }
 
+    @Test fun n64UpscaleWritesCoreOptions() {
+        val t = ProfileBuilder.build(SetupChoices(retroUpscale = app.odinsetup.autosetup.RetroUpscale.FHD)).first { it.name.contains("N64") }
+        assertEquals("\"1440x1080\"", t.edits.first { it.key == "mupen64plus-43screensize" }.value)
+        assertTrue(t.createAt!!.endsWith("Mupen64Plus-Next/Mupen64Plus-Next.opt"))
+    }
+
+    @Test fun progressWeightsAddUp() {
+        assertEquals(1f, app.odinsetup.autosetup.FullAutoSetupManager.WEIGHTS.sum(), 0.001f)
+        assertEquals(1f, app.odinsetup.autosetup.FullAutoSetupManager.overall(6, 1f), 0.001f)
+        assertEquals(0.03f, app.odinsetup.autosetup.FullAutoSetupManager.overall(2, 0f), 0.001f)
+    }
+
     @Test fun edenEditsCarryDefaultPairs() {
         val eden = ConfigProfiles.odin2Portal.first { it.name.startsWith("Eden") }
         assertTrue(eden.edits.filter { it.section == "Renderer" }.all { it.qtDefaultPair })

@@ -63,11 +63,14 @@ class FallbackApkInstaller(
     }
 }
 
+data class SetupProgress(val overall: Float, val item: String?, val itemFraction: Float?)
+
 sealed interface SetupEvent {
     data class StepStarted(val index: Int, val total: Int, val title: String) : SetupEvent
     data class Log(val text: String, val error: Boolean = false) : SetupEvent
     /** 0..1 pour l'ensemble de l'auto-setup. */
     data class Progress(val fraction: Float) : SetupEvent
+    data class StepDone(val index: Int, val ok: Boolean) : SetupEvent
     data class Finished(val okSteps: Int, val failedSteps: Int) : SetupEvent
 }
 
@@ -106,7 +109,26 @@ class FullAutoSetupManager(
     private val turnip: TurnipFetcher,
     private val packageNameOf: (File) -> String?,
     private val journal: SetupJournal? = null,
+    /** Progression fine (téléchargements) : appelée souvent, hors du flux d'événements. */
+    private val onProgress: (SetupProgress) -> Unit = {},
 ) {
+    companion object {
+        /** Poids de chaque étape dans le pourcentage global. */
+        val WEIGHTS = floatArrayOf(0.03f, 0.42f, 0.15f, 0.15f, 0.10f, 0.15f)
+        val TITLES = listOf(
+            "Réglages système", "Téléchargement des émulateurs", "Installation des émulateurs",
+            "Cœurs RetroArch", "Pilotes GPU Turnip", "Configurations",
+        )
+
+        fun overall(step: Int, within: Float): Float {
+            var base = 0f
+            for (i in 0 until step - 1) base += WEIGHTS[i]
+            return (base + WEIGHTS[step - 1] * within.coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        }
+    }
+
+    private fun report(step: Int, within: Float, item: String?, itemFraction: Float?) =
+        onProgress(SetupProgress(overall(step, within), item, itemFraction))
     private fun installedVersion(entry: CatalogEntry): String? = entry.packageCandidates.firstNotNullOfOrNull { p ->
         runCatching { @Suppress("DEPRECATION") pm.getPackageInfo(p, 0).versionName }.getOrNull()
     }
@@ -115,47 +137,17 @@ class FullAutoSetupManager(
 
     private suspend fun FlowCollector<SetupEvent>.log(text: String, error: Boolean = false) = emit(SetupEvent.Log(text, error))
 
-    /** @return true si l'app est à jour ou installée à la fin. */
-    private suspend fun FlowCollector<SetupEvent>.installEntry(entry: CatalogEntry, o: SetupOptions): Boolean {
-        try {
-            val rel = resolver.resolve(entry)
-            val local = installedVersion(entry)
-            if (local != null && Versions.state(local, rel.version) == UpdateState.UP_TO_DATE) {
-                log("${entry.name} : déjà à jour ($local)"); return true
-            }
-            if (o.dryRun) { log("(test) ${entry.name} : installerait ${rel.version}"); return true }
-            log("${entry.name} : téléchargement ${rel.version}…")
-            val apk = downloader.download(rel.asset, "${entry.id}-${rel.version}.apk") { }
-            val pkg = packageNameOf(apk)
-            if (pkg == null || pkg !in entry.packageCandidates) {
-                apk.delete(); log("${entry.name} : APK refusé (paquet inattendu : $pkg)", true); return false
-            }
-            val result = installer.install(apk)
-            apk.delete()
-            return when (result) {
-                InstallResult.Success -> {
-                    if (local == null) journal?.addPackage(pkg)
-                    log("${entry.name} : installé"); true
-                }
-                InstallResult.Cancelled -> { log("${entry.name} : annulé", true); false }
-                is InstallResult.Failure -> { log("${entry.name} : ${result.message}", true); false }
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            log("${entry.name} : ${e.message}", true)
-            return false
-        }
-    }
+    private data class Pending(val entry: CatalogEntry, val apk: File, val pkg: String, val wasInstalled: Boolean, val version: String)
 
     fun run(o: SetupOptions): Flow<SetupEvent> = flow {
-        val total = 4
+        val total = TITLES.size
         var ok = 0
         var failed = 0
         val collector = this
 
-        suspend fun step(i: Int, title: String, body: suspend FlowCollector<SetupEvent>.() -> Boolean) {
-            emit(SetupEvent.StepStarted(i, total, title))
+        suspend fun step(i: Int, body: suspend FlowCollector<SetupEvent>.() -> Boolean) {
+            emit(SetupEvent.StepStarted(i, total, TITLES[i - 1]))
+            report(i, 0f, null, null)
             val good = try {
                 collector.body()
             } catch (e: CancellationException) {
@@ -164,73 +156,127 @@ class FullAutoSetupManager(
                 emit(SetupEvent.Log("Erreur : ${e.message}", true)); false
             }
             if (good) ok++ else failed++
-            emit(SetupEvent.Progress(i / total.toFloat()))
+            emit(SetupEvent.StepDone(i, good))
+            report(i, 1f, null, null)
+            emit(SetupEvent.Progress(overall(i, 1f)))
         }
 
         // 1 — Système
-        step(1, "Réglages système (Booster)") {
+        step(1) {
             if (o.dryRun) { log("(test) aucun réglage système modifié"); return@step true }
             val pkgs = catalog.filter { it.group != ConsoleGroup.TOOLS }
                 .flatMap { it.packageCandidates }.filter { isInstalled(it) }.filter { Cmd.validPackage(it) }
             val res = booster.applyBoost(pkgs, o.boost).toMutableList()
             if (o.allowDebloat) {
                 for (item in DebloatCatalog.items) if (isInstalled(item.pkg)) res += booster.disable(item.pkg)
-            } else {
-                log("Debloat désactivé (allow_debloat = false) : aucun paquet gelé.")
             }
             res.forEach { log((if (it.ok) "OK  " else "ÉCHEC  ") + it.label + (if (it.detail.isNotBlank() && !it.ok) " : ${it.detail}" else ""), !it.ok) }
             res.none { !it.ok }
         }
 
-        // 2 — Émulateurs + cœurs RetroArch
-        step(2, "Émulateurs et cœurs RetroArch") {
+        // 2 — Tout télécharger d'abord (les installations s'enchaînent ensuite sans attente)
+        val pending = mutableListOf<Pending>()
+        step(2) {
             var all = true
-            for (id in o.installPackages) {
+            val ids = o.installPackages
+            ids.forEachIndexed { idx, id ->
                 val entry = catalog.firstOrNull { it.id == id && it.installable }
-                if (entry == null) { log("$id : absent du catalogue", true); all = false; continue }
-                if (!installEntry(entry, o)) all = false
-            }
-            val raInstalled = isInstalled("com.retroarch.aarch64") || isInstalled("com.retroarch")
-            if (o.installRetroArchCores) {
-                when {
-                    o.dryRun -> log("(test) téléchargerait ${RetroArchCoreInstaller.cores.size} cœurs + info.zip")
-                    !raInstalled -> { log("RetroArch non installé : cœurs ignorés", true); all = false }
-                    else -> {
-                        val root = ConfigProfiles.RETROARCH_DIR
-                        val n = coreInstaller.installCores(root) { t, e -> log(t, e) }
-                        coreInstaller.installInfo(root) { t, e -> log(t, e) }
-                        if (o.choices.shader != ShaderChoice.NONE) coreInstaller.installShaders(root) { t, e -> log(t, e) }
-                        log("$n/${RetroArchCoreInstaller.cores.size} cœurs copiés dans $root/cores")
-                        if (n == 0) all = false
+                if (entry == null) { log("$id : absent du catalogue", true); all = false; return@forEachIndexed }
+                try {
+                    report(2, idx / ids.size.toFloat(), "${entry.name} : recherche de la version", null)
+                    val rel = resolver.resolve(entry)
+                    val local = installedVersion(entry)
+                    if (local != null && Versions.state(local, rel.version) == UpdateState.UP_TO_DATE) {
+                        log("${entry.name} : déjà à jour ($local)"); return@forEachIndexed
                     }
+                    if (o.dryRun) { log("(test) ${entry.name} : téléchargerait ${rel.version}"); return@forEachIndexed }
+                    val apk = downloader.download(rel.asset, "${entry.id}-${rel.version}.apk") { f ->
+                        report(2, (idx + f) / ids.size, "${entry.name} ${rel.version}", f)
+                    }
+                    val pkg = packageNameOf(apk)
+                    if (pkg == null || pkg !in entry.packageCandidates) {
+                        apk.delete(); log("${entry.name} : APK refusé (paquet inattendu : $pkg)", true); all = false; return@forEachIndexed
+                    }
+                    pending += Pending(entry, apk, pkg, local != null, rel.version)
+                    log("${entry.name} ${rel.version} : téléchargé")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    log("${entry.name} : ${e.message}", true); all = false
                 }
             }
+            if (!o.dryRun) log("${pending.size} appli(s) prête(s) à installer.")
             all
         }
 
-        // 3 — Pilotes Turnip
-        step(3, "Pilotes GPU Turnip") {
-            if (!o.useTurnip) { log("Profil sans Turnip : pilote Vulkan du système conservé."); return@step true }
+        // 3 — Installation
+        step(3) {
+            var all = true
+            pending.forEachIndexed { idx, p ->
+                report(3, idx / pending.size.toFloat(), "Installation de ${p.entry.name}", null)
+                val result = installer.install(p.apk)
+                p.apk.delete()
+                when (result) {
+                    InstallResult.Success -> {
+                        if (!p.wasInstalled) journal?.addPackage(p.pkg)
+                        log("${p.entry.name} ${p.version} : installé")
+                    }
+                    InstallResult.Cancelled -> { log("${p.entry.name} : annulé", true); all = false }
+                    is InstallResult.Failure -> { log("${p.entry.name} : ${result.message}", true); all = false }
+                }
+            }
+            if (pending.isEmpty()) log("Rien à installer.")
+            all
+        }
+
+        // 4 — Cœurs RetroArch
+        step(4) {
+            val raInstalled = isInstalled("com.retroarch.aarch64") || isInstalled("com.retroarch")
+            when {
+                !o.installRetroArchCores -> { log("Non demandé."); true }
+                o.dryRun -> { log("(test) téléchargerait ${RetroArchCoreInstaller.cores.size} cœurs + info.zip"); true }
+                !raInstalled -> { log("RetroArch non installé : cœurs ignorés", true); false }
+                else -> {
+                    val root = ConfigProfiles.RETROARCH_DIR
+                    val n = coreInstaller.installCores(root, { t, e -> log(t, e) }) { i, count, name, f ->
+                        report(4, (i + (f ?: 0f)) / (count + 1), "Cœur $name", f)
+                    }
+                    report(4, 0.9f, "info.zip", null)
+                    coreInstaller.installInfo(root) { t, e -> log(t, e) }
+                    if (o.choices.shader != ShaderChoice.NONE) coreInstaller.installShaders(root) { t, e -> log(t, e) }
+                    log("$n/${RetroArchCoreInstaller.cores.size} cœurs copiés dans $root/cores")
+                    n > 0
+                }
+            }
+        }
+
+        // 5 — Pilotes Turnip
+        step(5) {
+            if (!o.useTurnip) { log("Non demandé : pilote Vulkan du système conservé."); return@step true }
             val rx = runCatching { Regex(o.turnipNameRegex) }.getOrElse { Regex(".*") }
             val found = turnip.discover(o.turnipRepo, rx, limit = 5)
             if (found.isEmpty()) {
-                log("Aucun .zip de pilote trouvé dans ${o.turnipRepo} (releases ni racine du dépôt). Renseigne un autre dépôt ou un filtre dans Réglages.", true)
+                log("Aucun .zip de pilote trouvé dans ${o.turnipRepo}. Renseigne un autre dépôt ou un filtre dans Outils → Réglages.", true)
                 return@step false
             }
             found.forEachIndexed { i, c -> log((if (i == 0) "Recommandé : " else "Alternative : ") + c.name) }
             if (o.dryRun) { log("(test) téléchargerait ${found.size} pilote(s) vers ${TurnipFetcher.DEST_DIR}"); return@step true }
-            val n = turnip.downloadAll(found) { t, e -> log(t, e) }
-            log("Les pilotes sont à importer depuis les réglages GPU de l'émulateur (Dolphin, Eden, Vita3K…).")
+            val n = turnip.downloadAll(found, { t, e -> log(t, e) }) { i, count, name, f ->
+                report(5, (i + (f ?: 0f)) / count, name, f)
+            }
+            log("Les pilotes sont à choisir dans les réglages GPU de l'émulateur (Dolphin, Eden, Vita3K…).")
             n > 0
         }
 
-        // 4 — Configurations
-        step(4, "Configurations (sauvegarde .bak)") {
-            val profile = ProfileBuilder.build(o.choices, romsRoot = o.romsRoot, biosRoot = o.biosRoot, folderNames = o.folderNames) + if (o.retroArchSharedCoresDir) listOf(ConfigProfiles.retroArchPublicCores) else emptyList()
+        // 6 — Configurations
+        step(6) {
+            val profile = ProfileBuilder.build(o.choices, romsRoot = o.romsRoot, biosRoot = o.biosRoot, folderNames = o.folderNames) +
+                if (o.retroArchSharedCoresDir) listOf(ConfigProfiles.retroArchPublicCores) else emptyList()
             val lines = injector.applyProfile(
                 profile, { isInstalled(it) }, o.applyUnverifiedKeys, o.dryRun,
                 launchOnce = { pkg ->
                     if (Cmd.validPackage(pkg)) {
+                        report(6, 0.5f, "Premier lancement de $pkg (création de ses dossiers)", null)
                         shell.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
                         delay(4000)
                         shell.exec("am force-stop $pkg")
