@@ -868,7 +868,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val latest = tag.removePrefix("build-").toLongOrNull() ?: return@withContext "Release inattendue : $tag"
                     @Suppress("DEPRECATION")
                     val mine = ctx.packageManager.getPackageInfo(ctx.packageName, 0).let { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(it) }
-                    if (latest <= mine) return@withContext "Déjà à jour (0.1.$mine)."
+                    val notes = (o["body"] as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty().trim().take(1500)
+                    if (latest <= mine) return@withContext "Déjà à jour (0.1.$mine).\n$notes"
                     val asset = (o["assets"] as? kotlinx.serialization.json.JsonArray)?.map { it as kotlinx.serialization.json.JsonObject }
                         ?.firstOrNull { (it["name"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.endsWith(".apk") == true }
                         ?: return@withContext "Aucun APK dans la release $tag."
@@ -892,7 +893,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(selfUpdateMsg = "Installation de 0.1.$latest : l'appli va se fermer et se rouvrir seule.", selfUpdateProgress = null) }
                     // Détaché : l'installation tue notre propre processus, la suite doit continuer sans nous.
                     shizuku.exec("nohup sh -c 'sleep 1; pm install -r $tmp; rm -f $tmp; monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1' >/dev/null 2>&1 &")
-                    "Installation de 0.1.$latest lancée : l'appli va se fermer et se rouvrir seule. Si rien ne se passe, active « Installer via USB » dans les options développeur."
+                    "Installation de 0.1.$latest lancée : l'appli va se fermer et se rouvrir seule. Si rien ne se passe, active « Installer via USB » dans les options développeur.\n$notes"
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { "Mise à jour impossible : ${e.message}" }
             _ui.update { it.copy(selfUpdateRunning = false, selfUpdateProgress = null, selfUpdateMsg = msg) }
