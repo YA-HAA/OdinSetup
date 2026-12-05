@@ -54,6 +54,7 @@ object WizardSteps {
     const val SUMMARY = 5
     const val RUN = 6
     const val ROMS = 7
-    const val LAST = ROMS
-    val titles = listOf("Appareil", "Émulateurs", "Stockage", "Jeu", "Système", "Récapitulatif", "Installation", "Mes ROMs")
+    const val DONE = 8
+    const val LAST = DONE
+    val titles = listOf("Appareil", "Émulateurs", "Stockage", "Jeu", "Système", "Récapitulatif", "Installation", "Mes ROMs", "Terminé")
 }

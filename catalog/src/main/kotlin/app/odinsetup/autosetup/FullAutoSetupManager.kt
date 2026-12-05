@@ -105,6 +105,7 @@ class FullAutoSetupManager(
     private val coreInstaller: RetroArchCoreInstaller,
     private val turnip: TurnipFetcher,
     private val packageNameOf: (File) -> String?,
+    private val journal: SetupJournal? = null,
 ) {
     private fun installedVersion(entry: CatalogEntry): String? = entry.packageCandidates.firstNotNullOfOrNull { p ->
         runCatching { @Suppress("DEPRECATION") pm.getPackageInfo(p, 0).versionName }.getOrNull()
@@ -132,7 +133,10 @@ class FullAutoSetupManager(
             val result = installer.install(apk)
             apk.delete()
             return when (result) {
-                InstallResult.Success -> { log("${entry.name} : installé"); true }
+                InstallResult.Success -> {
+                    if (local == null) journal?.addPackage(pkg)
+                    log("${entry.name} : installé"); true
+                }
                 InstallResult.Cancelled -> { log("${entry.name} : annulé", true); false }
                 is InstallResult.Failure -> { log("${entry.name} : ${result.message}", true); false }
             }

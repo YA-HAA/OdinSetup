@@ -59,6 +59,8 @@ fun BoosterScreen(vm: AppViewModel = viewModel()) {
                 Switch(frozen[d.pkg] == true, { on -> frozen[d.pkg] = on; vm.setDebloat(d.pkg, on) }, enabled = ready && ui.allowDebloat)
             }
         }
+        item { androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp)) }
+        item { ResetCard(vm, ui) }
         items(ui.boosterLines) { l -> Text(l.text, color = if (l.error) Color(0xFFFF6B6B) else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall) }
     }
 }
