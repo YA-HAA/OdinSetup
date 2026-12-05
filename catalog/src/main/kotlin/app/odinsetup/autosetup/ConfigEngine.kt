@@ -215,12 +215,65 @@ object ConfigProfiles {
 // Injection
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Retrouve le fichier de config d'un émulateur quand son chemin habituel a changé (nouvelle version, autre dossier).
+ * On cherche le même nom de fichier dans les dossiers propres à l'émulateur, puis on garde le plus plausible.
+ */
+object ConfigDiscovery {
+    private const val SDCARD = "/sdcard"
+
+    fun fileNames(t: ConfigTarget): List<String> =
+        (t.candidates + listOfNotNull(t.createAt)).map { it.substringAfterLast('/') }.filter { Cmd.validValue(it) }.distinct()
+
+    /** Dossiers où chercher : données et média de l'appli, plus les dossiers racine que ses chemins habituels utilisent (PSP, Azahar…). */
+    fun searchRoots(t: ConfigTarget, pkgs: List<String>): List<String> {
+        val roots = linkedSetOf<String>()
+        for (p in pkgs.filter(Cmd::validPackage)) { roots += "$SDCARD/Android/data/$p"; roots += "$SDCARD/Android/media/$p" }
+        for (c in t.candidates + listOfNotNull(t.createAt)) {
+            val rest = c.removePrefix("/storage/emulated/0").removePrefix(SDCARD).trimStart('/')
+            val top = rest.substringBefore('/')
+            if (rest.contains('/') && top.isNotEmpty() && top != "Android" && Cmd.validValue(top)) roots += "$SDCARD/$top"
+        }
+        return roots.filter(Cmd::validPath)
+    }
+
+    /** Parmi les fichiers trouvés, préfère celui dont la fin de chemin ressemble à un chemin connu, puis le moins profond. */
+    fun pick(found: List<String>, t: ConfigTarget): String? {
+        val good = found.map { it.trim() }.filter { it.startsWith("/") && !it.endsWith(".bak") && !it.contains("/cache/") && Cmd.validPath(it) }
+        if (good.isEmpty()) return null
+        val tails = (t.candidates + listOfNotNull(t.createAt)).map { it.split('/').takeLast(2).joinToString("/") }
+        return good.minWithOrNull(compareBy({ g -> if (tails.any { g.endsWith(it) }) 0 else 1 }, { it.count { c -> c == '/' } }, { it.length }))
+    }
+
+    /** Valeur actuelle d'une clé dans un texte ini (null = absente). */
+    fun valueOf(text: String, section: String?, key: String): String? {
+        var cur: String? = null
+        val rx = Regex("^\\s*" + Regex.escape(key) + "\\s*=\\s*(.*)$")
+        for (line in text.lines()) {
+            val t = line.trim()
+            if (t.startsWith("[") && t.endsWith("]")) { cur = t.substring(1, t.length - 1); continue }
+            if (section == null || cur == section) rx.find(line)?.let { return it.groupValues[1].trim() }
+        }
+        return null
+    }
+}
+
 data class InjectLine(val target: String, val ok: Boolean, val message: String)
 
 class ConfigInjector(private val shell: PrivilegedShell, private val workDir: File, private val journal: SetupJournal? = null) {
 
     private suspend fun exists(path: String) = shell.exec("[ -f ${Cmd.quote(path)} ] && echo Y").output.contains("Y")
     private suspend fun readRemote(path: String) = shell.exec("cat ${Cmd.quote(path)}").output
+
+    /** Cherche le fichier de config de [t] dans les dossiers de l'émulateur ; null si introuvable. */
+    suspend fun discover(t: ConfigTarget): String? {
+        val roots = ConfigDiscovery.searchRoots(t, t.packages)
+        val names = ConfigDiscovery.fileNames(t)
+        if (roots.isEmpty() || names.isEmpty()) return null
+        val nameExpr = names.joinToString(" -o ") { "-name '$it'" } // noms déjà validés (lettres, chiffres, . _ -)
+        val r = shell.exec("find ${roots.joinToString(" ") { Cmd.quote(it) }} -maxdepth 7 -type f \\( $nameExpr \\) 2>/dev/null")
+        return ConfigDiscovery.pick(r.output.lines(), t)
+    }
 
     private suspend fun writeRemote(path: String, text: String): Boolean {
         val tmp = File(workDir, "inject.tmp").also { it.parentFile?.mkdirs(); it.writeText(text) }
@@ -247,10 +300,13 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
             if (pkg == null) { out += InjectLine(t.name, true, "non installé, ignoré"); continue }
 
             var found: String? = t.candidates.firstOrNull { exists(it) }
+            var auto = false
+            if (found == null) { found = discover(t); auto = found != null }
             // On ne lance l'appli que si on ne sait pas créer sa config nous-mêmes (sinon tous les émulateurs s'ouvriraient).
             if (found == null && !dryRun && t.createAt == null) {
                 launchOnce(pkg) // démarre brièvement l'appli pour qu'elle crée ses dossiers
-                found = t.candidates.firstOrNull { exists(it) }
+                found = t.candidates.firstOrNull { exists(it) } ?: discover(t)
+                auto = found != null && found !in t.candidates
             }
             val target: String
             val text: String
@@ -283,6 +339,7 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
                 }
             }
             val note = buildString {
+                if (auto) append("chemin détecté automatiquement : $target · ")
                 append(if (applied.isEmpty()) "déjà à jour" else "modifié : ${applied.joinToString()}")
                 if (unverifiedApplied.isNotEmpty()) append(" · clés non recoupées appliquées : ${unverifiedApplied.joinToString()}")
                 if (skipped.isNotEmpty()) append(" · non appliqué : ${skipped.joinToString()}")
