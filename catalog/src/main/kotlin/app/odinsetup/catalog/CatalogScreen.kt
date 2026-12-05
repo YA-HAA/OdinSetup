@@ -44,7 +44,6 @@ fun CatalogScreen(vm: CatalogViewModel = viewModel()) {
         topBar = { TopAppBar(title = { Text("Émulateurs") }) },
         bottomBar = {
             Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (s.installing && s.queueTotal > 0) Text("Installation ${s.queueIndex}/${s.queueTotal}", style = MaterialTheme.typography.titleSmall)
                 s.message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = vm::refreshCatalog, enabled = !s.refreshing) {

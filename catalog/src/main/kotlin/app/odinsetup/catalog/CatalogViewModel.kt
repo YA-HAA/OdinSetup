@@ -45,8 +45,6 @@ data class CatalogUiState(
     val selected: Set<String> = emptySet(),
     val refreshing: Boolean = false,
     val installing: Boolean = false,
-    val queueIndex: Int = 0,
-    val queueTotal: Int = 0,
     val origin: CatalogRepository.Origin? = null,
     val updatedAtMillis: Long? = null,
     val message: String? = null,
@@ -137,10 +135,10 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
         if (installJob?.isActive == true) return
         installJob = viewModelScope.launch {
             _state.update { it.copy(installing = true, message = null) }
-            val ids = _state.value.selected.toList()
+            // Une appli à la fois : on installe la première de la sélection, les autres restent cochées pour l'appui suivant.
+            val ids = _state.value.selected.toList().take(1)
             var ok = 0
-            for ((n, id) in ids.withIndex()) {
-                _state.update { it.copy(queueIndex = n + 1, queueTotal = ids.size) }
+            for (id in ids) {
                 val item = _state.value.items.firstOrNull { it.entry.id == id } ?: continue
                 try {
                     patch(id) { it.copy(step = "Recherche de la version…", error = null) }
@@ -166,7 +164,11 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                     patch(id) { it.copy(error = e.message, step = null, progress = null) }
                 }
             }
-            _state.update { it.copy(installing = false, selected = emptySet(), queueIndex = 0, queueTotal = 0, message = "$ok/${ids.size} installé(s).") }
+            _state.update { st ->
+                val left = st.selected - ids.toSet()
+                st.copy(installing = false, selected = left, message = (if (ok > 0) "Installé. " else "Non installé (voir l'erreur). ") +
+                    if (left.isEmpty()) "Terminé." else "${left.size} restante(s) : appuie sur Installer pour la suivante.")
+            }
         }
     }
 
@@ -175,7 +177,7 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
         val job = installJob ?: return
         job.cancel()
         _state.update { s ->
-            s.copy(installing = false, selected = emptySet(), queueIndex = 0, queueTotal = 0, message = "Installation arrêtée.",
+            s.copy(installing = false, message = "Installation arrêtée.",
                 items = s.items.map { it.copy(step = null, progress = null) })
         }
     }
