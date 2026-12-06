@@ -100,7 +100,7 @@ class RomOrganizer(
         /** Lignes « nombre|chemin/ » → clé console → nom du dossier, en préférant le dossier le plus rempli. */
         fun pickFolders(lines: List<String>): Map<String, String> =
             lines.mapNotNull { l ->
-                val n = l.substringBefore('|').trim().toIntOrNull()[ _-]?: return@mapNotNull null
+                val n = l.substringBefore('|').trim().toIntOrNull() ?: return@mapNotNull null
                 val name = l.substringAfter('|').trim().trimEnd('/').substringAfterLast('/')
                 if (name.isBlank() || name.startsWith(".")) null else folderKey(name)?.let { Triple(it, name, n) }
             }.sortedByDescending { it.third }.distinctBy { it.first }.associate { it.first to it.second }
