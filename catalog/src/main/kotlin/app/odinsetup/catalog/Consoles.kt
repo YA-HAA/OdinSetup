@@ -31,7 +31,6 @@ object ConsoleMap {
         "com.github.stenzek.duckstation" to ConsoleGroup.PS1,
         // PC
         "com.droiddeck.launcher" to ConsoleGroup.PC,
-        "extra.peanutsnative" to ConsoleGroup.SWITCH,      // Peanuts Native (jeux Switch en natif)
         "app.gamenative" to ConsoleGroup.PC,
         "gamehub.lite" to ConsoleGroup.PC,
         "xyz.aethersx2.android" to ConsoleGroup.PS2,       // NetherSX2
