@@ -31,7 +31,7 @@ object SharedAccess {
 
     /** Vrai si le shell peut lire et écrire [path]. */
     suspend fun usable(shell: PrivilegedShell, path: String) =
-        shell.exec("[ -r ${Cmd.quote(path)} ] && [ -w ${Cmd.quote(path)} ] && echo Y").output.contains("Y")
+        !shell.exec("{ [ -r ${Cmd.quote(path)} ] && [ -w ${Cmd.quote(path)} ]; } || echo FERME").output.contains("FERME")
 
     /** Nombre de fichiers/dossiers de [pkg] appartenant à « shell » que l'appli ne peut pas écrire. */
     suspend fun closed(shell: PrivilegedShell, pkg: String): Int {
