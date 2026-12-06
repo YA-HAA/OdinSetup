@@ -126,6 +126,8 @@ data class AppUi(
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
     val manualSteps: List<app.odinsetup.autosetup.ManualStep> = emptyList(),
     val manualBusy: Boolean = false,
+    /** Avancement du test des cœurs RetroArch (ex. « mgba 3/9 »), null hors test. */
+    val coresTest: String? = null,
     /** chemin du jeu → adresse d'une affiche SteamGridDB (jeux sans jaquette libretro). */
     val coverUrls: Map<String, String> = emptyMap(),
     val renamePlan: app.odinsetup.library.RenamePlan? = null,
@@ -871,11 +873,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val ticked = prefs.manualDone
                 val steps = app.odinsetup.autosetup.ManualSteps.build(
                     shizuku, ready, installed, missing, prefs.steamGridKey.isNotBlank(),
+                    coresVerified = prefs.coresVerified,
                     xiaomi = s.info.manufacturer.contains("xiaomi", true) || android.os.Build.BRAND.orEmpty().lowercase().let { it == "poco" || it == "redmi" || it == "xiaomi" },
                 ).map { if (it.done == null && it.id in ticked) it.copy(done = true) else it }
                 _ui.update { it.copy(manualSteps = steps) }
             } catch (e: CancellationException) { throw e } catch (_: Exception) {
             } finally { _ui.update { it.copy(manualBusy = false) } }
+        }
+    }
+
+    /**
+     * Lance chaque cœur RetroArch seul, sans jeu, et lit son journal : chargé = vérifié, absent = à installer.
+     * RetroArch passe un instant à l'écran ; l'appli revient ensuite d'elle-même.
+     */
+    fun testCores() {
+        val ra = listOf("com.retroarch.aarch64", "com.retroarch").firstOrNull { versionOf(listOf(it)) != null } ?: return
+        if (_ui.value.coresTest != null || !requireReady()) return
+        _ui.update { it.copy(coresTest = "préparation…") }
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val report = StringBuilder()
+            try {
+                val cores = app.odinsetup.autosetup.CoreCheck.coreFiles(shizuku.exec("ls /storage/emulated/0/RetroArch/cores 2>/dev/null").output)
+                val ok = mutableSetOf<String>(); var unknown = 0
+                cores.forEachIndexed { i, core ->
+                    _ui.update { it.copy(coresTest = "${core.removeSuffix("_libretro_android.so")} ${i + 1}/${cores.size}") }
+                    shizuku.exec("am force-stop $ra"); shizuku.exec("logcat -c 2>/dev/null")
+                    shizuku.exec(
+                        "am start -n $ra/com.retroarch.browser.retroactivity.RetroActivityFuture --activity-clear-task --activity-clear-top " +
+                            "-e LIBRETRO /data/data/$ra/cores/$core -e CONFIGFILE /storage/emulated/0/Android/data/$ra/files/retroarch.cfg " +
+                            "-e DATADIR /data/data/$ra -e SDCARD /storage/emulated/0 -e EXTERNAL /storage/emulated/0/Android/data/$ra/files",
+                    )
+                    delay(3000)
+                    val log = shizuku.exec("logcat -d -t 3000 2>/dev/null | grep -E ' RetroArch ?:' | tail -n 30").output
+                    val verdict = app.odinsetup.autosetup.CoreCheck.classify(log)
+                    if (verdict == true) ok += core else if (verdict == null) unknown++
+                    report.appendLine("$core → ${when (verdict) { true -> "chargé"; false -> "absent"; null -> "indéterminé" }}")
+                    if (verdict == null || i == 0) report.appendLine(log.lines().takeLast(6).joinToString("\n") { "    " + it.take(180) })
+                }
+                shizuku.exec("am force-stop $ra")
+                // Seuls les cœurs testés comptent : un cœur supprimé du dossier sort de la liste.
+                prefs.coresVerified = ok
+                if (unknown > 0) report.appendLine("$unknown cœur(s) indéterminé(s) : le journal de RetroArch ne dit pas s'ils sont chargés.")
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                report.appendLine("Erreur : ${e.message}")
+            } finally {
+                runCatching { File(ctx.filesDir, "last_core_test.log").writeText(report.toString()) }
+                runCatching { shizuku.exec("monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1") }
+                _ui.update { it.copy(coresTest = null) }
+                refreshManualSteps()
+            }
         }
     }
 
@@ -1228,6 +1275,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("--- Jaquettes : ${s.covers.size} rapprochée(s) sur ${s.library.size} jeu(x), ${s.coverUrls.size} via SteamGridDB (clé ${if (prefs.steamGridKey.isBlank()) "absente" else "présente"}" +
                         (if (steamGrid.lastError.isNotBlank()) ", ${steamGrid.lastError}" else "") + "), $coverErrors image(s) en échec" +
                         (if (lastCoverError.isNotBlank()) " · dernière erreur : $lastCoverError" else "") + " ---")
+                    val coreTest = File(ctx.filesDir, "last_core_test.log")
+                    if (coreTest.exists()) {
+                        appendLine("--- Dernier test des cœurs RetroArch ---")
+                        appendLine(runCatching { coreTest.readText().take(5000) }.getOrDefault(""))
+                    }
                     val launch = File(ctx.filesDir, "last_launch.log")
                     if (launch.exists()) {
                         appendLine("--- Dernier lancement depuis Ma Bibliothèque ---")
