@@ -110,26 +110,18 @@ class GamingImporter(private val shell: PrivilegedShell, private val journal: Se
         emuDir(base, "Flycast")?.let { d -> if (isInstalled(fly)) for (f in filesIn(d, "dc_*.bin")) copyInto(f, "$D/$fly/files/data", log, "Flycast") }
         tick("Flycast")
 
-        // Eden : clés + firmware (les .nca du zip vont dans nand/system/Contents/registered)
+        // Eden : on ne copie plus rien (fichiers créés en `shell` = Eden ne peut plus écrire dans keys/).
+        // On supprime seulement les clés laissées par d'anciennes versions ; l'utilisateur les installe via Eden.
         val eden = "dev.eden.eden_emulator"
         emuDir(base, "Eden")?.let { d ->
             if (!isInstalled(eden)) return@let
-            for (f in filesIn(d, "*.keys")) copyInto(f, "$D/$eden/files/keys", log, "Eden")
-            onProgress(i / steps, "Eden : firmware (peut prendre une minute)")
-            val reg = "$D/$eden/files/nand/system/Contents/registered"
-            val already = shell.exec("ls ${Cmd.quote(reg)} 2>/dev/null | wc -l").output.trim().toIntOrNull() ?: 0
-            val zip = filesIn(d, "*.zip").firstOrNull()
-            when {
-                zip == null -> log("Eden : aucun firmware .zip dans $d", false)
-                already > 0 -> log("Eden : firmware déjà présent ($already fichiers)", false)
-                else -> {
-                    shell.exec("mkdir -p ${Cmd.quote(reg)}")
-                    val r = shell.exec("unzip -o -j -q ${Cmd.quote(zip)} -d ${Cmd.quote(reg)} 2>&1")
-                    val n = shell.exec("ls ${Cmd.quote(reg)} 2>/dev/null | wc -l").output.trim().toIntOrNull() ?: 0
-                    if (n > 0) { journal?.addTree(reg); log("Eden : firmware décompressé ($n fichiers)", false) }
-                    else log("Eden : firmware non décompressé (${r.output.trim().take(120)}). Installe-le depuis Eden : Paramètres → Installer le firmware.", true)
-                }
+            val keys = "$D/$eden/files/keys"
+            val old = shell.exec("find ${Cmd.quote(keys)} -maxdepth 1 -type f -user shell 2>/dev/null | wc -l").output.trim().toIntOrNull() ?: 0
+            if (old > 0) {
+                shell.exec("find ${Cmd.quote(keys)} -maxdepth 1 -type f -user shell -delete 2>&1")
+                log("Eden : $old ancienne(s) clé(s) copiée(s) par Odin Setup supprimée(s)", false)
             }
+            log("Eden : installe toi-même prod.keys puis le firmware depuis Eden (Paramètres → Installer prod.keys / Installer le firmware) avec les fichiers de $d", false)
         }
         tick("Eden")
 
