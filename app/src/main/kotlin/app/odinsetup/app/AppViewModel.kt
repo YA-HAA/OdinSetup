@@ -128,6 +128,7 @@ data class AppUi(
     val manualBusy: Boolean = false,
     /** Avancement du test des cœurs RetroArch (ex. « mgba 3/9 »), null hors test. */
     val coresTest: String? = null,
+    val coresFraction: Float = 0f,
     /** Résultat du dernier test des cœurs, une ligne par cœur. */
     val coresReport: List<String> = emptyList(),
     /** chemin du jeu → adresse d'une affiche SteamGridDB (jeux sans jaquette libretro). */
@@ -875,7 +876,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val ticked = prefs.manualDone
                 val steps = app.odinsetup.autosetup.ManualSteps.build(
                     shizuku, ready, installed, missing, prefs.steamGridKey.isNotBlank(),
-                    coresVerified = prefs.coresVerified,
+                    coresVerified = prefs.coresVerified, coresNoGame = prefs.coresNoGame,
                     xiaomi = s.info.manufacturer.contains("xiaomi", true) || android.os.Build.BRAND.orEmpty().lowercase().let { it == "poco" || it == "redmi" || it == "xiaomi" },
                 ).map { if (it.done == null && it.id in ticked) it.copy(done = true) else it }
                 _ui.update { it.copy(manualSteps = steps) }
@@ -891,44 +892,56 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun testCores() {
         val ra = listOf("com.retroarch.aarch64", "com.retroarch").firstOrNull { versionOf(listOf(it)) != null } ?: return
         if (_ui.value.coresTest != null || !requireReady()) return
-        _ui.update { it.copy(coresTest = "préparation…", coresReport = emptyList()) }
+        _ui.update { it.copy(coresTest = "préparation…", coresFraction = 0f, coresReport = emptyList()) }
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             val report = StringBuilder()
             try {
                 val cores = app.odinsetup.autosetup.CoreCheck.coreFiles(shizuku.exec("ls /storage/emulated/0/RetroArch/cores 2>/dev/null").output)
-                val ok = mutableSetOf<String>(); var unknown = 0
-                val dummy = "/storage/emulated/0/RetroArch/odinsetup-test.bin"
-                shizuku.exec("printf 'odinsetup' > $dummy")
+                var games = _ui.value.library
+                if (games.isEmpty()) games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
+                val cfgDir = "/storage/emulated/0/Android/data/$ra/files"
+                val ok = mutableSetOf<String>(); val noGame = mutableSetOf<String>()
                 val lines = mutableListOf<String>()
                 cores.forEachIndexed { i, core ->
-                    _ui.update { it.copy(coresTest = "${core.removeSuffix("_libretro_android.so")} ${i + 1}/${cores.size}") }
-                    shizuku.exec("am force-stop $ra"); shizuku.exec("logcat -c 2>/dev/null")
-                    shizuku.exec(
-                        "am start -n $ra/com.retroarch.browser.retroactivity.RetroActivityFuture --activity-clear-task --activity-clear-top " +
-                            "-e ROM $dummy -e LIBRETRO /data/data/$ra/cores/$core -e CONFIGFILE /storage/emulated/0/Android/data/$ra/files/retroarch.cfg " +
-                            "-e DATADIR /data/data/$ra -e SDCARD /storage/emulated/0 -e EXTERNAL /storage/emulated/0/Android/data/$ra/files",
-                    )
-                    delay(4500)
-                    val log = shizuku.exec("logcat -d -t 4000 2>/dev/null | grep -E ' RetroArch ?:' | tail -n 60").output
-                    val verdict = app.odinsetup.autosetup.CoreCheck.classify(log)
-                    if (verdict == true) ok += core else if (verdict == null) unknown++
                     val label = core.removeSuffix("_libretro_android.so")
-                    lines += when (verdict) { true -> "✓ $label : chargé"; false -> "✗ $label : absent de RetroArch (à installer)"; null -> "✗ $label : pas chargé (à installer, ou à retester)" }
+                    _ui.update { it.copy(coresTest = "$label (${i + 1}/${cores.size})", coresFraction = i / cores.size.toFloat()) }
+                    val game = games.firstOrNull { app.odinsetup.library.GameLauncher.cores[it.system] == label }
+                    if (game == null) {
+                        noGame += core; lines += "– $label : aucun jeu de ce type dans ta bibliothèque, impossible à tester"
+                        report.appendLine("$core → sans jeu"); _ui.update { it.copy(coresReport = lines.toList()) }
+                        return@forEachIndexed
+                    }
+                    val cmd = app.odinsetup.library.GameLauncher.commands(game) { it == ra }.firstOrNull()
+                    if (cmd == null) { lines += "✗ $label : lancement impossible"; _ui.update { it.copy(coresReport = lines.toList()) }; return@forEachIndexed }
+                    shizuku.exec("am force-stop $ra"); shizuku.exec("logcat -c 2>/dev/null")
+                    shizuku.exec("touch /data/local/tmp/odinsetup-core-mark")
+                    delay(1100)
+                    shizuku.exec(cmd)
+                    delay(6000)
+                    val log = shizuku.exec("logcat -d -t 6000 2>/dev/null | grep -i -E 'RetroArch|libretro|dlopen' | tail -n 40").output
+                    // Preuve la plus sûre : RetroArch ajoute le jeu à son historique, avec le cœur utilisé.
+                    val hist = shizuku.exec(
+                        "for f in $(find /storage/emulated/0/RetroArch $cfgDir -maxdepth 4 -name 'content_history.lpl' -newer /data/local/tmp/odinsetup-core-mark 2>/dev/null); do cat \"\$f\"; done",
+                    ).output
+                    val inHistory = hist.contains(core) && hist.contains(game.fileName.take(40))
+                    val verdict = inHistory || app.odinsetup.autosetup.CoreCheck.classify(log) == true
+                    if (verdict) ok += core
+                    lines += if (verdict) "✓ $label : chargé (${game.title.take(28)})" else "✗ $label : pas chargé (à installer dans RetroArch)"
                     _ui.update { it.copy(coresReport = lines.toList()) }
-                    report.appendLine("$core → ${when (verdict) { true -> "chargé"; false -> "absent"; null -> "indéterminé" }}")
-                    if (verdict == null || i == 0) report.appendLine(log.lines().takeLast(6).joinToString("\n") { "    " + it.take(180) })
+                    report.appendLine("$core → ${if (verdict) "chargé" else "non chargé"} (jeu : ${game.system}${if (inHistory) ", historique" else ""})")
+                    if (!verdict) report.appendLine(log.lines().takeLast(8).joinToString("\n") { "    " + it.take(170) })
                 }
-                shizuku.exec("am force-stop $ra; rm -f $dummy")
+                shizuku.exec("am force-stop $ra; rm -f /data/local/tmp/odinsetup-core-mark")
                 // Seuls les cœurs testés comptent : un cœur supprimé du dossier sort de la liste.
                 prefs.coresVerified = ok
-                if (unknown > 0) report.appendLine("$unknown cœur(s) sans ligne « Libretro path » dans le journal.")
+                prefs.coresNoGame = noGame
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 report.appendLine("Erreur : ${e.message}")
             } finally {
                 runCatching { File(ctx.filesDir, "last_core_test.log").writeText(report.toString()) }
                 runCatching { shizuku.exec("monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1") }
-                _ui.update { it.copy(coresTest = null) }
+                _ui.update { it.copy(coresTest = null, coresFraction = 1f) }
                 refreshManualSteps()
             }
         }
@@ -957,7 +970,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(libraryBusy = true, libraryMsg = null) }
         viewModelScope.launch {
             try {
-                val games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
+                var games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
+                if (games.isEmpty() && _ui.value.romsRootOverride == null) {
+                    // Le dossier par défaut est vide : on essaie les emplacements habituels et on garde celui qui contient des jeux.
+                    val base = _ui.value.storageBase
+                    val best = listOf("$base/Roms", "$base/ROMs", "$base/roms", "$base/Games/Roms", "$base/Gaming/ROMs")
+                        .distinct().filter { it != _ui.value.romsRoot }
+                        .map { it to app.odinsetup.library.LibraryScanner(shizuku, it).scan() }
+                        .maxByOrNull { it.second.size }
+                    if (best != null && best.second.isNotEmpty()) {
+                        games = best.second
+                        prefs.romsRootOverride = best.first
+                        _ui.update { it.copy(romsRootOverride = best.first) }
+                    }
+                }
                 if (games.isNotEmpty()) prefs.startOnLibrary = true
                 _ui.update { it.copy(library = games, libraryScanned = true, canUndoRename = renamer.canUndo(), libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
                 // Jaquettes : liste par console téléchargée une fois, puis rapprochement par le titre.
@@ -1222,11 +1248,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         sleep 1
                         pm install -r $tmp; echo "pm install -> $?"
                         rm -f $tmp
+                        comp=${'$'}(cmd package resolve-activity --brief -c android.intent.category.LAUNCHER $pkg | tail -n 1)
+                        case "${'$'}comp" in */*) ;; *) comp="$pkg/$pkg.app.MainActivity" ;; esac
+                        echo "activité : ${'$'}comp"
                         for i in 1 2 3 4 5 6; do
                           sleep 2
-                          am start -n $pkg/.MainActivity -a android.intent.action.MAIN -c android.intent.category.LAUNCHER; echo "am start -> ${'$'}?"
-                          sleep 2
-                          if [ -n "${'$'}(pidof $pkg)" ]; then echo "relancée (essai ${'$'}i)"; exit 0; fi
+                          am start -n "${'$'}comp"; echo "am start -> ${'$'}?"
+                          sleep 3
+                          if dumpsys activity activities | grep -E "ResumedActivity|topResumedActivity" | grep -q "$pkg"; then echo "relancée (essai ${'$'}i)"; exit 0; fi
                           monkey -p $pkg -c android.intent.category.LAUNCHER 1; echo "monkey -> ${'$'}?"
                         done
                         echo "relance impossible"

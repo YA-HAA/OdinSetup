@@ -45,7 +45,7 @@ object ManualSteps {
     suspend fun build(
         shell: PrivilegedShell, shizukuReady: Boolean, installed: (String) -> Boolean,
         missingConfigs: List<Pair<String, String?>>, steamGridKey: Boolean, xiaomi: Boolean,
-        coresVerified: Set<String> = emptySet(),
+        coresVerified: Set<String> = emptySet(), coresNoGame: Set<String> = emptySet(),
     ): List<ManualStep> = buildList {
         add(ManualStep(
             "shizuku", "Démarrer Shizuku",
@@ -66,14 +66,17 @@ object ManualSteps {
         val ra = listOf("com.retroarch.aarch64", "com.retroarch").firstOrNull(installed)
         if (ra != null) {
             val cores = CoreCheck.coreFiles(shell.exec("ls /storage/emulated/0/RetroArch/cores 2>/dev/null").output)
-            val ok = cores.count { it in coresVerified }
+            val testable = cores.filter { it !in coresNoGame }
+            val ok = testable.count { it in coresVerified }
             add(ManualStep(
                 "retroarch-coeurs", "RetroArch : installer les cœurs",
                 "Dans RetroArch : Charger un cœur → Installer ou restaurer un cœur → touche chaque fichier de la liste, un par un (Android réserve ce dossier à RetroArch). " +
-                    "Puis touche « Tester les cœurs » : l'appli lance chaque cœur 4 secondes avec un fichier factice (RetroArch s'affiche, environ 4 s par cœur) et note ceux qui se chargent. Sans eux : écran noir pour GB, GBC, GBA, NES, SNES, N64, Mega Drive, Saturn, PC Engine, arcade.",
+                    "Puis touche « Tester les cœurs » : l'appli lance un vrai jeu de ta bibliothèque avec chaque cœur (environ 7 s par cœur, RetroArch s'affiche) et note ceux qui se chargent. " +
+                    "Sans eux : écran noir pour GB, GBC, GBA, NES, SNES, N64, Mega Drive, Saturn, PC Engine, arcade.",
                 ra,
-                done = if (cores.isNotEmpty() && ok == cores.size) true else null,
-                sub = if (cores.isEmpty()) "aucun cœur à installer : touche « Réappliquer les réglages »" else "$ok/${cores.size} cœurs vérifiés",
+                done = if (testable.isNotEmpty() && ok == testable.size) true else null,
+                sub = if (cores.isEmpty()) "aucun cœur à installer : touche « Réappliquer les réglages »"
+                else "$ok/${testable.size} cœurs vérifiés" + (if (coresNoGame.isNotEmpty()) " · ${coresNoGame.size} sans jeu pour tester" else ""),
                 action = if (cores.isEmpty()) null else "tester-coeurs",
             ))
         }
