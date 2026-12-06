@@ -232,6 +232,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         CatalogExtras.bind(getApplication<Application>().getSharedPreferences("odinsetup", 0))
+        watchBusy()
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListener(binderListener)
         Shizuku.addBinderDeadListener(deadListener)
@@ -891,13 +892,36 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val busyWindow by lazy { BusyWindow(getApplication<Application>()) }
 
+    /** Message affiché par-dessus tout pendant une opération longue : (titre, détail, avancement, plein écran ?). null : rien. */
+    private fun busyOf(u: AppUi): BusyInfo? = when {
+        u.coresTest != null -> BusyInfo("Test des cœurs RetroArch", "En cours : ${u.coresTest}\nNe touche à rien, l'appli revient toute seule.", u.coresFraction, true)
+        u.selfUpdateRunning -> BusyInfo("Mise à jour d'Odin Setup", u.selfUpdateMsg.orEmpty(), u.selfUpdateProgress, true)
+        // Installations : simple bandeau, pour ne jamais cacher la boîte de confirmation d'Android si elle apparaît.
+        u.running && u.installBlocked == null -> BusyInfo("Installation · ${u.stepTitle}", u.currentItem.orEmpty(), u.progress, false)
+        u.appsBusy != null -> BusyInfo(u.appsBusy, u.appsItem.orEmpty(), u.appsProgress, false)
+        u.reapplyRunning -> BusyInfo("Réappliquer les réglages", u.reapplyLog.lastOrNull()?.text.orEmpty(), null, false)
+        else -> null
+    }
+    private var grantTried = false
+    private class BusyInfo(val title: String, val detail: String, val fraction: Float?, val full: Boolean)
+
+    private fun watchBusy() = viewModelScope.launch {
+        var shown = false
+        _ui.collect { u ->
+            val b = busyOf(u)
+            if (b == null) { if (shown) { busyWindow.hide(); shown = false } }
+            else { busyShow(b.title, b.detail, b.fraction, b.full); shown = true }
+        }
+    }
+
     /** Autorise l'affichage par-dessus les autres applis (Shizuku le peut) puis montre le message plein écran. */
-    private suspend fun busyShow(title: String, detail: String, fraction: Float?) {
+    private suspend fun busyShow(title: String, detail: String, fraction: Float?, full: Boolean) {
         val ctx = getApplication<Application>()
-        if (!busyWindow.available) {
+        if (!busyWindow.available && !grantTried) {
+            grantTried = true
             shizuku.exec("appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow")
         }
-        busyWindow.show(title, detail, fraction)
+        busyWindow.show(title, detail, fraction, full)
     }
 
     fun testCores() {
@@ -917,7 +941,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 cores.forEachIndexed { i, core ->
                     val label = core.removeSuffix("_libretro_android.so")
                     _ui.update { it.copy(coresTest = "$label (${i + 1}/${cores.size})", coresFraction = i / cores.size.toFloat()) }
-                    busyShow("Test des cœurs RetroArch", "En cours : $label (${i + 1}/${cores.size})\nNe touche à rien, l'appli revient toute seule.", i / cores.size.toFloat())
                     val game = games.firstOrNull { app.odinsetup.library.GameLauncher.cores[it.system] == label }
                     if (game == null) {
                         // Pas de jeu pour ce cœur : repli sur un fichier factice. Seuls certains cœurs écrivent alors « Libretro path ».
@@ -972,7 +995,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 runCatching { File(ctx.filesDir, "last_core_test.log").writeText(report.toString()) }
                 runCatching { shizuku.exec("monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1") }
-                busyWindow.hide()
                 _ui.update { it.copy(coresTest = null, coresFraction = 1f) }
                 refreshManualSteps()
             }
@@ -1269,7 +1291,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (!shizuku.exec("cat > $tmp", stdin = apk).ok) return@withContext "Copie refusée par le système."
                     apk.delete()
                     _ui.update { it.copy(selfUpdateMsg = "Installation de 0.1.$latest : l'appli va se fermer et se rouvrir seule.", selfUpdateProgress = null) }
-                    busyShow("Mise à jour d'Odin Setup", "Installation de 0.1.$latest…\nL'appli va se fermer et se rouvrir seule.", null)
                     // Script détaché dans son propre groupe (setsid) : l'installation tue notre processus, la suite doit survivre.
                     // Il note ce qui se passe (lu par le diagnostic) et relance l'appli plusieurs fois, par deux moyens.
                     val pkg = ctx.packageName
@@ -1299,7 +1320,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     "Installation de 0.1.$latest lancée : l'appli va se fermer et se rouvrir seule. Si rien ne se passe, active « Installer via USB » dans les options développeur.\n$notes"
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { "Mise à jour impossible : ${e.message}" }
-            busyWindow.hide()
             _ui.update { it.copy(selfUpdateRunning = false, selfUpdateProgress = null, selfUpdateMsg = msg) }
         }
     }
