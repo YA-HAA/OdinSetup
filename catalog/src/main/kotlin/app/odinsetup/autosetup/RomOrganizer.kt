@@ -87,20 +87,20 @@ class RomOrganizer(
 
         /** Mots dans un nom de dossier → console. Testés sur des mots entiers. */
         private val folderWords: List<Pair<Regex, String>> = listOf(
-            "gba|gameboy ?advance" to "gba", "gbc|gameboy ?color" to "gbc", "gb|gameboy" to "gb",
-            "snes|super ?nintendo|super ?nes|sfc" to "snes", "nes|famicom" to "nes", "n64|nintendo ?64" to "n64",
-            "nds|ds" to "nds", "3ds|n3ds" to "n3ds", "gamecube|gc|ngc" to "gc", "wii ?u" to "wiiu", "wii" to "wii",
-            "switch" to "switch", "psx|ps1|playstation ?1?" to "psx", "ps2|playstation ?2" to "ps2",
-            "psp" to "psp", "vita|psvita" to "psvita", "megadrive|mega ?drive|genesis|md" to "megadrive",
-            "master ?system|sms" to "mastersystem", "game ?gear|gg" to "gamegear", "saturn" to "saturn",
-            "dreamcast|dc" to "dreamcast", "pc ?engine|pce|turbografx" to "pcengine",
+            "gba|gameboy[ _-]?advance" to "gba", "gbc|gameboy[ _-]?color" to "gbc", "gb|gameboy" to "gb",
+            "snes|super[ _-]?nintendo|super[ _-]?nes|sfc" to "snes", "nes|famicom" to "nes", "n64|nintendo[ _-]?64" to "n64",
+            "nds|ds" to "nds", "3ds|n3ds" to "n3ds", "gamecube|gc|ngc" to "gc", "wii[ _-]?u" to "wiiu", "wii" to "wii",
+            "switch" to "switch", "psx|ps1|playstation[ _-]?1?" to "psx", "ps2|playstation[ _-]?2" to "ps2",
+            "psp" to "psp", "vita|psvita" to "psvita", "megadrive|mega[ _-]?drive|genesis|md" to "megadrive",
+            "master[ _-]?system|sms" to "mastersystem", "game[ _-]?gear|gg" to "gamegear", "saturn" to "saturn",
+            "dreamcast|dc" to "dreamcast", "pc[ _-]?engine|pce|turbografx" to "pcengine",
             "arcade|mame|fbneo|fba|neogeo" to "arcade",
         ).map { (w, k) -> Regex("(^|[^a-z0-9])($w)([^a-z0-9]|$)") to k }
 
         /** Lignes « nombre|chemin/ » → clé console → nom du dossier, en préférant le dossier le plus rempli. */
         fun pickFolders(lines: List<String>): Map<String, String> =
             lines.mapNotNull { l ->
-                val n = l.substringBefore('|').trim().toIntOrNull() ?: return@mapNotNull null
+                val n = l.substringBefore('|').trim().toIntOrNull()[ _-]?: return@mapNotNull null
                 val name = l.substringAfter('|').trim().trimEnd('/').substringAfterLast('/')
                 if (name.isBlank() || name.startsWith(".")) null else folderKey(name)?.let { Triple(it, name, n) }
             }.sortedByDescending { it.third }.distinctBy { it.first }.associate { it.first to it.second }
