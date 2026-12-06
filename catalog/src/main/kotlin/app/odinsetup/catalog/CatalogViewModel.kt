@@ -151,6 +151,7 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                     ) { p -> patch(id) { it.copy(progress = p) } }
                     if (apk == null) {
                         patch(id) { it.copy(error = "APK refusé : paquet inattendu ($pkg).", step = null, progress = null) }
+                        RecentErrors.add("${item.entry.name} : APK refusé, paquet inattendu ($pkg)")
                         continue
                     }
                     patch(id) { it.copy(step = "Installation (confirme à l'écran)", progress = null) }
@@ -160,14 +161,15 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                             InstalledTags.mark(id, versionOf(item.entry), rel.version)
                             patch(id) { it.copy(installedVersion = versionOf(it.entry), step = null) }
                         }
-                        InstallResult.Cancelled -> patch(id) { it.copy(error = "Installation annulée.", step = null) }
-                        is InstallResult.Failure -> patch(id) { it.copy(error = r.message, step = null) }
+                        InstallResult.Cancelled -> { patch(id) { it.copy(error = "Installation annulée.", step = null) }; RecentErrors.add("${item.entry.name} : installation annulée") }
+                        is InstallResult.Failure -> { patch(id) { it.copy(error = r.message, step = null) }; RecentErrors.add("${item.entry.name} : ${r.message}") }
                     }
                     apk.delete()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     patch(id) { it.copy(error = e.message, step = null, progress = null) }
+                    RecentErrors.add("${item.entry.name} : ${e.message}")
                 }
             }
             _state.update { st ->

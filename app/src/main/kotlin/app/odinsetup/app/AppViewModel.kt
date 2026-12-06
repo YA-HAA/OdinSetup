@@ -628,7 +628,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 targets.forEachIndexed { i, e ->
                     val base = i / targets.size.toFloat()
                     val entry = entries.firstOrNull { it.id == e.id } ?: return@forEachIndexed
-                    fun note(t: String, err: Boolean = false) = _ui.update { it.copy(appsLog = it.appsLog + LogLine(t, err)) }
+                    fun note(t: String, err: Boolean = false) {
+                        if (err) app.odinsetup.catalog.RecentErrors.add("Mise à jour · $t")
+                        _ui.update { it.copy(appsLog = it.appsLog + LogLine(t, err)) }
+                    }
                     try {
                         _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : recherche", appsItemProgress = null, appsProgress = base) }
                         val rel = resolver.resolve(entry)
@@ -962,7 +965,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("Fichiers créés : ${j.createdFiles.size} · dossiers créés : ${j.createdDirs.size} · arbres : ${j.createdTrees.size}")
                     appendLine("--- Dernier import Gaming ---")
                     appendLine(runCatching { File(ctx.filesDir, "last_import.log").readText().lines().takeLast(60).joinToString("\n") }.getOrDefault("(aucun import enregistré)"))
-                    appendLine("--- Dernier journal d'installation ---")
+                    appendLine("--- Erreurs récentes (Émulateurs / Mes applis) ---")
+                    appendLine(app.odinsetup.catalog.RecentErrors.snapshot().joinToString("\n").ifBlank { "(aucune depuis l'ouverture de l'appli)" })
+                    val setupLog = File(ctx.filesDir, "last_setup.log")
+                    val logDate = if (s.log.isNotEmpty()) "session en cours" else if (setupLog.exists())
+                        "du " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).format(java.util.Date(setupLog.lastModified())) else "aucun"
+                    appendLine("--- Dernier journal d'installation ($logDate" + (if (s.dryRun) ", mode test activé" else "") + ") ---")
                     if (s.log.isNotEmpty()) s.log.takeLast(120).forEach { appendLine((if (it.error) "[ERREUR] " else "") + it.text) }
                     else appendLine(runCatching { File(ctx.filesDir, "last_setup.log").readText().lines().takeLast(120).joinToString("\n") }.getOrDefault("(aucun journal enregistré)"))
                 }

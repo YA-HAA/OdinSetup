@@ -85,3 +85,17 @@ object InstalledTags {
     fun state(id: String, local: String, remote: String): UpdateState =
         if (isCurrent(id, local, remote)) UpdateState.UP_TO_DATE else Versions.state(local, remote)
 }
+
+/** Dernières erreurs des onglets Émulateurs et Mes applis, horodatées, pour le diagnostic. */
+object RecentErrors {
+    private val lines = java.util.concurrent.ConcurrentLinkedDeque<String>()
+
+    fun add(text: String?) {
+        if (text.isNullOrBlank()) return
+        val t = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.FRANCE).format(java.util.Date())
+        lines.addLast("$t  $text")
+        while (lines.size > 40) lines.pollFirst()
+    }
+
+    fun snapshot(): List<String> = lines.toList()
+}

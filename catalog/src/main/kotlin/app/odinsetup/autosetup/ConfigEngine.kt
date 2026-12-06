@@ -134,6 +134,8 @@ object ConfigProfiles {
                 Edit("General", "ISOPaths", "2", verified = false),
                 Edit("General", "ISOPath0", "$ROMS/gc", verified = false),
                 Edit("General", "ISOPath1", "$ROMS/wii", verified = false),
+                // Langue des jeux GameCube : 0 anglais, 1 allemand, 2 français (la langue Wii est dans SYSCONF, non modifiable ici).
+                Edit("Core", "SelectedLanguage", "2"),
             ),
         ),
         ConfigTarget(
@@ -181,6 +183,8 @@ object ConfigProfiles {
                 Edit("config", "pvr.rend", "4", verified = false),
                 Edit("config", "rend.Resolution", "1080", verified = false),
                 Edit("config", "rend.WideScreen", "yes", verified = false),
+                // Wiki Flycast : 0 japonais, 1 anglais, 2 allemand, 3 français.
+                Edit("config", "Dreamcast.Language", "3"),
             ),
         ),
         ConfigTarget(
@@ -196,6 +200,8 @@ object ConfigProfiles {
                 Edit(null, "system_directory", "\"$BIOS\""),
                 Edit(null, "rgui_browser_directory", "\"$ROMS\"", verified = false),
                 Edit(null, "video_fullscreen", "\"true\"", verified = false),
+                // RETRO_LANGUAGE_FRENCH = 2 : menus en français, et langue transmise aux cœurs qui la suivent.
+                Edit(null, "user_language", "\"2\""),
             ),
         ),
         ConfigTarget(
@@ -207,6 +213,9 @@ object ConfigProfiles {
                 Edit("Renderer", "resolution_setup", "2", verified = false, qtDefaultPair = true),
                 Edit("Renderer", "use_asynchronous_shaders", "true", verified = false, qtDefaultPair = true),
                 Edit("Renderer", "use_fast_gpu_time", "true", verified = false, qtDefaultPair = true),
+                // Index yuzu : langue 2 = français, région 2 = Europe.
+                Edit("System", "language_index", "2", verified = false, qtDefaultPair = true),
+                Edit("System", "region_index", "2", verified = false, qtDefaultPair = true),
             ),
             sep = "=",
         ),
