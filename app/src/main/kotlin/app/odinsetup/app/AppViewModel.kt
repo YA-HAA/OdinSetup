@@ -841,10 +841,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val folders = refreshDestFolders()
                 val s = _ui.value
                 val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = folders)
+                // Un émulateur resté ouvert réécrit sa config en se fermant et efface nos réglages : on le ferme d'abord.
+                profile.flatMap { it.packages }.distinct().filter { versionOf(listOf(it)) != null }
+                    .forEach { shizuku.exec("am force-stop $it") }
                 val lines = ConfigInjector(shizuku, File(ctx.cacheDir, "inject"), journal)
                     .applyProfile(profile, { versionOf(listOf(it)) != null }, s.applyUnverified, dryRun = false)
                     .filter { !it.message.startsWith("non installé") }
-                _ui.update { it.copy(reapplyLog = lines.map { l -> LogLine("${l.target} : ${l.message}", !l.ok) }.ifEmpty { listOf(LogLine("Aucun émulateur à configurer.", false)) }) }
+                val extra = mutableListOf<LogLine>()
+                val other = "${s.gamingRoot}/Roms"
+                if (other != s.romsRoot) {
+                    val n = shizuku.exec("find ${app.odinsetup.booster.Cmd.quote(other)} -mindepth 2 -type f 2>/dev/null | wc -l").output.trim().toIntOrNull() ?: 0
+                    if (n > 0) extra += LogLine("Attention : $n fichier(s) dans $other, alors que les émulateurs regardent ${s.romsRoot}. Déplace-les dans ${s.romsRoot}, ou choisis $other comme dossier de jeux.", true)
+                }
+                val log = lines.map { l -> LogLine("${l.target} : ${l.message}", !l.ok) }.ifEmpty { listOf(LogLine("Aucun émulateur à configurer.", false)) } + extra
+                runCatching { File(ctx.filesDir, "last_reapply.log").writeText(log.joinToString("\n") { it.text }) }
+                _ui.update { it.copy(reapplyLog = log) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -965,6 +976,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("Fichiers créés : ${j.createdFiles.size} · dossiers créés : ${j.createdDirs.size} · arbres : ${j.createdTrees.size}")
                     appendLine("--- Dernier import Gaming ---")
                     appendLine(runCatching { File(ctx.filesDir, "last_import.log").readText().lines().takeLast(60).joinToString("\n") }.getOrDefault("(aucun import enregistré)"))
+                    val reapply = File(ctx.filesDir, "last_reapply.log")
+                    appendLine("--- Dernier « Réappliquer les réglages » (" + (if (reapply.exists())
+                        "du " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).format(java.util.Date(reapply.lastModified())) else "jamais lancé") + ") ---")
+                    if (reapply.exists()) appendLine(runCatching { reapply.readText() }.getOrDefault(""))
+                    val otherRoms = "${s.gamingRoot}/Roms"
+                    if (otherRoms != s.romsRoot) {
+                        appendLine("--- Autre dossier de jeux : $otherRoms (fichiers par sous-dossier) ---")
+                        appendLine(shizuku.exec("cd ${app.odinsetup.booster.Cmd.quote(otherRoms)} 2>/dev/null && for d in */; do echo \"\$d \$(find \"\$d\" -type f | wc -l)\"; done").output.ifBlank { "(absent ou vide)" })
+                    }
                     appendLine("--- Erreurs récentes (Émulateurs / Mes applis) ---")
                     appendLine(app.odinsetup.catalog.RecentErrors.snapshot().joinToString("\n").ifBlank { "(aucune depuis l'ouverture de l'appli)" })
                     val setupLog = File(ctx.filesDir, "last_setup.log")
