@@ -98,7 +98,7 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
             )
         }
         if (ui.coversBusy) Text("Recherche des jaquettes…", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
-        else if (ui.library.isNotEmpty() && !ui.libraryBusy) Text("Jaquettes trouvées : ${ui.covers.size} sur ${ui.library.size}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        else if (ui.library.isNotEmpty() && !ui.libraryBusy) Text("Jaquettes trouvées : ${ui.covers.size + ui.coverUrls.size} sur ${ui.library.size}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (ui.libraryBusy || ui.coversBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
         ui.libraryMsg?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (counts.isNotEmpty()) {
@@ -114,13 +114,13 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
             contentPadding = PaddingValues(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], enabled = !ui.libraryBusy, onCoverError = vm::coverFailed) { vm.launchGame(g) } }
+            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], ui.coverUrls[g.path], enabled = !ui.libraryBusy, onCoverError = vm::coverFailed) { vm.launchGame(g) } }
         }
     }
 }
 
 @Composable
-private fun GameCard(game: Game, cover: String?, enabled: Boolean, onCoverError: (String) -> Unit, onClick: () -> Unit) {
+private fun GameCard(game: Game, cover: String?, coverUrl: String?, enabled: Boolean, onCoverError: (String) -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Card(
         onClick, Modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
@@ -131,7 +131,7 @@ private fun GameCard(game: Game, cover: String?, enabled: Boolean, onCoverError:
         Box(Modifier.fillMaxWidth().aspectRatio(0.75f).background(Color(0xFF20232B)), contentAlignment = Alignment.Center) {
             // Le nom reste dessous : si la jaquette n'existe pas, c'est lui qu'on voit.
             Text(game.title, Modifier.padding(8.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
-            LibrarySystems.coverUrl(game, cover)?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
+            (coverUrl ?: LibrarySystems.coverUrl(game, cover))?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
         }
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(game.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)

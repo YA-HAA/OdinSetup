@@ -80,6 +80,10 @@ class Prefs(context: Context) {
     var startOnLibrary: Boolean
         get() = p.getBoolean("start_on_library", false)
         set(v) { p.edit().putBoolean("start_on_library", v).apply() }
+    /** Clé API SteamGridDB de l'utilisateur (jaquettes des jeux sans jaquette libretro). */
+    var steamGridKey: String
+        get() = p.getString("steamgrid_key", "").orEmpty()
+        set(v) { p.edit().putString("steamgrid_key", v.trim()).apply() }
     var githubToken: String
         get() = p.getString("github_token", "").orEmpty()
         set(v) { p.edit().putString("github_token", v.trim()).apply() }

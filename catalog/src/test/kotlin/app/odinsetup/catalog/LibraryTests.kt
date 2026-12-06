@@ -77,3 +77,15 @@ class CoverTests {
         assertEquals(1, plan.skippedDiscs)
     }
 }
+
+class SteamGridTests {
+    @Test fun urlsAndParsing() {
+        val s = app.odinsetup.library.SteamGridCovers
+        assertEquals("https://www.steamgriddb.com/api/v2/search/autocomplete/Sonic%20Pico%20Park", s.searchUrl("Sonic Pico Park"))
+        assertEquals("https://www.steamgriddb.com/api/v2/grids/game/42?dimensions=600x900", s.gridsUrl("42"))
+        assertEquals("42", s.firstGameId("""{"success":true,"data":[{"id":42,"name":"X"},{"id":7,"name":"Y"}]}"""))
+        assertEquals(null, s.firstGameId("""{"success":true,"data":[]}"""))
+        assertEquals("https://cdn2.steamgriddb.com/thumb/a.jpg", s.firstGrid("""{"success":true,"data":[{"id":1,"url":"https://cdn2.steamgriddb.com/grid/a.png","thumb":"https://cdn2.steamgriddb.com/thumb/a.jpg"}]}"""))
+        assertEquals(null, s.firstGrid("""{"success":false,"errors":["x"]}"""))
+    }
+}
