@@ -984,13 +984,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val cmd = app.odinsetup.library.GameLauncher.commands(game) { it == ra }.firstOrNull()
                     if (cmd == null) { lines += "✗ $label : lancement impossible"; _ui.update { it.copy(coresReport = lines.toList()) }; return@forEachIndexed }
+                    var inHistory = false
+                    var log = ""
+                    var verdict = false
+                    // Deux essais : RetroArch peut se bloquer un instant au démarrage (déjà vu sur Xiaomi) sans que le cœur soit en cause.
+                    for (attempt in 1..2) {
                     shizuku.exec("am force-stop $ra"); shizuku.exec("logcat -c 2>/dev/null")
                     shizuku.exec("touch /data/local/tmp/odinsetup-core-mark")
                     delay(1100)
                     shizuku.exec(cmd)
                     // Jeux zippés ou lourds : RetroArch met du temps à écrire son historique. On sonde jusqu'à 18 s.
-                    var inHistory = false
-                    var log = ""
                     for (t in 1..9) {
                         delay(2000)
                         val hist = shizuku.exec(
@@ -1000,7 +1003,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         log = shizuku.exec("logcat -d -t 6000 2>/dev/null | grep -i -E 'RetroArch|libretro|dlopen' | tail -n 40").output
                         if (inHistory || app.odinsetup.autosetup.CoreCheck.classify(log) != null) break
                     }
-                    val verdict = inHistory || app.odinsetup.autosetup.CoreCheck.classify(log) == true
+                    verdict = inHistory || app.odinsetup.autosetup.CoreCheck.classify(log) == true
+                    if (verdict) break
+                    }
                     if (verdict) ok += core
                     lines += if (verdict) "✓ $label : chargé (${game.title.take(28)})" else "✗ $label : pas chargé (à installer dans RetroArch)"
                     _ui.update { it.copy(coresReport = lines.toList()) }
