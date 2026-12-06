@@ -1024,6 +1024,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Coche ou décoche une étape que l'appli ne sait pas vérifier elle-même. */
     fun toggleManualStep(id: String) {
+        // Les cœurs sont vérifiés par l'appli : « à refaire » efface ce qu'elle a vérifié, sinon l'étape resterait verte.
+        if (id == "retroarch-coeurs" && _ui.value.manualSteps.firstOrNull { it.id == id }?.done == true) {
+            prefs.coresVerified = emptySet(); prefs.coresNoGame = emptySet()
+            _ui.update { it.copy(coresReport = emptyList()) }
+            refreshManualSteps(); return
+        }
         val now = prefs.manualDone
         prefs.manualDone = if (id in now) now - id else now + id
         refreshManualSteps()
