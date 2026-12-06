@@ -17,12 +17,17 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -40,6 +45,11 @@ private fun badge(i: ItemUi): String = when (i.status) {
 @Composable
 fun CatalogScreen(vm: CatalogViewModel = viewModel()) {
     val s by vm.state.collectAsState()
+    var query by remember { mutableStateOf("") }
+    val q = query.trim().lowercase()
+    val shown = if (q.isEmpty()) s.visible else s.items.filter { it.entry.installable && (
+        q in it.entry.name.lowercase() || q in it.entry.id.lowercase() || q in it.entry.group.label.lowercase())
+    }
     Scaffold(
         topBar = { TopAppBar(title = { Text("Émulateurs") }) },
         bottomBar = {
@@ -75,6 +85,12 @@ fun CatalogScreen(vm: CatalogViewModel = viewModel()) {
                 },
                 Modifier.padding(horizontal = 12.dp), style = MaterialTheme.typography.bodySmall,
             )
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                label = { Text("🔍 Rechercher une appli") },
+                trailingIcon = { if (query.isNotEmpty()) TextButton(onClick = { query = "" }) { Text("✕") } },
+            )
             LazyRow(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 item { FilterChip(selected = s.filter == null, onClick = { vm.setFilter(null) }, label = { Text("Tout") }) }
                 items(ConsoleGroup.entries.filter { g -> s.items.any { it.entry.group == g && it.entry.installable } }) { g ->
@@ -82,7 +98,7 @@ fun CatalogScreen(vm: CatalogViewModel = viewModel()) {
                 }
             }
             LazyColumn(Modifier.fillMaxSize()) {
-                items(s.visible, key = { it.entry.id }) { item ->
+                items(shown, key = { it.entry.id }) { item ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(checked = item.entry.id in s.selected, onCheckedChange = { vm.toggle(item.entry.id) }, enabled = !s.installing)
                         Column(Modifier.weight(1f)) {

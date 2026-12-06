@@ -74,6 +74,12 @@ class CatalogRepository(private val context: Context, private val http: Http) {
             "https://raw.githubusercontent.com/RJNY/Obtainium-Emulation-Pack/main/obtainium-emulation-pack-latest.json"
         const val RELEASE_API = "https://api.github.com/repos/RJNY/Obtainium-Emulation-Pack/releases/latest"
 
+        /** Corrections locales, appliquées aussi au catalogue téléchargé (le cache écrase sinon la copie intégrée). */
+        private val apkFilterOverrides = mapOf("com.droiddeck.launcher" to "(?i)DroidDeck.*\\.apk$")
+
+        private fun applyOverrides(id: String, s: SourceSettings): SourceSettings =
+            apkFilterOverrides[id]?.let { s.copy(apkFilterRegEx = it, invertApkFilter = false) } ?: s
+
         /** Décode le pack puis le second JSON (additionalSettings) de chaque app. */
         fun parse(json: String): List<CatalogEntry> {
             val pack = CatalogJson.decodeFromString(ObtainiumPack.serializer(), json)
@@ -81,7 +87,7 @@ class CatalogRepository(private val context: Context, private val http: Http) {
             val urls = pack.apps.map { it.url.trimEnd('/').lowercase() }.toSet()
             return (pack.apps + CatalogExtras.apps.filter { it.url.lowercase() !in urls && pack.apps.none { a -> a.id == it.id } })
                 .filter { it.url.startsWith("https://") && it.id.isNotBlank() }
-                .map { CatalogEntry(it, SourceSettings.parse(it.additionalSettings), ConsoleMap.groupOf(it)) }
+                .map { CatalogEntry(it, applyOverrides(it.id, SourceSettings.parse(it.additionalSettings)), ConsoleMap.groupOf(it)) }
                 .sortedWith(compareBy({ it.group.ordinal }, { it.name.lowercase() }))
         }
     }
