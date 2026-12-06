@@ -854,21 +854,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .filter { !it.message.startsWith("non installé") }
                 val extra = mutableListOf<LogLine>()
                 if (versionOf(listOf("org.dolphinemu.dolphinemu")) != null) {
-                    // Les anciennes versions écrivaient des chemins en clair (ISOPathN) dans Dolphin.ini ; Dolphin ne les lit pas
-                    // et ils masquent son propre choix. Un fichier écrit par nous (propriétaire « shell ») est nettoyé ; celui que
-                    // Dolphin a écrit lui-même n'est jamais touché.
+                    // Dossiers de jeux GameCube / Wii écrits directement dans Dolphin.ini (essai : Dolphin a l'accès « tous les
+                    // fichiers » via l'import). On ne touche jamais à un choix fait dans Dolphin : lien content://, ou fichier
+                    // réécrit par Dolphin (propriétaire différent de « shell ») qui a déjà des dossiers.
                     val ini = "/sdcard/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini"
                     val q = app.odinsetup.booster.Cmd.quote(ini)
+                    val text = shizuku.exec("cat $q 2>/dev/null").output
                     val owner = shizuku.exec("stat -c %U $q 2>/dev/null").output.trim()
-                    val has = shizuku.exec("grep -c '^ISOPath' $q 2>/dev/null").output.trim().toIntOrNull() ?: 0
-                    if (owner == "shell" && has > 0) {
-                        shizuku.exec("am force-stop org.dolphinemu.dolphinemu")
-                        val bak = app.odinsetup.booster.Cmd.quote("$ini.avant-nettoyage")
-                        shizuku.exec("[ -f $bak ] || cp $q $bak")
-                        shizuku.exec("sed -i -e '/^ISOPath[0-9]*[ ]*=/d' -e 's/^ISOPaths[ ]*=.*/ISOPaths = 0/' $q")
-                        extra += LogLine("Dolphin : anciens chemins de jeux écrits par Odin Setup retirés de Dolphin.ini (copie : Dolphin.ini.avant-nettoyage). Choisis ton dossier avec le bouton « + » dans Dolphin.", false)
+                    val current = Regex("(?m)^ISOPath\\d+\\s*=").findAll(text).count()
+                    val theirs = "content://" in text || (current > 0 && owner != "shell")
+                    if (text.isNotBlank() && !theirs) {
+                        fun firstDir(vararg n: String) = n.map { "${s.romsRoot}/$it" }.firstOrNull {
+                            shizuku.exec("[ -d ${app.odinsetup.booster.Cmd.quote(it)} ] && echo Y").output.contains("Y")
+                        }
+                        val dirs = listOfNotNull(firstDir("gamecube", "gc"), firstDir("wii"))
+                        val lines = app.odinsetup.autosetup.IniEditor.parse(text).toMutableList()
+                        lines.removeAll { Regex("^ISOPath\\d*\\s*=").containsMatchIn(it.trim()) }
+                        var changed = current != dirs.size || dirs.isEmpty() && current > 0
+                        if (dirs.isNotEmpty()) {
+                            app.odinsetup.autosetup.IniEditor.set(lines, "General", "ISOPaths", dirs.size.toString(), " = ")
+                            dirs.forEachIndexed { i, d -> app.odinsetup.autosetup.IniEditor.set(lines, "General", "ISOPath$i", d, " = ") }
+                            changed = changed || dirs.indices.any { i -> !text.contains("ISOPath$i = ${dirs[i]}") }
+                        }
+                        if (changed) {
+                            shizuku.exec("am force-stop org.dolphinemu.dolphinemu")
+                            shizuku.exec("[ -f ${app.odinsetup.booster.Cmd.quote("$ini.avant-auto")} ] || cp $q ${app.odinsetup.booster.Cmd.quote("$ini.avant-auto")}")
+                            val tmp = File(ctx.cacheDir, "dolphin.ini.tmp").also { it.writeText(lines.joinToString("\n")) }
+                            val ok = shizuku.exec("cat > $q", stdin = tmp).ok
+                            extra += LogLine(if (ok) "Dolphin : dossiers de jeux réglés (${dirs.joinToString { it.substringAfterLast('/') }}). Ouvre Dolphin : tes jeux doivent y être." else "Dolphin : écriture des dossiers de jeux refusée", !ok)
+                        }
                     }
-                    extra += LogLine("Dolphin : le dossier de jeux se choisit une seule fois dans Dolphin (bouton « + »). L'appli n'y touche plus.", false)
+                    extra += LogLine("Dolphin : si tes jeux n'apparaissent pas, choisis le dossier une fois avec le bouton « + » ; l'appli ne touchera plus à ce choix.", false)
                 }
                 val other = "${s.gamingRoot}/Roms"
                 if (other != s.romsRoot) {
