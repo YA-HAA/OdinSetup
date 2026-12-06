@@ -175,7 +175,7 @@ private fun ManualStepsCard(
                         st.pkg?.let { p -> if (st.done != true) OutlinedButton({ onOpen(p) }, enabled = coresTest == null) { Text("Ouvrir") } }
                         if (st.action == "tester-coeurs" && st.done != true) OutlinedButton(onTestCores, enabled = coresTest == null) { Text("Tester les cœurs") }
                         // Étapes que l'appli ne sait pas vérifier d'elle-même : c'est toi qui dis quand c'est fait.
-                        if (st.id in setOf("retroarch-coeurs", "xiaomi-usb", "autres-dossiers")) {
+                        if (st.id == "autres-dossiers" || (st.id == "retroarch-coeurs" && st.done == true)) {
                             OutlinedButton({ onToggle(st.id) }, enabled = coresTest == null) { Text(if (st.done == true) "Marquer à refaire" else "C'est fait") }
                         }
                     }
