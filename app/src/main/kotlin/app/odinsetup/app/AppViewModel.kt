@@ -958,12 +958,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (ok && pkg != null && app.odinsetup.booster.Cmd.validPackage(pkg)) {
                         delay(4000)
                         val alive = shizuku.exec("pidof $pkg").output.trim()
-                        val log = shizuku.exec("logcat -d -t 3000 2>/dev/null | grep -i -E 'retroarch|libretro|dlopen|$pkg|FATAL|AndroidRuntime' | grep -i -E 'error|fail|fatal|denied|cannot|could not|not found|exception|dlopen|\\[ERROR\\]|core' | tail -n 25").output
-                        last += "\nprocessus après 4 s : ${alive.ifBlank { "arrêté" }}\n" + log.take(2500)
+                        val log = shizuku.exec("logcat -d -t 6000 2>/dev/null | grep -E ' RetroArch ?:|libretro|AndroidRuntime|FATAL|dlopen|$pkg' | grep -v -E 'CoreBackPreview|HWUI|InputDispatcher|WindowManager' | tail -n 60").output
+                        last += "\nprocessus après 4 s : ${alive.ifBlank { "arrêté" }}\n" + log.takeLast(6000)
                     }
                     runCatching { File(getApplication<Application>().filesDir, "last_launch.log").writeText(
                         // Pas de nom de jeu dans le diagnostic : le fichier est remplacé par « jeu.ext ».
-                        ("${game.system} · ${cmds.joinToString("\n")}\n→ ${last.take(3200)}")
+                        ("${game.system} · ${cmds.joinToString("\n")}\n→ ${last.take(7000)}")
                             .replace(game.baseName, "jeu").replace(java.net.URLEncoder.encode(game.baseName, "UTF-8").replace("+", "%20"), "jeu"),
                     ) }
                     if (ok) null else "Lancement de « ${game.title} » refusé par l'émulateur : ${last.lines().firstOrNull { it.contains("Error") }.orEmpty().take(120)}"
