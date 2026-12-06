@@ -925,10 +925,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val s = _ui.value
                 val siblings = renamer.siblings(s.library)
-                val plan = app.odinsetup.library.RomRenamer.plan(s.library, s.covers, siblings, siblings.toSet())
+                val plan = app.odinsetup.library.RomRenamer.plan(s.library, s.covers, siblings, siblings.toSet(), renamer.sheets(siblings))
                 _ui.update {
                     if (plan.games.isEmpty()) it.copy(libraryMsg = "Rien à renommer : les noms correspondent déjà aux jaquettes trouvées" +
-                        (if (plan.skippedDiscs > 0) " (${plan.skippedDiscs} jeu(x) sur disque .cue/.gdi laissés tels quels)." else "."))
+                        (if (plan.skippedDiscs > 0) " (${plan.skippedDiscs} jeu(x) sur disque laissés tels quels : feuille illisible)." else "."))
                     else it.copy(renamePlan = plan)
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -941,7 +941,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val plan = _ui.value.renamePlan ?: return
         _ui.update { it.copy(renamePlan = null, libraryBusy = true) }
         viewModelScope.launch {
-            val n = runCatching { renamer.apply(plan) }.getOrDefault(0)
+            val n = runCatching { renamer.apply(plan, File(getApplication<Application>().cacheDir, "rename")) }.getOrDefault(0)
             _ui.update { it.copy(libraryBusy = false, libraryMsg = "$n jeu(x) renommé(s), ${plan.companions.size} sauvegarde(s) suivie(s). « Annuler le renommage » remet les anciens noms.") }
             rescanKeepingMessage()
         }

@@ -80,7 +80,8 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
                         item {
                             Text(
                                 "${plan.companions.size} sauvegarde(s) suivront le nouveau nom. Rien n'est écrasé, et tu peux annuler ensuite." +
-                                    (if (plan.skippedDiscs > 0) " ${plan.skippedDiscs} jeu(x) sur disque (.cue/.gdi/.bin) restent tels quels." else "") +
+                                    (if (plan.edits.isNotEmpty()) " ${plan.edits.size} feuille(s) de disque (.cue/.gdi/.m3u) seront mises à jour pour suivre leurs pistes." else "") +
+                                    (if (plan.skippedDiscs > 0) " ${plan.skippedDiscs} jeu(x) sur disque restent tels quels (feuille illisible)." else "") +
                                     (if (plan.skippedExisting > 0) " ${plan.skippedExisting} ignoré(s) : le nom existe déjà." else ""),
                                 style = MaterialTheme.typography.bodySmall,
                             )

@@ -109,12 +109,17 @@ class CoverRepository(private val http: Http, private val cacheDir: File) {
 }
 
 data class Rename(val from: String, val to: String)
-data class RenamePlan(val games: List<Rename>, val companions: List<Rename>, val skippedDiscs: Int, val skippedExisting: Int)
+/** Feuille de disque (.cue / .gdi / .m3u) dont le contenu cite des fichiers renommés : [content] est le nouveau texte. */
+data class SheetEdit(val path: String, val content: String)
+data class RenamePlan(
+    val games: List<Rename>, val companions: List<Rename>, val skippedDiscs: Int, val skippedExisting: Int,
+    val edits: List<SheetEdit> = emptyList(),
+)
 
-/** Renomme les jeux d'après leur jaquette, avec leurs sauvegardes. Rien n'est écrasé (mv -n) et tout est annulable. */
+/** Renomme les jeux d'après leur jaquette, avec leurs sauvegardes et leurs pistes. Rien n'est écrasé (mv -n) et tout est annulable. */
 class RomRenamer(private val shell: PrivilegedShell, private val logFile: File) {
     companion object {
-        private val sheets = setOf("cue", "gdi", "m3u", "bin")
+        val sheetExt = setOf("cue", "gdi", "m3u")
         private val saveExt = Regex("^(sav|srm|dsv|eep|fla|mpk|sra|rtc|ss\\d|state.*|[a-z0-9]+\\.sav)$", RegexOption.IGNORE_CASE)
         val saveDirs = listOf(
             "/storage/emulated/0/RetroArch/saves", "/storage/emulated/0/RetroArch/states",
@@ -122,20 +127,36 @@ class RomRenamer(private val shell: PrivilegedShell, private val logFile: File) 
             "/storage/emulated/0/Android/data/com.retroarch/files/saves", "/storage/emulated/0/Android/data/com.retroarch/files/states",
         )
 
-        /** [siblings] : fichiers des dossiers de jeux et de sauvegardes (pour renommer les sauvegardes avec le jeu). */
-        fun plan(games: List<Game>, covers: Map<String, String>, siblings: List<String>, existing: Set<String>): RenamePlan {
+        /**
+         * [siblings] : fichiers des dossiers de jeux et de sauvegardes. [sheets] : contenu des .cue / .gdi / .m3u de ces dossiers.
+         * Un jeu sur disque n'est renommé que si sa feuille a pu être lue (sinon ses pistes ne seraient plus retrouvées).
+         */
+        fun plan(
+            games: List<Game>, covers: Map<String, String>, siblings: List<String>, existing: Set<String>,
+            sheets: Map<String, String> = emptyMap(),
+        ): RenamePlan {
             val moves = mutableListOf<Rename>(); val comp = mutableListOf<Rename>()
             var discs = 0; var exists = 0
             val targets = mutableSetOf<String>()
+            val byDir = siblings.groupBy { it.substringBeforeLast('/') }
             for (g in games) {
                 val name = covers[g.path] ?: continue
                 if (name == g.baseName) continue
-                if (RomOrganizer.ext(g.path) in sheets) { discs++; continue }
+                val isSheet = RomOrganizer.ext(g.path) in sheetExt
+                val sheet = sheets[g.path]
+                if (isSheet && (sheet == null || '\uFFFD' in sheet)) { discs++; continue }
                 val to = g.path.substringBeforeLast('/') + "/" + name + "." + g.fileName.substringAfterLast('.')
                 if (!Cmd.validPath(to) || to in existing || !targets.add(to.lowercase())) { exists++; continue }
                 moves += Rename(g.path, to)
                 val prefix = g.baseName + "."
                 val romDir = g.path.substringBeforeLast('/')
+                // Pistes citées par la feuille (« Jeu (Track 1).bin ») : elles suivent le nouveau nom quand elles portaient l'ancien.
+                if (sheet != null) for (s in byDir[romDir].orEmpty()) {
+                    val file = s.substringAfterLast('/')
+                    if (s == g.path || !file.startsWith(g.baseName) || file !in sheet || RomOrganizer.ext(s) in sheetExt) continue
+                    val dest = "$romDir/$name${file.removePrefix(g.baseName)}"
+                    if (dest !in existing && Cmd.validPath(dest) && targets.add(dest.lowercase())) comp += Rename(s, dest)
+                }
                 for (s in siblings) {
                     val file = s.substringAfterLast('/')
                     if (s == g.path || !file.startsWith(prefix)) continue
@@ -143,12 +164,28 @@ class RomRenamer(private val shell: PrivilegedShell, private val logFile: File) 
                     val rest = file.removePrefix(prefix)
                     if (!saveExt.matches(rest) || (dir != romDir && saveDirs.none { dir == it || dir.startsWith("$it/") })) continue
                     val dest = "$dir/$name.$rest"
-                    if (dest !in existing) comp += Rename(s, dest)
+                    if (dest !in existing && comp.none { it.from == s }) comp += Rename(s, dest)
                 }
             }
-            return RenamePlan(moves, comp, discs, exists)
+            // Feuilles qui citent un fichier renommé (pistes d'un .cue, disques d'un .m3u) : leur contenu suit.
+            val all = moves + comp
+            val edits = sheets.mapNotNull { (path, content) ->
+                if ('\uFFFD' in content) return@mapNotNull null
+                val dir = path.substringBeforeLast('/')
+                var text = content
+                for (m in all.filter { it.from.substringBeforeLast('/') == dir && it.from != path }.sortedByDescending { it.from.length }) {
+                    text = text.replace(m.from.substringAfterLast('/'), m.to.substringAfterLast('/'))
+                }
+                if (text != content) SheetEdit(path, text) else null
+            }
+            return RenamePlan(moves, comp, discs, exists, edits)
         }
     }
+
+    /** Contenu des feuilles de disque des dossiers de jeux (petits fichiers texte). */
+    suspend fun sheets(siblings: List<String>): Map<String, String> =
+        siblings.filter { RomOrganizer.ext(it) in sheetExt && saveDirs.none { d -> it.startsWith("$d/") } && Cmd.validPath(it) }.take(400)
+            .associateWith { shell.exec("head -c 65536 ${Cmd.quote(it)} 2>/dev/null").output }.filterValues { it.isNotBlank() }
 
     suspend fun siblings(games: List<Game>): List<String> {
         val dirs = (games.map { it.path.substringBeforeLast('/') }.distinct() + saveDirs).filter(Cmd::validPath)
@@ -156,29 +193,44 @@ class RomRenamer(private val shell: PrivilegedShell, private val logFile: File) 
         return shell.exec("find ${dirs.joinToString(" ") { Cmd.quote(it) }} -maxdepth 2 -type f 2>/dev/null | head -n 40000").output.lines().filter { it.startsWith("/") }
     }
 
-    /** Applique le plan. Renvoie le nombre de jeux renommés. */
-    suspend fun apply(plan: RenamePlan): Int {
-        val done = mutableListOf<Rename>()
-        var games = 0
-        for (m in plan.games + plan.companions) {
-            if (!Cmd.validPath(m.from) || !Cmd.validPath(m.to)) continue
-            val ok = shell.exec("[ -e ${Cmd.quote(m.to)} ] || mv -n ${Cmd.quote(m.from)} ${Cmd.quote(m.to)}; [ -e ${Cmd.quote(m.from)} ] || echo OK").output.contains("OK")
-            if (ok) { done += m; if (m in plan.games) games++ }
+    /** Applique le plan : contenu des feuilles d'abord (copie gardée), puis les fichiers. Renvoie le nombre de jeux renommés. */
+    suspend fun apply(plan: RenamePlan, workDir: File): Int {
+        val log = mutableListOf<String>()
+        workDir.mkdirs()
+        val failedSheets = mutableSetOf<String>()
+        for (e in plan.edits) {
+            val bak = e.path + ".avant-renommage"
+            if (!Cmd.validPath(e.path) || !Cmd.validPath(bak)) { failedSheets += e.path; continue }
+            val tmp = File(workDir, "sheet.tmp").also { it.writeText(e.content) }
+            val ok = shell.exec("cp -f ${Cmd.quote(e.path)} ${Cmd.quote(bak)} && echo OK").output.contains("OK") &&
+                shell.exec("cat > ${Cmd.quote(e.path)}", stdin = tmp).ok
+            if (ok) log += "E\t${e.path}\t$bak" else failedSheets += e.path
         }
-        runCatching { logFile.writeText(done.joinToString("\n") { it.to + "\t" + it.from }) }
+        var games = 0
+        // Une feuille qu'on n'a pas pu réécrire garde ses pistes telles quelles : on ne touche pas aux fichiers de son dossier.
+        val blockedDirs = failedSheets.map { it.substringBeforeLast('/') }.toSet()
+        for (m in plan.games + plan.companions) {
+            if (!Cmd.validPath(m.from) || !Cmd.validPath(m.to) || m.from.substringBeforeLast('/') in blockedDirs) continue
+            val ok = shell.exec("[ -e ${Cmd.quote(m.to)} ] || mv -n ${Cmd.quote(m.from)} ${Cmd.quote(m.to)}; [ -e ${Cmd.quote(m.from)} ] || echo OK").output.contains("OK")
+            if (ok) { log += "M\t${m.to}\t${m.from}"; if (m in plan.games) games++ }
+        }
+        runCatching { logFile.writeText(log.joinToString("\n")) }
         return games
     }
 
     fun canUndo() = logFile.exists() && logFile.length() > 0
 
-    /** Remet les anciens noms du dernier renommage. Renvoie le nombre de fichiers remis. */
+    /** Remet les anciens noms (et l'ancien contenu des feuilles) du dernier renommage. Renvoie le nombre de fichiers remis. */
     suspend fun undo(): Int {
         val lines = runCatching { logFile.readLines() }.getOrDefault(emptyList())
         var n = 0
         for (l in lines.reversed()) {
-            val now = l.substringBefore('\t'); val old = l.substringAfter('\t', "")
-            if (!Cmd.validPath(now) || !Cmd.validPath(old)) continue
-            if (shell.exec("[ -e ${Cmd.quote(old)} ] || mv -n ${Cmd.quote(now)} ${Cmd.quote(old)}; [ -e ${Cmd.quote(now)} ] || echo OK").output.contains("OK")) n++
+            val parts = l.split('\t')
+            // Ancien format du journal : « nouveau<TAB>ancien ».
+            val (kind, a, b) = if (parts.size == 3) Triple(parts[0], parts[1], parts[2]) else if (parts.size == 2) Triple("M", parts[0], parts[1]) else continue
+            if (!Cmd.validPath(a) || !Cmd.validPath(b)) continue
+            if (kind == "E") { shell.exec("[ -e ${Cmd.quote(b)} ] && mv -f ${Cmd.quote(b)} ${Cmd.quote(a)}"); continue }
+            if (shell.exec("[ -e ${Cmd.quote(b)} ] || mv -n ${Cmd.quote(a)} ${Cmd.quote(b)}; [ -e ${Cmd.quote(a)} ] || echo OK").output.contains("OK")) n++
         }
         runCatching { logFile.delete() }
         return n
