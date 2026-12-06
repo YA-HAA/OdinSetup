@@ -1203,8 +1203,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (!shizuku.exec("cat > $tmp", stdin = apk).ok) return@withContext "Copie refusée par le système."
                     apk.delete()
                     _ui.update { it.copy(selfUpdateMsg = "Installation de 0.1.$latest : l'appli va se fermer et se rouvrir seule.", selfUpdateProgress = null) }
-                    // Détaché : l'installation tue notre propre processus, la suite doit continuer sans nous.
-                    shizuku.exec("nohup sh -c 'sleep 1; pm install -r $tmp; rm -f $tmp; monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1' >/dev/null 2>&1 &")
+                    // Script détaché dans son propre groupe (setsid) : l'installation tue notre processus, la suite doit survivre.
+                    // Il note ce qui se passe (lu par le diagnostic) et relance l'appli plusieurs fois, par deux moyens.
+                    val pkg = ctx.packageName
+                    val log = "/data/local/tmp/odinsetup-update.log"
+                    val script = "/data/local/tmp/odinsetup-update.sh"
+                    val body = """
+                        exec >$log 2>&1
+                        date; echo "installation"
+                        sleep 1
+                        pm install -r $tmp; echo "pm install -> $?"
+                        rm -f $tmp
+                        for i in 1 2 3 4 5 6; do
+                          sleep 2
+                          am start -n $pkg/.MainActivity -a android.intent.action.MAIN -c android.intent.category.LAUNCHER; echo "am start -> ${'$'}?"
+                          sleep 2
+                          if [ -n "${'$'}(pidof $pkg)" ]; then echo "relancée (essai ${'$'}i)"; exit 0; fi
+                          monkey -p $pkg -c android.intent.category.LAUNCHER 1; echo "monkey -> ${'$'}?"
+                        done
+                        echo "relance impossible"
+                    """.trimIndent()
+                    shizuku.exec("cat > $script", stdin = body.toByteArray().let { b -> File(ctx.cacheDir, "upd.sh").also { it.writeBytes(b) } })
+                    File(ctx.cacheDir, "upd.sh").delete()
+                    shizuku.exec("chmod 755 $script; setsid nohup sh $script >/dev/null 2>&1 &")
                     "Installation de 0.1.$latest lancée : l'appli va se fermer et se rouvrir seule. Si rien ne se passe, active « Installer via USB » dans les options développeur.\n$notes"
                 }
             } catch (e: CancellationException) { throw e } catch (e: Exception) { "Mise à jour impossible : ${e.message}" }
@@ -1280,6 +1301,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         appendLine("--- Dernier test des cœurs RetroArch ---")
                         appendLine(runCatching { coreTest.readText().take(5000) }.getOrDefault(""))
                     }
+                    val upd = shizuku.exec("cat /data/local/tmp/odinsetup-update.log 2>/dev/null").output.trim()
+                    if (upd.isNotEmpty()) { appendLine("--- Dernière mise à jour de l'appli ---"); appendLine(upd.take(2000)) }
                     val launch = File(ctx.filesDir, "last_launch.log")
                     if (launch.exists()) {
                         appendLine("--- Dernier lancement depuis Ma Bibliothèque ---")
