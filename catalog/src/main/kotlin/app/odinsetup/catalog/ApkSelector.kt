@@ -29,12 +29,16 @@ object ApkSelector {
         return assets.filter { abisOf(it.name).isEmpty() }.ifEmpty { assets }
     }
 
-    fun select(
+    /** Variantes à nom de paquet maquillé (GameHub, DroidDeck…) ou APK annexes : jamais en premier. */
+    private val variantRx = Regex("antutu|benchmark|ludashi|genshin|pubg|spoof", RegexOption.IGNORE_CASE)
+
+    /** APK candidats, du meilleur au moins bon : le premier est celui qu'on installe, les suivants servent de repli. */
+    fun ranked(
         assets: List<Asset>,
         settings: SourceSettings,
         preferredIndex: Int,
         deviceAbis: List<String>,
-    ): Asset? {
+    ): List<Asset> {
         var c = assets.filter { it.name.substringBefore('?').endsWith(".apk", ignoreCase = true) }
 
         if (settings.apkFilterRegEx.isNotBlank()) {
@@ -42,15 +46,23 @@ object ApkSelector {
             c = c.filter { rx.containsMatchIn(it.name) != settings.invertApkFilter }
         }
         if (settings.autoApkFilterByArch) c = filterArch(c, deviceAbis)
+        val pool = c
 
         // Préfère une build "release" à une build "debug" quand les deux existent.
         val release = c.filterNot { it.name.contains("debug", ignoreCase = true) }
         if (release.isNotEmpty()) c = release
 
-        // Certaines versions joignent un APK annexe (ex. AnTuTu chez DroidDeck) : on ne le prend jamais en premier.
-        val noExtras = c.filterNot { Regex("antutu|benchmark", RegexOption.IGNORE_CASE).containsMatchIn(it.name) }
-        if (noExtras.isNotEmpty()) c = noExtras
+        val plain = c.filterNot { variantRx.containsMatchIn(it.name) }
+        if (plain.isNotEmpty()) c = plain
 
-        return c.getOrNull(preferredIndex) ?: c.firstOrNull()
+        val first = c.getOrNull(preferredIndex) ?: c.firstOrNull() ?: return emptyList()
+        return listOf(first) + c.filter { it !== first } + pool.filter { it !in c }
     }
+
+    fun select(
+        assets: List<Asset>,
+        settings: SourceSettings,
+        preferredIndex: Int,
+        deviceAbis: List<String>,
+    ): Asset? = ranked(assets, settings, preferredIndex, deviceAbis).firstOrNull()
 }

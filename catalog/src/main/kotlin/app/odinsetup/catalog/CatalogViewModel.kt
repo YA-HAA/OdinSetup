@@ -31,7 +31,7 @@ data class ItemUi(
         get() = when {
             installedVersion == null -> AppStatus.NOT_INSTALLED
             remote == null -> AppStatus.INSTALLED_UNCHECKED
-            else -> when (Versions.state(installedVersion, remote.version)) {
+            else -> when (InstalledTags.state(entry.id, installedVersion, remote.version)) {
                 UpdateState.UP_TO_DATE -> AppStatus.UP_TO_DATE
                 UpdateState.UPDATE_AVAILABLE -> AppStatus.UPDATE_AVAILABLE
                 UpdateState.DIFFERENT_UNKNOWN_ORDER -> AppStatus.VERSION_DIFFERS
@@ -144,16 +144,22 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                     patch(id) { it.copy(step = "Recherche de la version…", error = null) }
                     val rel = item.remote ?: resolver.resolve(item.entry).also { r -> patch(id) { it.copy(remote = r) } }
                     patch(id) { it.copy(step = "Téléchargement ${rel.version}", progress = 0f) }
-                    val apk = downloader.download(rel.asset, "${item.entry.id}-${rel.version}.apk") { p -> patch(id) { it.copy(progress = p) } }
-                    val pkg = ApkDownloader.packageNameOf(pm, apk)
-                    if (pkg == null || !item.entry.acceptsPackage(pkg, _state.value.items.map { it.entry })) {
-                        apk.delete()
+                    val all = _state.value.items.map { it.entry }
+                    val (apk, pkg) = downloader.downloadMatching(
+                        rel, "${item.entry.id}-${rel.version}.apk",
+                        { f -> ApkDownloader.packageNameOf(pm, f) }, { p -> p != null && item.entry.acceptsPackage(p, all) },
+                    ) { p -> patch(id) { it.copy(progress = p) } }
+                    if (apk == null) {
                         patch(id) { it.copy(error = "APK refusé : paquet inattendu ($pkg).", step = null, progress = null) }
                         continue
                     }
                     patch(id) { it.copy(step = "Installation (confirme à l'écran)", progress = null) }
                     when (val r = installer.install(apk)) {
-                        InstallResult.Success -> { ok++; patch(id) { it.copy(installedVersion = versionOf(it.entry), step = null) } }
+                        InstallResult.Success -> {
+                            ok++
+                            InstalledTags.mark(id, versionOf(item.entry), rel.version)
+                            patch(id) { it.copy(installedVersion = versionOf(it.entry), step = null) }
+                        }
                         InstallResult.Cancelled -> patch(id) { it.copy(error = "Installation annulée.", step = null) }
                         is InstallResult.Failure -> patch(id) { it.copy(error = r.message, step = null) }
                     }
