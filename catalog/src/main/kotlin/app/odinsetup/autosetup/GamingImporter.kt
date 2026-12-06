@@ -70,7 +70,7 @@ class GamingImporter(private val shell: PrivilegedShell, private val journal: Se
         if (isFile(dest)) { log("$label : ${src.substringAfterLast('/')} déjà en place", false); return }
         shell.exec("mkdir -p ${Cmd.quote(destDir)}")
         val ok = shell.exec("cp ${Cmd.quote(src)} ${Cmd.quote(dest)}").ok && isFile(dest)
-        if (ok) journal?.addFile(dest)
+        if (ok) { journal?.addFile(dest); SharedAccess.open(shell, dest) }
         log("$label : ${src.substringAfterLast('/')} " + if (ok) "copié" else "copie refusée vers $destDir", !ok)
     }
 

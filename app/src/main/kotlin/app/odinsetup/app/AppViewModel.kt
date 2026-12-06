@@ -842,6 +842,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val s = _ui.value
                 val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = folders)
                 val injector = ConfigInjector(shizuku, File(ctx.cacheDir, "inject"), journal)
+                // Les fichiers créés par le shell appartiennent à « shell » : l'émulateur ne peut ni les lire ni les réécrire
+                // (Dolphin oubliait son dossier de jeux à chaque fermeture). On les lui ouvre avant tout.
+                val stillClosed = profile.flatMap { it.packages }.distinct().filter { versionOf(listOf(it)) != null }
+                    .associateWith { app.odinsetup.autosetup.SharedAccess.repair(shizuku, it) }.filterValues { it > 0 }
                 // Un émulateur resté ouvert réécrit sa config en se fermant et efface nos réglages : on ferme d'abord
                 // seulement ceux dont la config va changer (un essai à blanc le dit). Les autres restent tranquilles :
                 // fermer de force Dolphin faisait disparaître sa liste de jeux.
@@ -853,6 +857,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .applyProfile(profile, { versionOf(listOf(it)) != null }, s.applyUnverified, dryRun = false)
                     .filter { !it.message.startsWith("non installé") }
                 val extra = mutableListOf<LogLine>()
+                for ((p, n) in stillClosed) extra += LogLine("$p : $n fichier(s) créés par Odin Setup restent illisibles pour l'émulateur (droits non modifiables).", true)
                 if (versionOf(listOf("org.dolphinemu.dolphinemu")) != null) {
                     // Dossiers de jeux GameCube / Wii écrits directement dans Dolphin.ini (essai : Dolphin a l'accès « tous les
                     // fichiers » via l'import). On ne touche jamais à un choix fait dans Dolphin : lien content://, ou fichier
@@ -881,6 +886,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             shizuku.exec("[ -f ${app.odinsetup.booster.Cmd.quote("$ini.avant-auto")} ] || cp $q ${app.odinsetup.booster.Cmd.quote("$ini.avant-auto")}")
                             val tmp = File(ctx.cacheDir, "dolphin.ini.tmp").also { it.writeText(lines.joinToString("\n")) }
                             val ok = shizuku.exec("cat > $q", stdin = tmp).ok
+                            app.odinsetup.autosetup.SharedAccess.open(shizuku, ini)
                             extra += LogLine(if (ok) "Dolphin : dossiers de jeux réglés (${dirs.joinToString { it.substringAfterLast('/') }}). Ouvre Dolphin : tes jeux doivent y être." else "Dolphin : écriture des dossiers de jeux refusée", !ok)
                         }
                     }
