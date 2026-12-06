@@ -979,6 +979,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .applyProfile(profile, { versionOf(listOf(it)) != null }, s.applyUnverified, dryRun = false)
                     .filter { !it.message.startsWith("non installé") }
                 val extra = mutableListOf<LogLine>()
+                // RetroArch ne charge un cœur que depuis son dossier interne, où l'appli n'a pas le droit d'écrire. On dépose donc
+                // les cœurs téléchargés là où son menu « Installer ou restaurer un cœur » les propose (dossier de téléchargements).
+                val raPkg = listOf("com.retroarch.aarch64", "com.retroarch").firstOrNull { versionOf(listOf(it)) != null }
+                if (raPkg != null) {
+                    val q = app.odinsetup.booster.Cmd::quote
+                    val src = "/storage/emulated/0/RetroArch/cores"
+                    val cfg = shizuku.exec("cat ${q("/sdcard/Android/data/$raPkg/files/retroarch.cfg")} 2>/dev/null").output
+                    val dl = Regex("(?m)^core_assets_directory\\s*=\\s*\"([^\"]*)\"").find(cfg)?.groupValues?.get(1)
+                        ?.takeIf { it.startsWith("/storage/") && app.odinsetup.booster.Cmd.validPath(it) } ?: "/storage/emulated/0/RetroArch/downloads"
+                    val n = shizuku.exec("ls ${q(src)}/*_libretro_android.so 2>/dev/null | wc -l").output.trim().toIntOrNull() ?: 0
+                    if (n > 0) {
+                        shizuku.exec("mkdir -p ${q(dl)} && cp -n ${q(src)}/*_libretro_android.so ${q(dl)}/ 2>/dev/null")
+                        extra += LogLine("RetroArch : $n cœur(s) prêts dans $dl. À faire une fois dans RetroArch : Charger un cœur → Installer ou restaurer un cœur → choisir chaque fichier. (Ou « Télécharger un cœur ».) Sans ça, les jeux rétro restent sur écran noir.", false)
+                    }
+                }
                 for ((p, n) in stillClosed) extra += LogLine("$p : $n fichier(s) créés par Odin Setup restent illisibles pour l'émulateur (droits non modifiables).", true)
                 if (versionOf(listOf("org.dolphinemu.dolphinemu")) != null) {
                     // Dossiers de jeux GameCube / Wii écrits directement dans Dolphin.ini (essai : Dolphin a l'accès « tous les

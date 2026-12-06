@@ -26,8 +26,25 @@ class Prefs(context: Context) {
     var shader: ShaderChoice
         get() = enum("shader", ShaderChoice.NONE)
         set(v) { p.edit().putString("shader", v.name).apply() }
+    /** Vrai sans manette intégrée (téléphone) : le menu RetroArch tactile y est plus pratique que le menu « console ». */
+    val isPhone: Boolean = runCatching {
+        android.view.InputDevice.getDeviceIds().none { id ->
+            val d = android.view.InputDevice.getDevice(id) ?: return@none false
+            val pad = d.sources and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD
+            pad && !d.isVirtual && (android.os.Build.VERSION.SDK_INT < 29 || !d.isExternal)
+        }
+    }.getOrDefault(false)
+
+    init {
+        Reco.phone = isPhone
+        // Une fois : l'ancien réglage par défaut (Ozone) devient le menu mobile sur téléphone. Un choix fait ensuite est gardé.
+        if (!p.getBoolean("menu_theme_auto_v1", false)) {
+            p.edit().apply { if (isPhone) putString("menu_theme", MenuTheme.GLUI.name) }.putBoolean("menu_theme_auto_v1", true).apply()
+        }
+    }
+
     var menuTheme: MenuTheme
-        get() = enum("menu_theme", MenuTheme.OZONE)
+        get() = enum("menu_theme", if (isPhone) MenuTheme.GLUI else MenuTheme.OZONE)
         set(v) { p.edit().putString("menu_theme", v.name).apply() }
     var romsRootOverride: String?
         get() = p.getString("roms_root", null)

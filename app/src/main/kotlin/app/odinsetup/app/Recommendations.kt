@@ -66,7 +66,9 @@ object Reco {
     val aspect = AspectChoice.ORIGINAL_4_3 to "Image fidèle, sans déformation."
     val confirm = ConfirmButton.SOUTH to "Standard Android : la plupart des émulateurs l'utilisent déjà."
     val shader = ShaderChoice.NONE to "Aucun coût en performance ; à changer ensuite selon tes goûts."
-    val theme = MenuTheme.OZONE to "Lisible à la manette comme au tactile."
+    /** Réglé au démarrage : téléphone (pas de manette intégrée) ou console. */
+    @Volatile var phone = false
+    val theme get() = if (phone) MenuTheme.GLUI to "Menu tactile, comme RetroArch sur téléphone." else MenuTheme.OZONE to "Lisible à la manette comme au tactile."
 
     /** 1080p sur Snapdragon haut de gamme (écran 1080p), 2x ailleurs. */
     fun retroUpscale(profile: DeviceProfile?): Pair<RetroUpscale, String> =
