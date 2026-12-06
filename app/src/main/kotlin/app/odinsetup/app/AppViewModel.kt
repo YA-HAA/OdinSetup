@@ -892,27 +892,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     private val busyWindow by lazy { BusyWindow(getApplication<Application>()) }
 
-    /** Message affiché par-dessus tout pendant une opération longue : (titre, détail, avancement, plein écran ?). null : rien. */
-    private fun busyOf(u: AppUi): BusyInfo? = when {
-        u.coresTest != null -> BusyInfo("Test des cœurs RetroArch", "En cours : ${u.coresTest}\nNe touche à rien, l'appli revient toute seule.", u.coresFraction, true)
-        u.selfUpdateRunning -> BusyInfo("Mise à jour d'Odin Setup", u.selfUpdateMsg.orEmpty(), u.selfUpdateProgress, true)
-        // Installations : simple bandeau, pour ne jamais cacher la boîte de confirmation d'Android si elle apparaît.
-        u.running && u.installBlocked == null -> BusyInfo("Installation · ${u.stepTitle}", u.currentItem.orEmpty(), u.progress, false)
-        u.appsBusy != null -> BusyInfo(u.appsBusy, u.appsItem.orEmpty(), u.appsProgress, false)
-        u.reapplyRunning -> BusyInfo("Réappliquer les réglages", u.reapplyLog.lastOrNull()?.text.orEmpty(), null, false)
-        else -> null
-    }
-    private var grantTried = false
-    private class BusyInfo(val title: String, val detail: String, val fraction: Float?, val full: Boolean)
+    /** Vrai quand une boîte d'Android (confirmation d'installation, autorisation) est au premier plan : le plein écran la cacherait. */
+    private val promptOnTop = kotlinx.coroutines.flow.MutableStateFlow(false)
 
-    private fun watchBusy() = viewModelScope.launch {
-        var shown = false
-        _ui.collect { u ->
-            val b = busyOf(u)
-            if (b == null) { if (shown) { busyWindow.hide(); shown = false } }
-            else { busyShow(b.title, b.detail, b.fraction, b.full); shown = true }
+    /** Message affiché par-dessus tout pendant une opération longue : (titre, détail, avancement, plein écran ?). null : rien. */
+    private fun busyOf(u: AppUi, prompt: Boolean): BusyInfo? {
+        val ask = if (prompt) "\nAndroid te demande une confirmation : valide-la." else ""
+        return when {
+            u.coresTest != null -> BusyInfo("Test des cœurs RetroArch", "En cours : ${u.coresTest}\nNe touche à rien, l'appli revient toute seule.", u.coresFraction, true)
+            u.selfUpdateRunning -> BusyInfo("Mise à jour d'Odin Setup", u.selfUpdateMsg.orEmpty() + ask, u.selfUpdateProgress, !prompt)
+            // Installation complète : plein écran, sauf si Android affiche une boîte à valider (alors simple bandeau, pour ne pas la cacher).
+            u.running && u.installBlocked == null -> BusyInfo("Installation · ${u.stepTitle}", u.currentItem.orEmpty() + ask, u.progress, !prompt)
+            u.appsBusy != null -> BusyInfo(u.appsBusy, u.appsItem.orEmpty() + ask, u.appsProgress, !prompt)
+            u.reapplyRunning -> BusyInfo("Réappliquer les réglages", u.reapplyLog.lastOrNull()?.text.orEmpty() + ask, null, !prompt)
+            else -> null
         }
     }
+    private class BusyInfo(val title: String, val detail: String, val fraction: Float?, val full: Boolean)
+
+    private fun watchBusy() {
+        viewModelScope.launch {
+            var shown = false
+            kotlinx.coroutines.flow.combine(_ui, promptOnTop) { u, p -> busyOf(u, p) }.collect { b ->
+                if (b == null) { if (shown) { busyWindow.hide(); shown = false } }
+                else { busyShow(b.title, b.detail, b.fraction, b.full); shown = true }
+            }
+        }
+        // Sonde : pendant une installation, repère la boîte de confirmation d'Android pour laisser l'écran libre.
+        viewModelScope.launch {
+            while (true) {
+                delay(1500)
+                val u = _ui.value
+                val longOp = (u.running || u.appsBusy != null || u.reapplyRunning || u.selfUpdateRunning) && u.coresTest == null
+                if (!longOp) { if (promptOnTop.value) promptOnTop.value = false; continue }
+                val top = runCatching { shizuku.exec("dumpsys activity activities | grep -E 'topResumedActivity|ResumedActivity' | head -n 2").output }.getOrDefault("")
+                promptOnTop.value = Regex("packageinstaller|PackageInstaller|permissioncontroller|InstallStaging|UninstallerActivity|InstallConfirm", RegexOption.IGNORE_CASE).containsMatchIn(top)
+            }
+        }
+    }
+
+    private var grantTried = false
 
     /** Autorise l'affichage par-dessus les autres applis (Shizuku le peut) puis montre le message plein écran. */
     private suspend fun busyShow(title: String, detail: String, fraction: Float?, full: Boolean) {
