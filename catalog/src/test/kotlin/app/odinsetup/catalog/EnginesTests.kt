@@ -39,10 +39,10 @@ class EnginesTests {
     }
 
     @Test fun pathsFollowChosenFolders() {
-        val p = ProfileBuilder.build(SetupChoices(), romsRoot = "/storage/emulated/0/Roms", biosRoot = "/storage/ABCD-1234/BIOS", folderNames = mapOf("gc" to "GameCube"))
-        val dolphin = p.first { it.name == "Dolphin : général" }.edits
-        assertEquals("/storage/emulated/0/Roms/GameCube", dolphin.first { it.key == "ISOPath0" }.value)
-        assertEquals("/storage/emulated/0/Roms/wii", dolphin.first { it.key == "ISOPath1" }.value)
+        val p = ProfileBuilder.build(SetupChoices(), romsRoot = "/storage/emulated/0/Roms", biosRoot = "/storage/ABCD-1234/BIOS", folderNames = mapOf("dreamcast" to "Dreamcast"))
+        val fly = p.first { it.name.startsWith("Flycast") }.edits
+        assertEquals("/storage/emulated/0/Roms/Dreamcast", fly.first { it.key == "Dreamcast.ContentPath" }.value)
+        assertTrue(p.first { it.name == "Dolphin : général" }.edits.none { it.key.startsWith("ISOPath") })
         val ra = p.first { it.name == "RetroArch" }.edits
         assertEquals("\"/storage/ABCD-1234/BIOS\"", ra.first { it.key == "system_directory" }.value)
         assertEquals("\"/storage/emulated/0/Roms\"", ra.first { it.key == "rgui_browser_directory" }.value)
@@ -140,8 +140,8 @@ class EnginesTests {
     }
 
     @Test fun userChosenGameFolderIsKept() {
-        val t = ConfigProfiles.odin2Portal.first { it.name == "Dolphin : général" }
-        assertTrue(app.odinsetup.autosetup.ConfigDiscovery.userChosePaths("[General]\nISOPath2 = content://x/tree/primary%3ARoms", t))
-        assertTrue(!app.odinsetup.autosetup.ConfigDiscovery.userChosePaths("[General]\nISOPath0 = /storage/emulated/0/Roms/gc", t))
+        val t = ConfigProfiles.odin2Portal.first { it.name.startsWith("Flycast") }
+        assertTrue(app.odinsetup.autosetup.ConfigDiscovery.userChosePaths("[config]\nDreamcast.ContentPath = /a;content://x/tree/primary%3ARoms", t))
+        assertTrue(!app.odinsetup.autosetup.ConfigDiscovery.userChosePaths("[config]\nDreamcast.ContentPath = /storage/emulated/0/Roms/dreamcast", t))
     }
 }
