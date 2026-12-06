@@ -92,6 +92,9 @@ class Prefs(context: Context) {
     var coresVerified: Set<String>
         get() = p.getStringSet("cores_verified", emptySet()).orEmpty().toSet()
         set(v) { p.edit().putStringSet("cores_verified", v).apply() }
+    var coresNoGame: Set<String>
+        get() = p.getStringSet("cores_nogame", emptySet()).orEmpty().toSet()
+        set(v) { p.edit().putStringSet("cores_nogame", v).apply() }
     var githubToken: String
         get() = p.getString("github_token", "").orEmpty()
         set(v) { p.edit().putString("github_token", v.trim()).apply() }

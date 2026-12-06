@@ -12,6 +12,9 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -41,7 +44,7 @@ private val OledDark = darkColorScheme(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = OledDark) { Surface(Modifier.fillMaxSize(), color = Color.Black) { Root() } } }
+        setContent { MaterialTheme(colorScheme = OledDark) { Surface(Modifier.fillMaxSize(), color = Color.Black) { Root(); BusyOverlay() } } }
     }
 }
 
@@ -82,6 +85,34 @@ private fun Root() {
             2 -> AppsScreen()
             3 -> BoosterScreen()
             else -> SettingsScreen()
+        }
+    }
+}
+
+
+/**
+ * Écran noir plein écran avec gros titre, détail et pourcentage, pour les opérations longues (test des cœurs, mise à jour de l'appli).
+ * Recouvre tout : pendant ce temps, rien d'autre n'est touchable.
+ */
+@Composable
+private fun BusyOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.viewModel()) {
+    val ui by vm.ui.collectAsState()
+    val (title, detail, fraction) = when {
+        ui.coresTest != null -> Triple("Test des cœurs RetroArch", "En cours : ${ui.coresTest}\nRetroArch s'affiche un instant, c'est normal. L'appli revient toute seule.", ui.coresFraction)
+        ui.selfUpdateRunning -> Triple("Mise à jour d'Odin Setup", ui.selfUpdateMsg.orEmpty(), ui.selfUpdateProgress)
+        else -> return
+    }
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxSize().background(Color.Black).clickable(enabled = true, indication = null, interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }) {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(Modifier.padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(20.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineMedium, color = Color.White)
+            if (fraction != null) {
+                Text("${(fraction * 100).toInt().coerceIn(0, 100)} %", style = MaterialTheme.typography.displayLarge, color = Color.White)
+                androidx.compose.material3.LinearProgressIndicator(progress = { fraction.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
+            } else androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+            Text(detail, style = MaterialTheme.typography.bodyLarge, color = Color(0xFFCCCCCC), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
