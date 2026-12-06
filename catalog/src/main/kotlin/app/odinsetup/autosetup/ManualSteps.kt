@@ -56,6 +56,8 @@ object ManualSteps {
         if (xiaomi) add(ManualStep(
             "xiaomi-usb", "Xiaomi : autoriser l'installation silencieuse",
             "Paramètres → Paramètres supplémentaires → Options pour les développeurs : active « Installer via USB » et « Débogage USB (paramètres de sécurité) ». Sinon chaque installation demande une confirmation.",
+            // « Installer via USB » est lisible : l'appli coche l'étape toute seule quand l'option est active.
+            done = shell.exec("getprop persist.security.adbinstall").output.trim() == "1",
             optional = true,
         ))
         for ((name, pkg) in missingConfigs) add(ManualStep(
