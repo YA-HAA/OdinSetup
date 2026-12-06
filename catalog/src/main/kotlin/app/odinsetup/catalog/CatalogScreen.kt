@@ -1,6 +1,8 @@
 package app.odinsetup.catalog
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -67,10 +69,10 @@ fun CatalogScreen(vm: CatalogViewModel = viewModel()) {
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.fullPortal) }, enabled = !s.installing) { Text("Pack complet") }
-                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.retroOnly) }, enabled = !s.installing) { Text("Rétro seul") }
-                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.streamingAndPorts) }, enabled = !s.installing) { Text("Streaming et ports") }
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.fullPortal) }, enabled = !s.installing) { Text("Pack complet", maxLines = 1, softWrap = false) }
+                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.retroOnly) }, enabled = !s.installing) { Text("Rétro seul", maxLines = 1, softWrap = false) }
+                    OutlinedButton(onClick = { vm.selectPreset(CatalogExtras.streamingAndPorts) }, enabled = !s.installing) { Text("Streaming et ports", maxLines = 1, softWrap = false) }
                 }
             }
         },
