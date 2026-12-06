@@ -959,6 +959,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val cfgDir = "/storage/emulated/0/Android/data/$ra/files"
                 val ok = mutableSetOf<String>(); val noGame = mutableSetOf<String>()
                 val lines = mutableListOf<String>()
+                // Échauffement : le premier lancement de RetroArch (démarrage à froid) se bloque souvent plus de 15 s sur Xiaomi et faussait le premier cœur.
+                _ui.update { it.copy(coresTest = "préparation de RetroArch…") }
+                shizuku.exec("am force-stop $ra; monkey -p $ra -c android.intent.category.LAUNCHER 1")
+                delay(9000)
                 cores.forEachIndexed { i, core ->
                     val label = core.removeSuffix("_libretro_android.so")
                     _ui.update { it.copy(coresTest = "$label (${i + 1}/${cores.size})", coresFraction = i / cores.size.toFloat()) }
@@ -993,8 +997,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     shizuku.exec("touch /data/local/tmp/odinsetup-core-mark")
                     delay(1100)
                     shizuku.exec(cmd)
-                    // Jeux zippés ou lourds : RetroArch met du temps à écrire son historique. On sonde jusqu'à 18 s.
-                    for (t in 1..9) {
+                    // Jeux zippés ou lourds : RetroArch met du temps à écrire son historique. On sonde jusqu'à 22 s.
+                    for (t in 1..11) {
                         delay(2000)
                         val hist = shizuku.exec(
                             "for f in $(find /storage/emulated/0/RetroArch $cfgDir -maxdepth 4 -name 'content_history.lpl' -newer /data/local/tmp/odinsetup-core-mark 2>/dev/null); do cat \"\$f\"; done",
