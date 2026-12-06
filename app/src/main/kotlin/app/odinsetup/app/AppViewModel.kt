@@ -1,5 +1,7 @@
 package app.odinsetup.app
 
+import app.odinsetup.library.CoverRepository
+import app.odinsetup.library.RomRenamer
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -862,8 +864,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private val coverRepo by lazy { app.odinsetup.library.CoverRepository(http, File(getApplication<Application>().filesDir, "covers")) }
-    private val renamer by lazy { app.odinsetup.library.RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
+    private val coverRepo by lazy { CoverRepository(http, File(getApplication<Application>().filesDir, "covers")) }
+    private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
 
     /** Prépare le renommage des jeux d'après leur jaquette ; rien n'est fait avant confirmation. */
     fun planRename() {
