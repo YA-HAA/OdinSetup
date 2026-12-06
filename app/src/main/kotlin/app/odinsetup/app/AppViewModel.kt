@@ -232,7 +232,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         CatalogExtras.bind(getApplication<Application>().getSharedPreferences("odinsetup", 0))
-        watchBusy()
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListener(binderListener)
         Shizuku.addBinderDeadListener(deadListener)
@@ -932,6 +931,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var grantTried = false
+
+    // Démarré ici, après les propriétés dont il dépend : dans le premier bloc init, elles ne sont pas encore créées (plantage au lancement).
+    init { watchBusy() }
 
     /** Autorise l'affichage par-dessus les autres applis (Shizuku le peut) puis montre le message plein écran. */
     private suspend fun busyShow(title: String, detail: String, fraction: Float?, full: Boolean) {
