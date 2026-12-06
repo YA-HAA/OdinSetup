@@ -133,9 +133,8 @@ object ConfigProfiles {
             listOf("$D/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini"), "$D/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini",
             listOf(
                 Edit("Core", "GFXBackend", "Vulkan"),
-                Edit("General", "ISOPaths", "2", verified = false, userPath = true),
-                Edit("General", "ISOPath0", "$ROMS/gc", verified = false, userPath = true),
-                Edit("General", "ISOPath1", "$ROMS/wii", verified = false, userPath = true),
+                // Pas de dossier de jeux ici : Dolphin Android ne lit que les dossiers choisis avec son bouton « + »
+                // (un chemin écrit à la main n'affiche aucun jeu). On ne touche donc jamais à ISOPaths.
                 // Langue des jeux GameCube : 0 anglais, 1 allemand, 2 français (la langue Wii est dans SYSCONF, non modifiable ici).
                 Edit("Core", "SelectedLanguage", "2"),
             ),

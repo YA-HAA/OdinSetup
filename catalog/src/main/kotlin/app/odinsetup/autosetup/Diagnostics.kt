@@ -118,6 +118,8 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
                 out.appendLine("  fichier : $path" + if (known == null) "  (détecté automatiquement)" else "")
                 val text = sh("cat ${Cmd.quote(path)}")
                 val keepPaths = ConfigDiscovery.userChosePaths(text, t)
+                text.lineSequence().filter { "content://" in it || it.trimStart().startsWith("ISOPath") }.take(12)
+                    .forEach { out.appendLine("  dossier de jeux : ${it.trim().take(200)}") }
                 for (e in t.edits) {
                     val now = ConfigDiscovery.valueOf(text, e.section, e.key)
                     val mark = when {
