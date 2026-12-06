@@ -134,12 +134,16 @@ object GameLauncher {
             else -> {
                 val core = cores[game.system] ?: return emptyList()
                 listOf("com.retroarch.aarch64", "com.retroarch").map { p ->
-                    p to "${n(p, RA_ACTIVITY)} $CLEAR -e ROM $rom -e LIBRETRO /data/data/$p/cores/${core}_libretro_android.so -e CONFIGFILE /storage/emulated/0/Android/data/$p/files/retroarch.cfg"
+                    p to "${n(p, RA_ACTIVITY)} $CLEAR -e ROM $rom -e LIBRETRO /data/data/$p/cores/${core}_libretro_android.so -e CONFIGFILE /storage/emulated/0/Android/data/$p/files/retroarch.cfg" +
+                        " -e DATADIR /data/data/$p -e SDCARD /storage/emulated/0 -e EXTERNAL /storage/emulated/0/Android/data/$p/files"
                 }
             }
         }
         return cmds.filter { isInstalled(it.first) }.map { it.second }
     }
+
+    /** Paquet visé par une commande de lancement (« am start -n paquet/activité »). */
+    fun packageOf(command: String): String? = Regex("am start -n ([A-Za-z0-9_.]+)/").find(command)?.groupValues?.get(1)
 
     /** `am start` signale ses échecs dans sa sortie, pas par son code de retour. */
     fun failed(output: String) = Regex("Error|Exception|does not exist|not found", RegexOption.IGNORE_CASE).containsMatchIn(output)
