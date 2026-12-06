@@ -848,6 +848,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .applyProfile(profile, { versionOf(listOf(it)) != null }, s.applyUnverified, dryRun = false)
                     .filter { !it.message.startsWith("non installé") }
                 val extra = mutableListOf<LogLine>()
+                if (versionOf(listOf("org.dolphinemu.dolphinemu")) != null) {
+                    extra += LogLine("Dolphin : le dossier de jeux se choisit une seule fois dans Dolphin (bouton « + »). L'appli n'y touche plus.", false)
+                }
                 val other = "${s.gamingRoot}/Roms"
                 if (other != s.romsRoot) {
                     val n = shizuku.exec("find ${app.odinsetup.booster.Cmd.quote(other)} -mindepth 2 -type f 2>/dev/null | wc -l").output.trim().toIntOrNull() ?: 0
