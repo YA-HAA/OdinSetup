@@ -854,6 +854,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     .filter { !it.message.startsWith("non installé") }
                 val extra = mutableListOf<LogLine>()
                 if (versionOf(listOf("org.dolphinemu.dolphinemu")) != null) {
+                    // Les anciennes versions écrivaient des chemins en clair (ISOPathN) dans Dolphin.ini ; Dolphin ne les lit pas
+                    // et ils masquent son propre choix. Un fichier écrit par nous (propriétaire « shell ») est nettoyé ; celui que
+                    // Dolphin a écrit lui-même n'est jamais touché.
+                    val ini = "/sdcard/Android/data/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini"
+                    val q = app.odinsetup.booster.Cmd.quote(ini)
+                    val owner = shizuku.exec("stat -c %U $q 2>/dev/null").output.trim()
+                    val has = shizuku.exec("grep -c '^ISOPath' $q 2>/dev/null").output.trim().toIntOrNull() ?: 0
+                    if (owner == "shell" && has > 0) {
+                        shizuku.exec("am force-stop org.dolphinemu.dolphinemu")
+                        val bak = app.odinsetup.booster.Cmd.quote("$ini.avant-nettoyage")
+                        shizuku.exec("[ -f $bak ] || cp $q $bak")
+                        shizuku.exec("sed -i -e '/^ISOPath[0-9]*[ ]*=/d' -e 's/^ISOPaths[ ]*=.*/ISOPaths = 0/' $q")
+                        extra += LogLine("Dolphin : anciens chemins de jeux écrits par Odin Setup retirés de Dolphin.ini (copie : Dolphin.ini.avant-nettoyage). Choisis ton dossier avec le bouton « + » dans Dolphin.", false)
+                    }
                     extra += LogLine("Dolphin : le dossier de jeux se choisit une seule fois dans Dolphin (bouton « + »). L'appli n'y touche plus.", false)
                 }
                 val other = "${s.gamingRoot}/Roms"
