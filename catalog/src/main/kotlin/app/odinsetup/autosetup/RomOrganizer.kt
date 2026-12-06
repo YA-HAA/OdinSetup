@@ -97,6 +97,14 @@ class RomOrganizer(
             "arcade|mame|fbneo|fba|neogeo" to "arcade",
         ).map { (w, k) -> Regex("(^|[^a-z0-9])($w)([^a-z0-9]|$)") to k }
 
+        /** Lignes « nombre|chemin/ » → clé console → nom du dossier, en préférant le dossier le plus rempli. */
+        fun pickFolders(lines: List<String>): Map<String, String> =
+            lines.mapNotNull { l ->
+                val n = l.substringBefore('|').trim().toIntOrNull() ?: return@mapNotNull null
+                val name = l.substringAfter('|').trim().trimEnd('/').substringAfterLast('/')
+                if (name.isBlank() || name.startsWith(".")) null else folderKey(name)?.let { Triple(it, name, n) }
+            }.sortedByDescending { it.third }.distinctBy { it.first }.associate { it.first to it.second }
+
         /** Console correspondant à un nom de dossier (« Gb », « GBA roms », « PS1 »…). */
         fun folderKey(name: String): String? = folderHint("/x/$name/f")
 
@@ -216,9 +224,11 @@ class RomOrganizer(
 
     /** Sous-dossiers existants de la destination, par console. */
     suspend fun existingFolders(): Map<String, String> {
-        val out = shell.exec("find ${Cmd.quote(romsRoot)} -mindepth 1 -maxdepth 1 -type d 2>/dev/null").output
-        return out.lineSequence().map { it.trim().substringAfterLast('/') }.filter { it.isNotBlank() && !it.startsWith(".") }
-            .mapNotNull { n -> folderKey(n)?.let { it to n } }.distinctBy { it.first }.toMap()
+        // « nombre de fichiers|chemin » : si deux dossiers désignent la même console (gc et gamecube), on garde celui qui contient des jeux.
+        val out = shell.exec(
+            "for d in ${Cmd.quote(romsRoot)}/*/; do [ -d \"\$d\" ] && echo \"\$(find \"\$d\" -type f 2>/dev/null | head -200 | wc -l)|\$d\"; done 2>/dev/null",
+        ).output
+        return pickFolders(out.lines())
     }
 
     /** Dossiers de ROMs déjà présents à la racine des stockages (Roms, ROMs, Games, Jeux, Emulation…). */

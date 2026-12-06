@@ -117,9 +117,11 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
                 }
                 out.appendLine("  fichier : $path" + if (known == null) "  (détecté automatiquement)" else "")
                 val text = sh("cat ${Cmd.quote(path)}")
+                val keepPaths = ConfigDiscovery.userChosePaths(text, t)
                 for (e in t.edits) {
                     val now = ConfigDiscovery.valueOf(text, e.section, e.key)
                     val mark = when {
+                        e.userPath && keepPaths -> "conservé (dossier choisi dans l'émulateur)"
                         now == null -> "absent"
                         now == e.value -> "ok"
                         now.trim('"').equals(e.value.trim('"'), ignoreCase = true) && e.value.trim('"').startsWith("/") -> "ok (seule la casse du chemin diffère)"

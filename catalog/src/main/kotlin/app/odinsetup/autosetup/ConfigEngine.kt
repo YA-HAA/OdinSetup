@@ -65,6 +65,8 @@ data class Edit(
     val value: String,
     val verified: Boolean = true,
     val qtDefaultPair: Boolean = false,
+    /** Dossier de jeux : jamais réécrit si l'utilisateur en a choisi un dans l'émulateur (chemin content://). */
+    val userPath: Boolean = false,
 )
 
 data class ConfigTarget(
@@ -114,7 +116,7 @@ object ConfigProfiles {
                 Edit("EmuCore", "EnableWideScreenPatches", "true"),
                 Edit("EmuCore", "EnableNoInterlacingPatches", "true"),
                 Edit("Folders", "Bios", BIOS, verified = false),
-                Edit("GameList", "RecursivePaths", "$ROMS/ps2", verified = false),
+                Edit("GameList", "RecursivePaths", "$ROMS/ps2", verified = false, userPath = true),
             ),
         ),
         ConfigTarget(
@@ -131,9 +133,9 @@ object ConfigProfiles {
             listOf("$D/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini"), "$D/org.dolphinemu.dolphinemu/files/Config/Dolphin.ini",
             listOf(
                 Edit("Core", "GFXBackend", "Vulkan"),
-                Edit("General", "ISOPaths", "2", verified = false),
-                Edit("General", "ISOPath0", "$ROMS/gc", verified = false),
-                Edit("General", "ISOPath1", "$ROMS/wii", verified = false),
+                Edit("General", "ISOPaths", "2", verified = false, userPath = true),
+                Edit("General", "ISOPath0", "$ROMS/gc", verified = false, userPath = true),
+                Edit("General", "ISOPath1", "$ROMS/wii", verified = false, userPath = true),
                 // Langue des jeux GameCube : 0 anglais, 1 allemand, 2 français (la langue Wii est dans SYSCONF, non modifiable ici).
                 Edit("Core", "SelectedLanguage", "2"),
             ),
@@ -147,7 +149,7 @@ object ConfigProfiles {
                 Edit("GPU", "PGXPEnable", "true"),
                 Edit("GPU", "PGXPTextureCorrection", "true", verified = false),
                 Edit("BIOS", "SearchDirectory", BIOS, verified = false),
-                Edit("GameList", "RecursivePaths", "$ROMS/psx", verified = false),
+                Edit("GameList", "RecursivePaths", "$ROMS/psx", verified = false, userPath = true),
                 Edit("Main", "SetupWizardIncomplete", "false", verified = false),
             ),
         ),
@@ -179,7 +181,7 @@ object ConfigProfiles {
             listOf("$D/com.flycast.emulator/files/emu.cfg", "$D/com.flycast.emulator/files/data/emu.cfg"), null,
             listOf(
                 // Dreamcast.ContentPath est documenté dans le wiki Flycast ; les trois autres clés ne sont pas recoupées.
-                Edit("config", "Dreamcast.ContentPath", "$ROMS/dreamcast"),
+                Edit("config", "Dreamcast.ContentPath", "$ROMS/dreamcast", userPath = true),
                 Edit("config", "pvr.rend", "4", verified = false),
                 Edit("config", "rend.Resolution", "1080", verified = false),
                 Edit("config", "rend.WideScreen", "yes", verified = false),
@@ -235,6 +237,13 @@ object ConfigDiscovery {
 
     fun fileNames(t: ConfigTarget): List<String> =
         (t.candidates + listOfNotNull(t.createAt)).map { it.substringAfterLast('/') }.filter { Cmd.validValue(it) }.distinct()
+
+    /** Vrai si l'utilisateur a choisi un dossier de jeux dans l'émulateur (sélecteur Android → chemin content://). */
+    fun userChosePaths(text: String, t: ConfigTarget): Boolean {
+        val prefixes = t.edits.filter { it.userPath }.map { it.key.trimEnd { c -> c.isDigit() } }.distinct()
+        if (prefixes.isEmpty()) return false
+        return text.lineSequence().any { l -> "content://" in l && prefixes.any { l.trimStart().startsWith(it) } }
+    }
 
     /** Dossiers où chercher : données et média de l'appli, plus les dossiers racine que ses chemins habituels utilisent (PSP, Azahar…). */
     fun searchRoots(t: ConfigTarget, pkgs: List<String>): List<String> {
@@ -344,7 +353,9 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
             val unverifiedApplied = mutableListOf<String>()
             val skipped = mutableListOf<String>()
             var changed = false
+            val keepPaths = ConfigDiscovery.userChosePaths(text, t)
             for (e in t.edits) {
+                if (e.userPath && keepPaths) continue
                 if (!e.verified && !applyUnverified) { skipped += e.key; continue }
                 var r = IniEditor.set(lines, e.section, e.key, e.value, t.sep)
                 if (e.qtDefaultPair) {
@@ -361,6 +372,7 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
                 append(if (applied.isEmpty()) "déjà à jour" else "modifié : ${applied.joinToString()}")
                 if (unverifiedApplied.isNotEmpty()) append(" · clés non recoupées appliquées : ${unverifiedApplied.joinToString()}")
                 if (skipped.isNotEmpty()) append(" · non appliqué : ${skipped.joinToString()}")
+                if (keepPaths) append(" · dossier de jeux choisi dans l'émulateur conservé")
             }
             if (!changed || dryRun) { out += InjectLine(t.name, true, (if (dryRun && changed) "(test) " else "") + note); continue }
 
