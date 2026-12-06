@@ -11,6 +11,7 @@ import app.odinsetup.catalog.acceptsPackage
 import app.odinsetup.catalog.ConsoleGroup
 import app.odinsetup.catalog.ConsoleMap
 import app.odinsetup.catalog.InstallResult
+import app.odinsetup.catalog.InstalledTags
 import app.odinsetup.catalog.ReleaseResolver
 import app.odinsetup.catalog.UpdateState
 import app.odinsetup.catalog.Versions
@@ -219,7 +220,7 @@ class FullAutoSetupManager(
                             try {
                                 val rel = resolver.resolve(entry)
                                 val local = installedVersion(entry)
-                                if (local != null && Versions.state(local, rel.version) == UpdateState.UP_TO_DATE) {
+                                if (local != null && InstalledTags.state(entry.id, local, rel.version) == UpdateState.UP_TO_DATE) {
                                     progress.set(idx, 1000)
                                     return@withPermit Res(listOf("${entry.name} : déjà à jour ($local)" to false), null, true)
                                 }
@@ -228,12 +229,13 @@ class FullAutoSetupManager(
                                     return@withPermit Res(listOf("(test) ${entry.name} : téléchargerait ${rel.version}" to false), null, true)
                                 }
                                 val t0 = System.nanoTime()
-                                val apk = downloader.download(rel.asset, "${entry.id}-${rel.version}.apk") { f -> progress.set(idx, (f * 1000).toInt()) }
+                                val (apk, pkg) = downloader.downloadMatching(
+                                    rel, "${entry.id}-${rel.version}.apk",
+                                    { f -> packageNameOf(f) }, { p -> p != null && entry.acceptsPackage(p, catalog) },
+                                ) { f -> progress.set(idx, (f * 1000).toInt()) }
                                 val secs = (System.nanoTime() - t0) / 1_000_000_000
                                 progress.set(idx, 1000)
-                                val pkg = packageNameOf(apk)
-                                if (pkg == null || !entry.acceptsPackage(pkg, catalog)) {
-                                    apk.delete()
+                                if (apk == null || pkg == null) {
                                     return@withPermit Res(listOf("${entry.name} : APK refusé (paquet inattendu : $pkg)" to true), null, false)
                                 }
                                 Res(listOf("${entry.name} ${rel.version} : téléchargé en ${secs} s" to false), Pending(entry, apk, pkg, local != null, rel.version), true)
@@ -283,6 +285,7 @@ class FullAutoSetupManager(
                     when (result) {
                         InstallResult.Success -> {
                             if (!p.wasInstalled) journal?.addPackage(p.pkg)
+                            InstalledTags.mark(p.entry.id, installedVersion(p.entry), p.version)
                             log("${p.entry.name} ${p.version} : installé")
                             closeApp(p.pkg)
                         }

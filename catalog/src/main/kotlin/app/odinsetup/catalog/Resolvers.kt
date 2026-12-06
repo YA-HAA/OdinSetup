@@ -84,10 +84,11 @@ internal class ForgeResolver(private val http: Http, private val abis: List<Stri
                         ?.removePrefix("sha256:")?.takeIf { h -> h.length == 64 },
                 )
             }
-            val asset = ApkSelector.select(assets, s, entry.app.preferredApkIndex, abis) ?: continue
+            val ranked = ApkSelector.ranked(assets, s, entry.app.preferredApkIndex, abis)
+            val asset = ranked.firstOrNull() ?: continue
             val raw = if (s.releaseTitleAsVersion) (r.name ?: r.tagName) else r.tagName
             val version = Versions.extract(raw, s) ?: Versions.normalize(raw)
-            return ResolvedRelease(version, r.tagName, asset, r.prerelease)
+            return ResolvedRelease(version, r.tagName, asset, r.prerelease, ranked.drop(1).take(4))
         }
         return null
     }

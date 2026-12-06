@@ -119,6 +119,8 @@ data class ResolvedRelease(
     val tag: String,
     val asset: Asset,
     val prerelease: Boolean = false,
+    /** Autres APK de la même release, essayés si le premier n'est pas le bon paquet. */
+    val alternatives: List<Asset> = emptyList(),
 )
 
 class ResolveException(message: String, cause: Throwable? = null) : Exception(message, cause)

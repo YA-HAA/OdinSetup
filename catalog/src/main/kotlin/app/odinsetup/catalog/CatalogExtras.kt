@@ -35,6 +35,7 @@ object CatalogExtras {
     fun bind(prefs: android.content.SharedPreferences) {
         prefs.all.forEach { (k, v) -> if (k.startsWith("pkg_") && v is String) learned[k.removePrefix("pkg_")] = v }
         onLearn = { id, pkg -> prefs.edit().putString("pkg_$id", pkg).apply() }
+        InstalledTags.bind(prefs)
     }
 
     fun learn(id: String, pkg: String) { if (learned.put(id, pkg) != pkg) onLearn(id, pkg) }
@@ -57,4 +58,30 @@ fun CatalogEntry.acceptsPackage(pkg: String?, others: Collection<CatalogEntry> =
     if (others.any { it.id != id && pkg in it.packageCandidates }) return false
     CatalogExtras.learn(id, pkg)
     return true
+}
+
+/**
+ * Certaines applis gardent le même nom de version entre deux releases (tag « 1.1.2P1 », appli « 1.1.2 ») : la comparaison
+ * dirait « mise à jour disponible » pour toujours. On retient donc la release installée par l'appli.
+ */
+object InstalledTags {
+    private val seen = ConcurrentHashMap<String, String>()
+    @Volatile private var save: (String, String) -> Unit = { _, _ -> }
+
+    fun bind(prefs: android.content.SharedPreferences) {
+        prefs.all.forEach { (k, v) -> if (k.startsWith("tag_") && v is String) seen[k.removePrefix("tag_")] = v }
+        save = { id, v -> prefs.edit().putString("tag_$id", v).apply() }
+    }
+
+    /** À appeler après une installation réussie de la release [remote] ; [local] = version lue ensuite sur l'appareil. */
+    fun mark(id: String, local: String?, remote: String) {
+        if (local == null) return
+        val v = "$local|$remote"
+        if (seen.put(id, v) != v) save(id, v)
+    }
+
+    fun isCurrent(id: String, local: String, remote: String): Boolean = seen[id] == "$local|$remote"
+
+    fun state(id: String, local: String, remote: String): UpdateState =
+        if (isCurrent(id, local, remote)) UpdateState.UP_TO_DATE else Versions.state(local, remote)
 }

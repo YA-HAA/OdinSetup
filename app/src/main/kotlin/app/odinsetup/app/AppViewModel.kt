@@ -25,6 +25,7 @@ import app.odinsetup.booster.BoostOptions
 import app.odinsetup.catalog.ConsoleGroup
 import app.odinsetup.catalog.ConsoleMap
 import app.odinsetup.catalog.InstallResult
+import app.odinsetup.catalog.InstalledTags
 import app.odinsetup.booster.Cmd
 import app.odinsetup.catalog.UpdateState
 import app.odinsetup.catalog.Versions
@@ -587,7 +588,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun appHasUpdate(e: EmuChoice): Boolean {
         val remote = _ui.value.appsRemote[e.id] ?: return false
         val local = e.installedVersion ?: return false
-        return Versions.state(local, remote) == UpdateState.UPDATE_AVAILABLE
+        return InstalledTags.state(e.id, local, remote) == UpdateState.UPDATE_AVAILABLE
     }
 
     fun checkAppUpdates() {
@@ -631,14 +632,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     try {
                         _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : recherche", appsItemProgress = null, appsProgress = base) }
                         val rel = resolver.resolve(entry)
-                        val apk = downloader.download(rel.asset, "${entry.id}-${rel.version}.apk") { f ->
+                        val (apk, pkg) = downloader.downloadMatching(
+                            rel, "${entry.id}-${rel.version}.apk",
+                            { f -> ApkDownloader.packageNameOf(ctx.packageManager, f) }, { p -> p != null && p in entry.packageCandidates },
+                        ) { f ->
                             _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : téléchargement", appsItemProgress = f, appsProgress = base + 0.6f * f / targets.size) }
                         }
-                        val pkg = ApkDownloader.packageNameOf(ctx.packageManager, apk)
-                        if (pkg == null || pkg !in entry.packageCandidates) { apk.delete(); note("${e.name} : APK refusé (paquet inattendu : $pkg)", true); return@forEachIndexed }
+                        if (apk == null || pkg == null) { note("${e.name} : APK refusé (paquet inattendu : $pkg)", true); return@forEachIndexed }
                         _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : installation, ne touche à rien", appsItemProgress = null, appsProgress = base + 0.7f / targets.size) }
                         when (val r = installer.install(apk)) {
-                            InstallResult.Success -> { note("${e.name} ${rel.version} : à jour"); shizuku.exec("am force-stop $pkg") }
+                            InstallResult.Success -> {
+                                InstalledTags.mark(e.id, versionOf(e.packages), rel.version)
+                                note("${e.name} ${rel.version} : à jour"); shizuku.exec("am force-stop $pkg")
+                            }
                             InstallResult.Cancelled -> note("${e.name} : annulé", true)
                             is InstallResult.Failure -> note("${e.name} : ${r.message}", true)
                         }

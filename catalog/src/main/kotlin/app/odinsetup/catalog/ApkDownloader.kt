@@ -55,6 +55,28 @@ class ApkDownloader(private val client: OkHttpClient, cacheDir: File) {
             out
         }
 
+    /**
+     * Télécharge l'APK de [rel] ; si son paquet n'est pas accepté, essaie les autres APK de la release.
+     * @return le fichier et son paquet, ou (null, dernier paquet vu) si aucun ne convient.
+     */
+    suspend fun downloadMatching(
+        rel: ResolvedRelease,
+        fileName: String,
+        packageOf: (File) -> String?,
+        accepts: (String?) -> Boolean,
+        onProgress: (Float) -> Unit,
+    ): Pair<File?, String?> {
+        var last: String? = null
+        for (asset in listOf(rel.asset) + rel.alternatives) {
+            val apk = download(asset, fileName, onProgress)
+            val pkg = packageOf(apk)
+            if (accepts(pkg)) return apk to pkg
+            last = pkg
+            apk.delete()
+        }
+        return null to last
+    }
+
     fun clearCache() = dir.listFiles()?.forEach { it.delete() }
 
     companion object {
