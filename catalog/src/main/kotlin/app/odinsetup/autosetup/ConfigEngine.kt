@@ -305,7 +305,9 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
         val tmp = File(workDir, "inject.tmp").also { it.parentFile?.mkdirs(); it.writeText(text) }
         val dir = path.substringBeforeLast('/')
         shell.exec("mkdir -p ${Cmd.quote(dir)}")
-        return shell.exec("cat > ${Cmd.quote(path)}", stdin = tmp).ok
+        val ok = shell.exec("cat > ${Cmd.quote(path)}", stdin = tmp).ok
+        if (ok) SharedAccess.open(shell, path)
+        return ok
     }
 
     /**

@@ -139,6 +139,7 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
                 val tree = lines("find ${Cmd.quote(top)} -maxdepth 3 2>/dev/null | head -n 40", 40)
                 if (tree.isNotEmpty()) { out.appendLine("$top :"); tree.forEach { out.appendLine("  " + it.removePrefix(top)) } }
             }
+            out.appendLine("Fichiers créés par Odin Setup que l'appli ne peut pas écrire : ${SharedAccess.closed(shell, installed)}")
             if (installed == "org.dolphinemu.dolphinemu") {
                 out.appendLine("Dolphin : droits des fichiers de config :")
                 lines("ls -l $D/$installed/files/Config 2>&1", 12).forEach { out.appendLine("  $it") }
