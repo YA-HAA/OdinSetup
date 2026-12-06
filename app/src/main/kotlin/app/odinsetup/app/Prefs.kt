@@ -56,6 +56,10 @@ class Prefs(context: Context) {
     var sharedCoresDir: Boolean
         get() = p.getBoolean("shared_cores_dir", false)
         set(v) { p.edit().putBoolean("shared_cores_dir", v).apply() }
+    /** Vrai dès que la bibliothèque a trouvé des jeux : l'appli s'ouvre alors dessus. */
+    var startOnLibrary: Boolean
+        get() = p.getBoolean("start_on_library", false)
+        set(v) { p.edit().putBoolean("start_on_library", v).apply() }
     var githubToken: String
         get() = p.getString("github_token", "").orEmpty()
         set(v) { p.edit().putString("github_token", v.trim()).apply() }
