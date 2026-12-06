@@ -232,6 +232,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         CatalogExtras.bind(getApplication<Application>().getSharedPreferences("odinsetup", 0))
+        watchBusy()
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListener(binderListener)
         Shizuku.addBinderDeadListener(deadListener)
@@ -889,6 +890,40 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Lance chaque cœur RetroArch seul, sans jeu, et lit son journal : chargé = vérifié, absent = à installer.
      * RetroArch passe un instant à l'écran ; l'appli revient ensuite d'elle-même.
      */
+    private val busyWindow by lazy { BusyWindow(getApplication<Application>()) }
+
+    /** Message affiché par-dessus tout pendant une opération longue : (titre, détail, avancement, plein écran ?). null : rien. */
+    private fun busyOf(u: AppUi): BusyInfo? = when {
+        u.coresTest != null -> BusyInfo("Test des cœurs RetroArch", "En cours : ${u.coresTest}\nNe touche à rien, l'appli revient toute seule.", u.coresFraction, true)
+        u.selfUpdateRunning -> BusyInfo("Mise à jour d'Odin Setup", u.selfUpdateMsg.orEmpty(), u.selfUpdateProgress, true)
+        // Installations : simple bandeau, pour ne jamais cacher la boîte de confirmation d'Android si elle apparaît.
+        u.running && u.installBlocked == null -> BusyInfo("Installation · ${u.stepTitle}", u.currentItem.orEmpty(), u.progress, false)
+        u.appsBusy != null -> BusyInfo(u.appsBusy, u.appsItem.orEmpty(), u.appsProgress, false)
+        u.reapplyRunning -> BusyInfo("Réappliquer les réglages", u.reapplyLog.lastOrNull()?.text.orEmpty(), null, false)
+        else -> null
+    }
+    private var grantTried = false
+    private class BusyInfo(val title: String, val detail: String, val fraction: Float?, val full: Boolean)
+
+    private fun watchBusy() = viewModelScope.launch {
+        var shown = false
+        _ui.collect { u ->
+            val b = busyOf(u)
+            if (b == null) { if (shown) { busyWindow.hide(); shown = false } }
+            else { busyShow(b.title, b.detail, b.fraction, b.full); shown = true }
+        }
+    }
+
+    /** Autorise l'affichage par-dessus les autres applis (Shizuku le peut) puis montre le message plein écran. */
+    private suspend fun busyShow(title: String, detail: String, fraction: Float?, full: Boolean) {
+        val ctx = getApplication<Application>()
+        if (!busyWindow.available && !grantTried) {
+            grantTried = true
+            shizuku.exec("appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow")
+        }
+        busyWindow.show(title, detail, fraction, full)
+    }
+
     fun testCores() {
         val ra = listOf("com.retroarch.aarch64", "com.retroarch").firstOrNull { versionOf(listOf(it)) != null } ?: return
         if (_ui.value.coresTest != null || !requireReady()) return
@@ -908,8 +943,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(coresTest = "$label (${i + 1}/${cores.size})", coresFraction = i / cores.size.toFloat()) }
                     val game = games.firstOrNull { app.odinsetup.library.GameLauncher.cores[it.system] == label }
                     if (game == null) {
-                        noGame += core; lines += "– $label : aucun jeu de ce type dans ta bibliothèque, impossible à tester"
-                        report.appendLine("$core → sans jeu"); _ui.update { it.copy(coresReport = lines.toList()) }
+                        // Pas de jeu pour ce cœur : repli sur un fichier factice. Seuls certains cœurs écrivent alors « Libretro path ».
+                        shizuku.exec("printf 'odinsetup' > /storage/emulated/0/RetroArch/odinsetup-test.bin; am force-stop $ra; logcat -c 2>/dev/null")
+                        shizuku.exec(
+                            "am start -n $ra/com.retroarch.browser.retroactivity.RetroActivityFuture --activity-clear-task --activity-clear-top " +
+                                "-e ROM /storage/emulated/0/RetroArch/odinsetup-test.bin -e LIBRETRO /data/data/$ra/cores/$core -e CONFIGFILE $cfgDir/retroarch.cfg " +
+                                "-e DATADIR /data/data/$ra -e SDCARD /storage/emulated/0 -e EXTERNAL $cfgDir",
+                        )
+                        delay(4500)
+                        val l2 = shizuku.exec("logcat -d -t 4000 2>/dev/null | grep -i -E 'RetroArch|libretro|dlopen' | tail -n 40").output
+                        shizuku.exec("rm -f /storage/emulated/0/RetroArch/odinsetup-test.bin")
+                        if (app.odinsetup.autosetup.CoreCheck.classify(l2) == true) {
+                            ok += core; lines += "✓ $label : chargé (test sans jeu)"; report.appendLine("$core → chargé (fichier factice)")
+                        } else {
+                            noGame += core; lines += "– $label : aucun jeu de ce type dans ta bibliothèque, impossible à tester"; report.appendLine("$core → sans jeu")
+                        }
+                        _ui.update { it.copy(coresReport = lines.toList()) }
                         return@forEachIndexed
                     }
                     val cmd = app.odinsetup.library.GameLauncher.commands(game) { it == ra }.firstOrNull()
@@ -918,13 +967,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     shizuku.exec("touch /data/local/tmp/odinsetup-core-mark")
                     delay(1100)
                     shizuku.exec(cmd)
-                    delay(6000)
-                    val log = shizuku.exec("logcat -d -t 6000 2>/dev/null | grep -i -E 'RetroArch|libretro|dlopen' | tail -n 40").output
-                    // Preuve la plus sûre : RetroArch ajoute le jeu à son historique, avec le cœur utilisé.
-                    val hist = shizuku.exec(
-                        "for f in $(find /storage/emulated/0/RetroArch $cfgDir -maxdepth 4 -name 'content_history.lpl' -newer /data/local/tmp/odinsetup-core-mark 2>/dev/null); do cat \"\$f\"; done",
-                    ).output
-                    val inHistory = hist.contains(core) && hist.contains(game.fileName.take(40))
+                    // Jeux zippés ou lourds : RetroArch met du temps à écrire son historique. On sonde jusqu'à 18 s.
+                    var inHistory = false
+                    var log = ""
+                    for (t in 1..9) {
+                        delay(2000)
+                        val hist = shizuku.exec(
+                            "for f in $(find /storage/emulated/0/RetroArch $cfgDir -maxdepth 4 -name 'content_history.lpl' -newer /data/local/tmp/odinsetup-core-mark 2>/dev/null); do cat \"\$f\"; done",
+                        ).output
+                        inHistory = hist.contains(core) && hist.contains(game.fileName.take(40))
+                        log = shizuku.exec("logcat -d -t 6000 2>/dev/null | grep -i -E 'RetroArch|libretro|dlopen' | tail -n 40").output
+                        if (inHistory || app.odinsetup.autosetup.CoreCheck.classify(log) != null) break
+                    }
                     val verdict = inHistory || app.odinsetup.autosetup.CoreCheck.classify(log) == true
                     if (verdict) ok += core
                     lines += if (verdict) "✓ $label : chargé (${game.title.take(28)})" else "✗ $label : pas chargé (à installer dans RetroArch)"
