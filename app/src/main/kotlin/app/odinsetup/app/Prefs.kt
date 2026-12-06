@@ -88,6 +88,10 @@ class Prefs(context: Context) {
     var manualDone: Set<String>
         get() = p.getStringSet("manual_done", emptySet()).orEmpty().toSet()
         set(v) { p.edit().putStringSet("manual_done", v).apply() }
+    /** Cœurs RetroArch dont le test de chargement a réussi. */
+    var coresVerified: Set<String>
+        get() = p.getStringSet("cores_verified", emptySet()).orEmpty().toSet()
+        set(v) { p.edit().putStringSet("cores_verified", v).apply() }
     var githubToken: String
         get() = p.getString("github_token", "").orEmpty()
         set(v) { p.edit().putString("github_token", v.trim()).apply() }

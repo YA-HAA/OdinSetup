@@ -6,7 +6,26 @@ import app.odinsetup.booster.PrivilegedShell
  * Une étape qu'Android ne laisse pas faire à l'appli. [done] : true/false quand l'appli sait le vérifier,
  * null quand seul l'utilisateur peut le dire (case à cocher). [pkg] : appli à ouvrir pour la faire.
  */
-data class ManualStep(val id: String, val title: String, val how: String, val pkg: String? = null, val done: Boolean? = null, val optional: Boolean = false)
+data class ManualStep(
+    val id: String, val title: String, val how: String, val pkg: String? = null, val done: Boolean? = null, val optional: Boolean = false,
+    /** Avancement à l'intérieur de l'étape (ex. « 4/9 » cœurs vérifiés). */
+    val sub: String? = null,
+    /** Bouton de vérification propre à l'étape (« tester-coeurs »). */
+    val action: String? = null,
+)
+
+/** Lit le journal d'un RetroArch lancé avec un seul cœur, sans jeu : le cœur est-il chargé ? null = on ne sait pas dire. */
+object CoreCheck {
+    private val loaded = Regex("Loading dynamic libretro core|Version of libretro API|Loaded libretro core|\\[Core\\]: .*(Name|Version)", RegexOption.IGNORE_CASE)
+    private val missing = Regex("Failed to open libretro core|dlopen failed|cannot open shared object|library .* not found|Could not find libretro core|No such file", RegexOption.IGNORE_CASE)
+    fun classify(log: String): Boolean? = when {
+        missing.containsMatchIn(log) -> false
+        loaded.containsMatchIn(log) -> true
+        else -> null
+    }
+    fun coreFiles(listing: String): List<String> =
+        listing.lines().map { it.trim().substringAfterLast('/') }.filter { Regex("^[a-z0-9_]+_libretro_android\\.so$").matches(it) }.distinct().sorted()
+}
 
 object ManualSteps {
     private const val D = "/sdcard/Android/data"
@@ -22,6 +41,7 @@ object ManualSteps {
     suspend fun build(
         shell: PrivilegedShell, shizukuReady: Boolean, installed: (String) -> Boolean,
         missingConfigs: List<Pair<String, String?>>, steamGridKey: Boolean, xiaomi: Boolean,
+        coresVerified: Set<String> = emptySet(),
     ): List<ManualStep> = buildList {
         add(ManualStep(
             "shizuku", "Démarrer Shizuku",
@@ -40,12 +60,19 @@ object ManualSteps {
             pkg, done = false,
         ))
         val ra = listOf("com.retroarch.aarch64", "com.retroarch").firstOrNull(installed)
-        if (ra != null) add(ManualStep(
-            "retroarch-coeurs", "RetroArch : installer les cœurs",
-            "Dans RetroArch : Charger un cœur → Installer ou restaurer un cœur → touche chaque fichier de la liste, un par un. Android réserve ce dossier à RetroArch. " +
-                "C'est fait quand « Charger un cœur » liste les cœurs. Sans ça : écran noir pour GB, GBC, GBA, NES, SNES, N64, Mega Drive, Saturn, PC Engine, arcade.",
-            ra,
-        ))
+        if (ra != null) {
+            val cores = CoreCheck.coreFiles(shell.exec("ls /storage/emulated/0/RetroArch/cores 2>/dev/null").output)
+            val ok = cores.count { it in coresVerified }
+            add(ManualStep(
+                "retroarch-coeurs", "RetroArch : installer les cœurs",
+                "Dans RetroArch : Charger un cœur → Installer ou restaurer un cœur → touche chaque fichier de la liste, un par un (Android réserve ce dossier à RetroArch). " +
+                    "Puis touche « Tester les cœurs » : l'appli lance chaque cœur une seconde pour vérifier. Sans eux : écran noir pour GB, GBC, GBA, NES, SNES, N64, Mega Drive, Saturn, PC Engine, arcade.",
+                ra,
+                done = if (cores.isNotEmpty() && ok == cores.size) true else null,
+                sub = if (cores.isEmpty()) "aucun cœur à installer : touche « Réappliquer les réglages »" else "$ok/${cores.size} cœurs vérifiés",
+                action = if (cores.isEmpty()) null else "tester-coeurs",
+            ))
+        }
         if (installed("org.dolphinemu.dolphinemu")) add(ManualStep(
             "dolphin-dossier", "Dolphin : choisir le dossier de jeux",
             "Dans Dolphin, touche le bouton « + » et choisis ton dossier GameCube (puis Wii si tu en as un). Odin Setup ne touche plus à ce choix ensuite.",

@@ -75,7 +75,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
 
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshManualSteps() }
     LazyColumn(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { ManualStepsCard(ui.manualSteps, ui.manualBusy, vm::refreshManualSteps, vm::toggleManualStep, vm::openApp) }
+        item { ManualStepsCard(ui.manualSteps, ui.manualBusy, ui.coresTest, vm::refreshManualSteps, vm::toggleManualStep, vm::openApp, vm::testCores) }
         item { ShizukuSetupCard(vm, ui) }
         item { ImportCard(vm, ui) }
         item { ReapplyCard(vm, ui) }
@@ -127,38 +127,51 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
 }
 
 
-/** Guide : tout ce qu'Android oblige à faire à la main, avec l'état de chaque étape et un bouton pour ouvrir la bonne appli. */
+/** Guide : tout ce qu'Android oblige à faire à la main, avec le compte des étapes faites et leur vérification. */
 @Composable
 private fun ManualStepsCard(
-    steps: List<app.odinsetup.autosetup.ManualStep>, busy: Boolean,
-    onRefresh: () -> Unit, onToggle: (String) -> Unit, onOpen: (String) -> Unit,
+    steps: List<app.odinsetup.autosetup.ManualStep>, busy: Boolean, coresTest: String?,
+    onRefresh: () -> Unit, onToggle: (String) -> Unit, onOpen: (String) -> Unit, onTestCores: () -> Unit,
 ) {
-    val todo = steps.count { it.done != true && !it.optional }
+    val required = steps.filter { !it.optional }
+    val doneN = required.count { it.done == true }
+    val optional = steps.filter { it.optional }
     androidx.compose.material3.Card {
         androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text("À faire à la main", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onRefresh, enabled = !busy) { Text(if (busy) "…" else "Vérifier") }
+                OutlinedButton(onRefresh, enabled = !busy && coresTest == null) { Text(if (busy) "…" else "Vérifier") }
             }
-            Text(
-                if (steps.isEmpty()) "Vérification en cours…" else if (todo == 0) "Tout est fait. Les étapes facultatives restent indiquées ci-dessous."
-                else "$todo étape(s) restante(s). Android ne laisse pas l'appli les faire à ta place.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (steps.isEmpty()) Text("Vérification en cours…", style = MaterialTheme.typography.bodySmall)
+            else {
+                Text(
+                    "$doneN/${required.size} étapes obligatoires faites" + (if (optional.isNotEmpty()) " · ${optional.count { it.done == true }}/${optional.size} facultatives" else ""),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = if (doneN == required.size) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                )
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { if (required.isEmpty()) 1f else doneN.toFloat() / required.size }, modifier = Modifier.fillMaxWidth(),
+                )
+            }
             steps.forEach { st ->
                 androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val mark = when { st.done == true -> "✓"; st.optional -> "○"; else -> "•" }
                     Text(
-                        "$mark ${st.title}" + (if (st.optional) " (facultatif)" else ""),
+                        "$mark ${st.title}" + (st.sub?.let { " ($it)" } ?: "") + (if (st.optional) " · facultatif" else ""),
                         style = MaterialTheme.typography.bodyLarge,
                         color = if (st.done == true) MaterialTheme.colorScheme.primary else if (st.optional) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
                     )
-                    if (st.done != true || st.id == "retroarch-coeurs") Text(st.how, style = MaterialTheme.typography.bodySmall)
+                    if (st.done != true) Text(st.how, style = MaterialTheme.typography.bodySmall)
+                    if (st.action == "tester-coeurs" && coresTest != null) {
+                        Text("Test en cours : $coresTest (RetroArch s'affiche un instant)", style = MaterialTheme.typography.bodySmall)
+                        androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        st.pkg?.let { p -> if (st.done != true) OutlinedButton({ onOpen(p) }) { Text("Ouvrir") } }
-                        // Étapes que l'appli ne sait pas vérifier : c'est toi qui dis quand c'est fait.
+                        st.pkg?.let { p -> if (st.done != true) OutlinedButton({ onOpen(p) }, enabled = coresTest == null) { Text("Ouvrir") } }
+                        if (st.action == "tester-coeurs" && st.done != true) OutlinedButton(onTestCores, enabled = coresTest == null) { Text("Tester les cœurs") }
+                        // Étapes que l'appli ne sait pas vérifier d'elle-même : c'est toi qui dis quand c'est fait.
                         if (st.id in setOf("retroarch-coeurs", "xiaomi-usb", "autres-dossiers")) {
-                            OutlinedButton({ onToggle(st.id) }) { Text(if (st.done == true) "Marquer à refaire" else "C'est fait") }
+                            OutlinedButton({ onToggle(st.id) }, enabled = coresTest == null) { Text(if (st.done == true) "Marquer à refaire" else "C'est fait") }
                         }
                     }
                 }
