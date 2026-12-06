@@ -411,7 +411,10 @@ private fun GameStep(vm: AppViewModel, ui: AppUi) {
         item { ShaderPreview(ui.shader) }
         item { UpscalePreview(ui.upscale) }
         item { Choice("Thème du menu RetroArch", MenuTheme.entries, ui.menuTheme, { it.label }, Reco.theme, vm::setMenuTheme) }
-        item { ThemePreview(ui.menuTheme) }
+        item {
+            if (ui.menuTheme == MenuTheme.GLUI) Text("Mobile : le menu tactile classique de RetroArch sur téléphone (liste simple, onglets en bas).", style = MaterialTheme.typography.bodySmall)
+            else ThemePreview(ui.menuTheme)
+        }
     }
 }
 

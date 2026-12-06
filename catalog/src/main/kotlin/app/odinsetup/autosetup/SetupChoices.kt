@@ -20,7 +20,7 @@ enum class RetroUpscale(val label: String, val n64_43: String?, val n64_169: Str
     FHD("1080p", "1440x1080", "1920x1080"),
     X4("4x (1440p, très gourmand)", "2560x1920", "2560x1440"),
 }
-enum class MenuTheme(val label: String, val driver: String) { OZONE("Ozone (colonnes modernes)", "ozone"), XMB("XMB (barre horizontale PSP/PS3)", "xmb") }
+enum class MenuTheme(val label: String, val driver: String) { GLUI("Mobile (tactile, comme sur téléphone)", "glui"), OZONE("Ozone (colonnes modernes)", "ozone"), XMB("XMB (barre horizontale PSP/PS3)", "xmb") }
 
 data class SetupChoices(
     val aspect: AspectChoice = AspectChoice.ORIGINAL_4_3,
