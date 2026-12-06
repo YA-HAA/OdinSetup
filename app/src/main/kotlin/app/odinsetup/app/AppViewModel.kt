@@ -841,10 +841,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val folders = refreshDestFolders()
                 val s = _ui.value
                 val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = folders)
-                // Un émulateur resté ouvert réécrit sa config en se fermant et efface nos réglages : on le ferme d'abord.
-                profile.flatMap { it.packages }.distinct().filter { versionOf(listOf(it)) != null }
+                val injector = ConfigInjector(shizuku, File(ctx.cacheDir, "inject"), journal)
+                // Un émulateur resté ouvert réécrit sa config en se fermant et efface nos réglages : on ferme d'abord
+                // seulement ceux dont la config va changer (un essai à blanc le dit). Les autres restent tranquilles :
+                // fermer de force Dolphin faisait disparaître sa liste de jeux.
+                val preview = injector.applyProfile(profile, { versionOf(listOf(it)) != null }, s.applyUnverified, dryRun = true)
+                val toChange = preview.filter { it.message.startsWith("(test)") }.map { it.target }.toSet()
+                profile.filter { it.name in toChange }.flatMap { it.packages }.distinct().filter { versionOf(listOf(it)) != null }
                     .forEach { shizuku.exec("am force-stop $it") }
-                val lines = ConfigInjector(shizuku, File(ctx.cacheDir, "inject"), journal)
+                val lines = injector
                     .applyProfile(profile, { versionOf(listOf(it)) != null }, s.applyUnverified, dryRun = false)
                     .filter { !it.message.startsWith("non installé") }
                 val extra = mutableListOf<LogLine>()
