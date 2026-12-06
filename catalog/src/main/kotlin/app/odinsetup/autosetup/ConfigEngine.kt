@@ -339,6 +339,10 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
             val target: String
             val text: String
             if (found != null) {
+                if (!SharedAccess.usable(shell, found)) {
+                    out += InjectLine(t.name, false, "fichier de config illisible pour l'instant : ouvre l'émulateur, change un réglage, ferme-le, puis refais « Réappliquer »")
+                    continue
+                }
                 target = found; text = readRemote(found)
             } else {
                 val create = t.createAt
