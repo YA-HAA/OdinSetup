@@ -18,7 +18,7 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
         fun redact(lines: List<String>): List<String> = lines.map { if (secret.containsMatchIn(it)) it.substringBefore('=') + "= (masqué)" else it }
         private const val D = "/sdcard/Android/data"
         private const val M = "/sdcard/Android/media"
-        private val retroKeys = "video_driver|menu_driver|input_overlay_enable|aspect_ratio_index|video_scale_integer|video_smooth|video_shader|system_directory|rgui_browser_directory|libretro_directory|menu_swap_ok_cancel_buttons"
+        private val retroKeys = "video_driver|menu_driver|input_overlay_enable|aspect_ratio_index|video_scale_integer|video_smooth|video_shader|system_directory|rgui_browser_directory|libretro_directory|libretro_info_path|log_verbosity|menu_swap_ok_cancel_buttons"
     }
 
     private suspend fun sh(cmd: String) = shell.exec(cmd).output.trimEnd()

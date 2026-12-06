@@ -193,6 +193,11 @@ object ConfigProfiles {
             retroArchCfgCandidates, null,
             listOf(
                 Edit(null, "video_driver", "\"vulkan\""),
+                // Fiches des cœurs (info.zip, téléchargé avec eux) : sans elles RetroArch ne sait pas qu'il doit décompresser un .zip
+                // avant de le donner au cœur, et le jeu reste sur écran noir. De simples fichiers texte : lisibles depuis le stockage.
+                Edit(null, "libretro_info_path", "\"$RETROARCH_DIR/info\""),
+                // Journal dans logcat : c'est ce que le diagnostic relève après un lancement depuis Ma Bibliothèque.
+                Edit(null, "log_verbosity", "\"true\""),
                 Edit(null, "menu_driver", "\"ozone\""),
                 Edit(null, "video_hard_sync", "\"true\""),
                 Edit(null, "input_overlay_enable", "\"false\""),
