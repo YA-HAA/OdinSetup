@@ -991,8 +991,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     var inHistory = false
                     var log = ""
                     var verdict = false
-                    // Deux essais : RetroArch peut se bloquer un instant au démarrage (déjà vu sur Xiaomi) sans que le cœur soit en cause.
-                    for (attempt in 1..2) {
+                    // Trois essais : RetroArch peut se bloquer un instant au démarrage (déjà vu sur Xiaomi) sans que le cœur soit en cause.
+                    for (attempt in 1..3) {
                     shizuku.exec("am force-stop $ra"); shizuku.exec("logcat -c 2>/dev/null")
                     shizuku.exec("touch /data/local/tmp/odinsetup-core-mark")
                     delay(1100)
@@ -1018,7 +1018,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 shizuku.exec("am force-stop $ra; rm -f /data/local/tmp/odinsetup-core-mark")
                 // Seuls les cœurs testés comptent : un cœur supprimé du dossier sort de la liste.
-                prefs.coresVerified = ok
+                // Un cœur vérifié une fois reste vérifié (il est installé dans RetroArch) : RetroArch se bloque au hasard sur Xiaomi,
+                // un échec isolé ne doit pas effacer un succès précédent. « Marquer à refaire » remet tout à zéro.
+                prefs.coresVerified = ok + prefs.coresVerified.filter { it in cores }
                 prefs.coresNoGame = noGame
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 report.appendLine("Erreur : ${e.message}")
