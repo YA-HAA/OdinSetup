@@ -133,4 +133,15 @@ class EnginesTests {
         assertFalse(DebloatCatalog.items.any { DebloatCatalog.isProtected(it.pkg) })
         assertNotNull(DebloatCatalog.items.firstOrNull())
     }
+
+    @Test fun fullestFolderWinsForSameConsole() {
+        val m = app.odinsetup.autosetup.RomOrganizer.pickFolders(listOf("0|/r/gc/", "1|/r/gamecube/", "3|/r/Gb/"))
+        assertEquals("gamecube", m["gc"]); assertEquals("Gb", m["gb"])
+    }
+
+    @Test fun userChosenGameFolderIsKept() {
+        val t = ConfigProfiles.odin2Portal.first { it.name == "Dolphin : général" }
+        assertTrue(app.odinsetup.autosetup.ConfigDiscovery.userChosePaths("[General]\nISOPath2 = content://x/tree/primary%3ARoms", t))
+        assertTrue(!app.odinsetup.autosetup.ConfigDiscovery.userChosePaths("[General]\nISOPath0 = /storage/emulated/0/Roms/gc", t))
+    }
 }
