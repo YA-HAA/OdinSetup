@@ -88,6 +88,26 @@ class SteamGridTests {
         assertEquals("https://cdn2.steamgriddb.com/thumb/a.jpg", s.firstGrid("""{"success":true,"data":[{"id":1,"url":"https://cdn2.steamgriddb.com/grid/a.png","thumb":"https://cdn2.steamgriddb.com/thumb/a.jpg"}]}"""))
         assertEquals(null, s.firstGrid("""{"success":false,"errors":["x"]}"""))
     }
+
+    @Test fun renamePlanFollowsDiscTracksAndPlaylists() {
+        val root = "/storage/emulated/0/Roms"
+        val cue = Game("$root/psx/crash/crash.cue", "psx", "$root/psx")
+        val d1 = Game("$root/psx/ff7 (Disc 1).chd", "psx", "$root/psx")
+        val m3u = Game("$root/psx/ff7.m3u", "psx", "$root/psx")
+        val covers = mapOf(cue.path to "Crash Bandicoot (Europe)", d1.path to "Final Fantasy VII (France) (Disc 1)")
+        val siblings = listOf(cue.path, "$root/psx/crash/crash (Track 1).bin", "$root/psx/crash/crash (Track 2).bin", "$root/psx/crash/autre.bin", d1.path, m3u.path)
+        val sheets = mapOf(
+            cue.path to "FILE \"crash (Track 1).bin\" BINARY\r\n  TRACK 01 MODE2/2352\r\nFILE \"crash (Track 2).bin\" BINARY\r\n",
+            m3u.path to "ff7 (Disc 1).chd\n",
+        )
+        val plan = app.odinsetup.library.RomRenamer.plan(listOf(cue, d1, m3u), covers, siblings, siblings.toSet(), sheets)
+        assertEquals(listOf("$root/psx/crash/Crash Bandicoot (Europe).cue", "$root/psx/Final Fantasy VII (France) (Disc 1).chd"), plan.games.map { it.to })
+        assertEquals(listOf("$root/psx/crash/Crash Bandicoot (Europe) (Track 1).bin", "$root/psx/crash/Crash Bandicoot (Europe) (Track 2).bin"), plan.companions.map { it.to })
+        assertEquals(0, plan.skippedDiscs)
+        val edits = plan.edits.associate { it.path to it.content }
+        assertTrue(edits[cue.path]!!.contains("FILE \"Crash Bandicoot (Europe) (Track 1).bin\" BINARY\r\n") && !edits[cue.path]!!.contains("crash (Track"))
+        assertEquals("Final Fantasy VII (France) (Disc 1).chd\n", edits[m3u.path])
+    }
 }
 
 
