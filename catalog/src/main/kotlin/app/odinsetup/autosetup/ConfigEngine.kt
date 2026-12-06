@@ -362,11 +362,10 @@ class ConfigInjector(private val shell: PrivilegedShell, private val workDir: Fi
             for (e in t.edits) {
                 if (e.userPath && keepPaths) continue
                 if (!e.verified && !applyUnverified) { skipped += e.key; continue }
-                var r = IniEditor.set(lines, e.section, e.key, e.value, t.sep)
-                if (e.qtDefaultPair) {
-                    val r2 = IniEditor.set(lines, e.section, e.key + "\\default", "false", t.sep)
-                    if (r2 != IniEditor.Result.SAME && r == IniEditor.Result.SAME) r = r2
-                }
+                val r = IniEditor.set(lines, e.section, e.key, e.value, t.sep)
+                // Config Qt : si la valeur est déjà la bonne, on laisse `\default` tranquille. Quand elle vaut la valeur par
+                // défaut, l'émulateur remet `\default=true` à chaque fermeture : y retoucher affichait « modifié » pour rien.
+                if (e.qtDefaultPair && r != IniEditor.Result.SAME) IniEditor.set(lines, e.section, e.key + "\\default", "false", t.sep)
                 if (r != IniEditor.Result.SAME) {
                     changed = true; applied += e.key
                     if (!e.verified) unverifiedApplied += e.key
