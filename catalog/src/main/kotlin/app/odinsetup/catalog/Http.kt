@@ -18,7 +18,7 @@ class Http(
 ) {
     data class Response(val code: Int, val body: String, val finalUrl: String)
 
-    suspend fun get(url: String, headers: Map<String, String> = emptyMap()): Response =
+    suspend fun get(url: String, headers: Map<String, String> = emptyMap(), useToken: Boolean = true): Response =
         withContext(Dispatchers.IO) {
             require(url.startsWith("https://")) { "HTTPS obligatoire : $url" }
             val rb = Request.Builder().url(url).header("User-Agent", USER_AGENT)
@@ -26,7 +26,7 @@ class Http(
             // Le jeton ne part que vers l'API GitHub, jamais vers un autre hôte.
             if (url.startsWith("https://api.github.com/")) {
                 rb.header("Accept", "application/vnd.github+json")
-                githubToken()?.takeIf { it.isNotBlank() }?.let { rb.header("Authorization", "Bearer $it") }
+                if (useToken) githubToken()?.takeIf { it.isNotBlank() }?.let { rb.header("Authorization", "Bearer $it") }
             }
             client.newCall(rb.build()).execute().use { r ->
                 Response(r.code, r.body?.string().orEmpty(), r.request.url.toString())

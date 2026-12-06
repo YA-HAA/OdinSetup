@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
@@ -25,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -62,6 +66,36 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
             OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("🔍 Chercher un jeu") })
             OutlinedButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy) { Text("Actualiser") }
         }
+        if (ui.library.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton({ vm.planRename() }, enabled = !ui.libraryBusy && ui.covers.isNotEmpty()) { Text("Renommer d'après les jaquettes") }
+            if (ui.canUndoRename) TextButton({ vm.undoRename() }, enabled = !ui.libraryBusy) { Text("Annuler le renommage") }
+        }
+        ui.renamePlan?.let { plan ->
+            AlertDialog(
+                onDismissRequest = { vm.cancelRename() },
+                title = { Text("Renommer ${plan.games.size} jeu(x) ?") },
+                text = {
+                    LazyColumn {
+                        item {
+                            Text(
+                                "${plan.companions.size} sauvegarde(s) suivront le nouveau nom. Rien n'est écrasé, et tu peux annuler ensuite." +
+                                    (if (plan.skippedDiscs > 0) " ${plan.skippedDiscs} jeu(x) sur disque (.cue/.gdi/.bin) restent tels quels." else "") +
+                                    (if (plan.skippedExisting > 0) " ${plan.skippedExisting} ignoré(s) : le nom existe déjà." else ""),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        items(plan.games) { m ->
+                            Text(
+                                m.from.substringAfterLast('/') + "\n→ " + m.to.substringAfterLast('/'),
+                                Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                },
+                confirmButton = { Button({ vm.confirmRename() }) { Text("Renommer") } },
+                dismissButton = { TextButton({ vm.cancelRename() }) { Text("Annuler") } },
+            )
+        }
         if (ui.libraryBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
         ui.libraryMsg?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (counts.isNotEmpty()) {
@@ -77,13 +111,13 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
             contentPadding = PaddingValues(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(shown, key = { it.path }) { g -> GameCard(g, enabled = !ui.libraryBusy) { vm.launchGame(g) } }
+            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], enabled = !ui.libraryBusy) { vm.launchGame(g) } }
         }
     }
 }
 
 @Composable
-private fun GameCard(game: Game, enabled: Boolean, onClick: () -> Unit) {
+private fun GameCard(game: Game, cover: String?, enabled: Boolean, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Card(
         onClick, Modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
@@ -94,7 +128,7 @@ private fun GameCard(game: Game, enabled: Boolean, onClick: () -> Unit) {
         Box(Modifier.fillMaxWidth().aspectRatio(0.75f).background(Color(0xFF20232B)), contentAlignment = Alignment.Center) {
             // Le nom reste dessous : si la jaquette n'existe pas, c'est lui qu'on voit.
             Text(game.title, Modifier.padding(8.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
-            LibrarySystems.coverUrl(game)?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            LibrarySystems.coverUrl(game, cover)?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         }
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(game.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)

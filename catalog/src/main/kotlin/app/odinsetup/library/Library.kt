@@ -46,9 +46,9 @@ object LibrarySystems {
     )
 
     /** Jaquette libretro (gratuite, sans compte) d'après le nom du fichier ; null si la console n'en a pas. */
-    fun coverUrl(game: Game): String? {
+    fun coverUrl(game: Game, matched: String? = null): String? {
         val sys = thumbnails[game.system] ?: return null
-        val name = game.baseName.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
+        val name = matched ?: game.baseName.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
         return "https://thumbnails.libretro.com/${enc(sys)}/Named_Boxarts/${enc(name)}.png"
     }

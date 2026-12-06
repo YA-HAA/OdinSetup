@@ -41,3 +41,39 @@ class LibraryTests {
         assertTrue(!GameLauncher.failed("Starting: Intent { cmp=x/y }"))
     }
 }
+
+class CoverTests {
+    private val names = listOf(
+        "Metroid - Zero Mission (Europe) (En,Fr,De,Es,It)", "Metroid - Zero Mission (Japan)", "Metroid - Zero Mission (USA) (Beta)",
+        "Legend of Zelda, The - The Minish Cap (Europe) (En,Fr,De,Es,It)", "Legend of Zelda, The - The Minish Cap (USA)",
+        "Pokemon - Emerald Version (France)", "Pokemon - Emerald Version (USA, Europe)", "Mario Kart - Super Circuit (Europe)",
+    )
+    private val idx = app.odinsetup.library.CoverMatcher.index(names)
+    private fun m(f: String) = app.odinsetup.library.CoverMatcher.match(f, idx)
+
+    @Test fun matchesDespiteTagsCaseAndArticles() {
+        assertEquals("Metroid - Zero Mission (Europe) (En,Fr,De,Es,It)", m("metroid zero mission"))
+        assertEquals("Metroid - Zero Mission (Japan)", m("Metroid Zero Mission (Japan)"))
+        assertEquals("Legend of Zelda, The - The Minish Cap (Europe) (En,Fr,De,Es,It)", m("The Legend of Zelda - The Minish Cap [!]"))
+        assertEquals("Pokemon - Emerald Version (France)", m("Pokémon Emerald Version"))
+        assertEquals("Legend of Zelda, The - The Minish Cap (Europe) (En,Fr,De,Es,It)", m("Zelda Minish Cap"))
+        assertEquals(null, m("Jeu Inconnu Total"))
+        assertEquals(null, m("Mario"))
+    }
+
+    @Test fun renamePlanMovesSavesAndSkipsDiscs() {
+        val root = "/storage/emulated/0/Roms"
+        val gba = Game("$root/Gba/metroid zero mission.gba", "gba", "$root/Gba")
+        val psx = Game("$root/psx/Crash.cue", "psx", "$root/psx")
+        val same = Game("$root/Gba/Mario Kart - Super Circuit (Europe).gba", "gba", "$root/Gba")
+        val covers = mapOf(gba.path to names[0], psx.path to "Crash Bandicoot (Europe)", same.path to "Mario Kart - Super Circuit (Europe)")
+        val siblings = listOf(
+            gba.path, "$root/Gba/metroid zero mission.srm", "$root/Gba/metroid zero mission.2.gba",
+            "/storage/emulated/0/RetroArch/states/mGBA/metroid zero mission.state1", "/storage/emulated/0/Download/metroid zero mission.sav",
+        )
+        val plan = app.odinsetup.library.RomRenamer.plan(listOf(gba, psx, same), covers, siblings, siblings.toSet())
+        assertEquals(listOf("$root/Gba/${names[0]}.gba"), plan.games.map { it.to })
+        assertEquals(listOf("$root/Gba/${names[0]}.srm", "/storage/emulated/0/RetroArch/states/mGBA/${names[0]}.state1"), plan.companions.map { it.to })
+        assertEquals(1, plan.skippedDiscs)
+    }
+}
