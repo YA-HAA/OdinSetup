@@ -57,10 +57,11 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
     LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary() }
     var query by rememberSaveable { mutableStateOf("") }
     var system by rememberSaveable { mutableStateOf<String?>(null) }
-    val counts = remember(ui.library) { ui.library.groupingBy { it.system }.eachCount() }
-    val shown = remember(ui.library, query, system) {
-        ui.library.filter { (system == null || it.system == system) && (query.isBlank() || it.title.contains(query.trim(), ignoreCase = true)) }
-    }
+    // Les compteurs des consoles suivent la recherche : « GameCube (1) » veut dire 1 résultat pour ce qui est tapé.
+    val found = remember(ui.library, query) { ui.library.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) } }
+    val counts = remember(found) { found.groupingBy { it.system }.eachCount() }
+    if (system != null && system !in counts) system = null
+    val shown = remember(found, system) { found.filter { system == null || it.system == system } }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("🔍 Chercher un jeu") })
@@ -96,11 +97,13 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
                 dismissButton = { TextButton({ vm.cancelRename() }) { Text("Annuler") } },
             )
         }
-        if (ui.libraryBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
+        if (ui.coversBusy) Text("Recherche des jaquettes…", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
+        else if (ui.library.isNotEmpty() && !ui.libraryBusy) Text("Jaquettes trouvées : ${ui.covers.size} sur ${ui.library.size}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (ui.libraryBusy || ui.coversBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
         ui.libraryMsg?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (counts.isNotEmpty()) {
             LazyRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item { FilterChip(system == null, { system = null }, label = { Text("Tout (${ui.library.size})") }) }
+                item { FilterChip(system == null, { system = null }, label = { Text("Tout (${found.size})") }) }
                 items(counts.keys.sortedBy { app.odinsetup.autosetup.RomSystems.label(it) }) { k ->
                     FilterChip(system == k, { system = if (system == k) null else k }, label = { Text("${app.odinsetup.autosetup.RomSystems.label(k)} (${counts[k]})") })
                 }
@@ -111,13 +114,13 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
             contentPadding = PaddingValues(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], enabled = !ui.libraryBusy) { vm.launchGame(g) } }
+            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], enabled = !ui.libraryBusy, onCoverError = vm::coverFailed) { vm.launchGame(g) } }
         }
     }
 }
 
 @Composable
-private fun GameCard(game: Game, cover: String?, enabled: Boolean, onClick: () -> Unit) {
+private fun GameCard(game: Game, cover: String?, enabled: Boolean, onCoverError: (String) -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Card(
         onClick, Modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
@@ -128,7 +131,7 @@ private fun GameCard(game: Game, cover: String?, enabled: Boolean, onClick: () -
         Box(Modifier.fillMaxWidth().aspectRatio(0.75f).background(Color(0xFF20232B)), contentAlignment = Alignment.Center) {
             // Le nom reste dessous : si la jaquette n'existe pas, c'est lui qu'on voit.
             Text(game.title, Modifier.padding(8.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
-            LibrarySystems.coverUrl(game, cover)?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            LibrarySystems.coverUrl(game, cover)?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
         }
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(game.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)

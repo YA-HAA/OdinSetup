@@ -50,7 +50,8 @@ object LibrarySystems {
         val sys = thumbnails[game.system] ?: return null
         val name = matched ?: game.baseName.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
-        return "https://thumbnails.libretro.com/${enc(sys)}/Named_Boxarts/${enc(name)}.png"
+        // Dépôt GitHub des jaquettes libretro (le même que la liste servant au rapprochement).
+        return "https://raw.githubusercontent.com/libretro-thumbnails/${sys.replace(' ', '_')}/master/Named_Boxarts/${enc(name)}.png"
     }
 
     /** Garde les jeux : bonne extension, et pas les .bin / .iso qui accompagnent un .cue / .gdi / .m3u du même dossier. */
@@ -127,7 +128,8 @@ object GameLauncher {
             "psp" -> listOf("org.ppsspp.ppsspp", "org.ppsspp.ppssppgold").map { it to "${n(it, "org.ppsspp.ppsspp.PpssppActivity")} -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d $saf" }
             "n3ds" -> listOf("org.azahar_emu.azahar" to "${n("org.azahar_emu.azahar", "org.citra.citra_emu.activities.EmulationActivity")} $CLEAR -d $saf")
             "nds" -> listOf("me.magnum.melonds" to "${n("me.magnum.melonds", ".ui.emulator.EmulatorActivity")} -a me.magnum.melonds.LAUNCH_ROM -e uri $saf")
-            "dreamcast" -> listOf("com.flycast.emulator.MainActivity", "com.reicast.emulator.MainActivity").map { "com.flycast.emulator" to "${n("com.flycast.emulator", it)} -a android.intent.action.VIEW -d $rom" }
+            // Flycast lit ses jeux par lien SAF (dossier choisi dedans) : un chemin simple donne « Impossible d'ouvrir le fichier ».
+            "dreamcast" -> listOf("com.flycast.emulator.MainActivity", "com.reicast.emulator.MainActivity").map { "com.flycast.emulator" to "${n("com.flycast.emulator", it)} -a android.intent.action.VIEW -d $saf" }
             "switch" -> listOf("dev.eden.eden_emulator" to "${n("dev.eden.eden_emulator", "org.yuzu.yuzu_emu.activities.EmulationActivity")} -a android.nfc.action.TECH_DISCOVERED -d $saf")
             else -> {
                 val core = cores[game.system] ?: return emptyList()

@@ -121,6 +121,7 @@ data class AppUi(
     val libraryMsg: String? = null,
     /** chemin du jeu → nom de la jaquette libretro la plus proche. */
     val covers: Map<String, String> = emptyMap(),
+    val coversBusy: Boolean = false,
     val renamePlan: app.odinsetup.library.RenamePlan? = null,
     val canUndoRename: Boolean = false,
     val boost: BoostOptions = BoostOptions(),
@@ -856,8 +857,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (games.isNotEmpty()) prefs.startOnLibrary = true
                 _ui.update { it.copy(library = games, libraryScanned = true, canUndoRename = renamer.canUndo(), libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
                 // Jaquettes : liste par console téléchargée une fois, puis rapprochement par le titre.
-                val covers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coverRepo.match(games) }
-                _ui.update { it.copy(covers = covers) }
+                loadCovers(games)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 _ui.update { it.copy(libraryMsg = "Erreur : ${e.message}") }
             } finally { _ui.update { it.copy(libraryBusy = false) } }
@@ -909,9 +909,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val msg = _ui.value.libraryMsg
         val games = runCatching { app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan() }.getOrNull() ?: return
         _ui.update { it.copy(library = games, canUndoRename = renamer.canUndo(), libraryMsg = msg) }
-        val covers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coverRepo.match(games) }
-        _ui.update { it.copy(covers = covers) }
+        loadCovers(games)
     }
+
+    private suspend fun loadCovers(games: List<app.odinsetup.library.Game>) {
+        _ui.update { it.copy(coversBusy = true) }
+        try {
+            val covers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coverRepo.match(games) }
+            _ui.update { it.copy(covers = covers) }
+        } finally { _ui.update { it.copy(coversBusy = false) } }
+    }
+
+    /** Dernière jaquette qui n'a pas pu s'afficher : gardée pour le diagnostic (sans nom de jeu). */
+    @Volatile private var coverErrors = 0
+    @Volatile private var lastCoverError = ""
+    fun coverFailed(error: String) { coverErrors++; lastCoverError = error.take(160) }
 
     /** Ouvre le jeu dans son émulateur ; si le lancement direct échoue, ouvre au moins l'émulateur. */
     fun launchGame(game: app.odinsetup.library.Game) {
@@ -1134,6 +1146,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("--- Dernier « Réappliquer les réglages » (" + (if (reapply.exists())
                         "du " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).format(java.util.Date(reapply.lastModified())) else "jamais lancé") + ") ---")
                     if (reapply.exists()) appendLine(runCatching { reapply.readText() }.getOrDefault(""))
+                    appendLine("--- Jaquettes : ${s.covers.size} rapprochée(s) sur ${s.library.size} jeu(x), $coverErrors image(s) en échec" +
+                        (if (lastCoverError.isNotBlank()) " · dernière erreur : $lastCoverError" else "") + " ---")
                     val launch = File(ctx.filesDir, "last_launch.log")
                     if (launch.exists()) {
                         appendLine("--- Dernier lancement depuis Ma Bibliothèque ---")

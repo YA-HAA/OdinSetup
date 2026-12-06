@@ -23,7 +23,7 @@ class LibraryTests {
 
     @Test fun coverAndSafUri() {
         val g = Game("$root/gamecube/Zelda & Co (Europe).rvz", "gc", "$root/gamecube")
-        assertEquals("https://thumbnails.libretro.com/Nintendo%20-%20GameCube/Named_Boxarts/Zelda%20_%20Co%20%28Europe%29.png", LibrarySystems.coverUrl(g))
+        assertEquals("https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_GameCube/master/Named_Boxarts/Zelda%20_%20Co%20%28Europe%29.png", LibrarySystems.coverUrl(g))
         assertEquals(
             "content://com.android.externalstorage.documents/tree/primary%3ARoms%2Fgamecube/document/primary%3ARoms%2Fgamecube%2FZelda%20%26%20Co%20%28Europe%29.rvz",
             GameLauncher.safUri(g),
