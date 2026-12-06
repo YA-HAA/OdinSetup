@@ -145,7 +145,7 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
             val keys = "$D/$edenPkg/files/keys"
             for (f in lines("ls -l ${Cmd.quote(keys)} 2>&1")) out.appendLine("  $f")
             val prod = "$keys/prod.keys"
-            out.appendLine("prod.keys : " + sh("wc -c < ${Cmd.quote(prod)} 2>&1") + " octets, " + sh("wc -l < ${Cmd.quote(prod)} 2>&1") + " lignes, fins de ligne CRLF : " + sh("grep -c \"\\r\" ${Cmd.quote(prod)} 2>&1"))
+            out.appendLine("prod.keys : " + sh("wc -c < ${Cmd.quote(prod)} 2>&1") + " octets, " + sh("wc -l < ${Cmd.quote(prod)} 2>&1") + " lignes, fins de ligne CRLF : " + sh("tr -cd '\\r' < ${Cmd.quote(prod)} | wc -c"))
             out.appendLine("master_key présentes : " + sh("grep -o '^master_key_[0-9a-fA-F]*' ${Cmd.quote(prod)} 2>/dev/null | sed 's/master_key_//' | tr '\\n' ' '").ifBlank { "aucune" })
             out.appendLine("noms de clés : header_key " + sh("grep -c '^header_key' ${Cmd.quote(prod)} 2>/dev/null") +
                 " · titlekek " + sh("grep -c '^titlekek_' ${Cmd.quote(prod)} 2>/dev/null") +
@@ -154,8 +154,12 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
             out.appendLine("title.keys : " + sh("wc -c < ${Cmd.quote("$keys/title.keys")} 2>&1") + " octets")
             val reg = "$D/$edenPkg/files/nand/system/Contents/registered"
             out.appendLine("firmware (registered) : " + sh("ls ${Cmd.quote(reg)} 2>/dev/null | wc -l") + " fichiers, " + sh("ls ${Cmd.quote(reg)} 2>/dev/null | grep -c '\\.cnmt\\.nca'") + " .cnmt.nca")
-            out.appendLine("journal d'Eden (lignes sur les clés / le firmware) :")
-            for (l in lines("grep -iE 'key|firmware|derive|missing|decrypt' ${Cmd.quote("$D/$edenPkg/files/log/eden_log.txt")} 2>/dev/null | tail -15 | cut -c1-200 | sed -E 's/[0-9a-fA-F]{32,}/(hex masqué)/g'")) out.appendLine("  $l")
+            val elog = Cmd.quote("$D/$edenPkg/files/log/eden_log.txt")
+            out.appendLine("journal d'Eden : " + sh("wc -c < $elog 2>&1") + " octets · dernières lignes :")
+            for (l in lines("tail -n 30 $elog 2>/dev/null | cut -c1-200 | sed -E 's/[0-9a-fA-F]{32,}/(hex masqué)/g'", 30)) out.appendLine("  $l")
+            val old = Cmd.quote("$D/$edenPkg/files/log/eden_log.txt.old.txt")
+            out.appendLine("ancien journal : " + sh("wc -c < $old 2>&1") + " octets · lignes sur les clés :")
+            for (l in lines("grep -iE 'key|firmware|derive|decrypt' $old 2>/dev/null | tail -10 | cut -c1-200 | sed -E 's/[0-9a-fA-F]{32,}/(hex masqué)/g'", 10)) out.appendLine("  $l")
         }
 
         h("JOURNAL")
