@@ -14,10 +14,14 @@ data class ManualStep(
     val action: String? = null,
 )
 
-/** Lit le journal d'un RetroArch lancé avec un seul cœur, sans jeu : le cœur est-il chargé ? null = on ne sait pas dire. */
+/**
+ * Lit le journal d'un RetroArch lancé avec un seul cœur et un petit fichier factice : « Libretro path » n'est écrit que par un cœur
+ * réellement chargé (c'est lui qui interroge RetroArch). Sans cette ligne, le cœur n'est pas installé dans RetroArch.
+ */
 object CoreCheck {
-    private val loaded = Regex("Loading dynamic libretro core|Version of libretro API|Loaded libretro core|\\[Core\\]: .*(Name|Version)", RegexOption.IGNORE_CASE)
-    private val missing = Regex("Failed to open libretro core|dlopen failed|cannot open shared object|library .* not found|Could not find libretro core|No such file", RegexOption.IGNORE_CASE)
+    private val loaded = Regex("\\[ENV\\] Libretro path|Loading dynamic libretro core|Version of libretro API|Loaded libretro core", RegexOption.IGNORE_CASE)
+    private val missing = Regex("Failed to open libretro core|dlopen failed|cannot open shared object|library .* not found|Could not find libretro core", RegexOption.IGNORE_CASE)
+    /** true = chargé, false = absent (erreur explicite), null = rien de décisif dans le journal (compté comme non vérifié). */
     fun classify(log: String): Boolean? = when {
         missing.containsMatchIn(log) -> false
         loaded.containsMatchIn(log) -> true
@@ -66,7 +70,7 @@ object ManualSteps {
             add(ManualStep(
                 "retroarch-coeurs", "RetroArch : installer les cœurs",
                 "Dans RetroArch : Charger un cœur → Installer ou restaurer un cœur → touche chaque fichier de la liste, un par un (Android réserve ce dossier à RetroArch). " +
-                    "Puis touche « Tester les cœurs » : l'appli lance chaque cœur une seconde pour vérifier. Sans eux : écran noir pour GB, GBC, GBA, NES, SNES, N64, Mega Drive, Saturn, PC Engine, arcade.",
+                    "Puis touche « Tester les cœurs » : l'appli lance chaque cœur 4 secondes avec un fichier factice (RetroArch s'affiche, environ 4 s par cœur) et note ceux qui se chargent. Sans eux : écran noir pour GB, GBC, GBA, NES, SNES, N64, Mega Drive, Saturn, PC Engine, arcade.",
                 ra,
                 done = if (cores.isNotEmpty() && ok == cores.size) true else null,
                 sub = if (cores.isEmpty()) "aucun cœur à installer : touche « Réappliquer les réglages »" else "$ok/${cores.size} cœurs vérifiés",

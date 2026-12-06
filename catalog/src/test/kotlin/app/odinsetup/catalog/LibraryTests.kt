@@ -117,7 +117,8 @@ class CoreCheckTests {
         val ko = "E RetroArch: [ERROR] Failed to open libretro core: \"/data/data/x/cores/mgba_libretro_android.so\""
         assertEquals(true, app.odinsetup.autosetup.CoreCheck.classify(ok))
         assertEquals(false, app.odinsetup.autosetup.CoreCheck.classify(ko))
-        assertEquals(null, app.odinsetup.autosetup.CoreCheck.classify("I RetroArch: [ENV] Libretro path: \"x\"."))
+        assertEquals(true, app.odinsetup.autosetup.CoreCheck.classify("I RetroArch: [ENV] Libretro path: \"x\"."))
+        assertEquals(null, app.odinsetup.autosetup.CoreCheck.classify("I RetroArch: [ENV] Default system folder: \"x\"."))
         assertEquals(listOf("gambatte_libretro_android.so", "mgba_libretro_android.so"),
             app.odinsetup.autosetup.CoreCheck.coreFiles("/a/mgba_libretro_android.so\ngambatte_libretro_android.so\nreadme.txt\ninfo\n"))
     }

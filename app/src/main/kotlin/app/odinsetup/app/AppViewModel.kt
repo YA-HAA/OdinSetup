@@ -128,6 +128,8 @@ data class AppUi(
     val manualBusy: Boolean = false,
     /** Avancement du test des cœurs RetroArch (ex. « mgba 3/9 »), null hors test. */
     val coresTest: String? = null,
+    /** Résultat du dernier test des cœurs, une ligne par cœur. */
+    val coresReport: List<String> = emptyList(),
     /** chemin du jeu → adresse d'une affiche SteamGridDB (jeux sans jaquette libretro). */
     val coverUrls: Map<String, String> = emptyMap(),
     val renamePlan: app.odinsetup.library.RenamePlan? = null,
@@ -889,32 +891,38 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun testCores() {
         val ra = listOf("com.retroarch.aarch64", "com.retroarch").firstOrNull { versionOf(listOf(it)) != null } ?: return
         if (_ui.value.coresTest != null || !requireReady()) return
-        _ui.update { it.copy(coresTest = "préparation…") }
+        _ui.update { it.copy(coresTest = "préparation…", coresReport = emptyList()) }
         viewModelScope.launch {
             val ctx = getApplication<Application>()
             val report = StringBuilder()
             try {
                 val cores = app.odinsetup.autosetup.CoreCheck.coreFiles(shizuku.exec("ls /storage/emulated/0/RetroArch/cores 2>/dev/null").output)
                 val ok = mutableSetOf<String>(); var unknown = 0
+                val dummy = "/storage/emulated/0/RetroArch/odinsetup-test.bin"
+                shizuku.exec("printf 'odinsetup' > $dummy")
+                val lines = mutableListOf<String>()
                 cores.forEachIndexed { i, core ->
                     _ui.update { it.copy(coresTest = "${core.removeSuffix("_libretro_android.so")} ${i + 1}/${cores.size}") }
                     shizuku.exec("am force-stop $ra"); shizuku.exec("logcat -c 2>/dev/null")
                     shizuku.exec(
                         "am start -n $ra/com.retroarch.browser.retroactivity.RetroActivityFuture --activity-clear-task --activity-clear-top " +
-                            "-e LIBRETRO /data/data/$ra/cores/$core -e CONFIGFILE /storage/emulated/0/Android/data/$ra/files/retroarch.cfg " +
+                            "-e ROM $dummy -e LIBRETRO /data/data/$ra/cores/$core -e CONFIGFILE /storage/emulated/0/Android/data/$ra/files/retroarch.cfg " +
                             "-e DATADIR /data/data/$ra -e SDCARD /storage/emulated/0 -e EXTERNAL /storage/emulated/0/Android/data/$ra/files",
                     )
-                    delay(3000)
-                    val log = shizuku.exec("logcat -d -t 3000 2>/dev/null | grep -E ' RetroArch ?:' | tail -n 30").output
+                    delay(4500)
+                    val log = shizuku.exec("logcat -d -t 4000 2>/dev/null | grep -E ' RetroArch ?:' | tail -n 60").output
                     val verdict = app.odinsetup.autosetup.CoreCheck.classify(log)
                     if (verdict == true) ok += core else if (verdict == null) unknown++
+                    val label = core.removeSuffix("_libretro_android.so")
+                    lines += when (verdict) { true -> "✓ $label : chargé"; false -> "✗ $label : absent de RetroArch (à installer)"; null -> "✗ $label : pas chargé (à installer, ou à retester)" }
+                    _ui.update { it.copy(coresReport = lines.toList()) }
                     report.appendLine("$core → ${when (verdict) { true -> "chargé"; false -> "absent"; null -> "indéterminé" }}")
                     if (verdict == null || i == 0) report.appendLine(log.lines().takeLast(6).joinToString("\n") { "    " + it.take(180) })
                 }
-                shizuku.exec("am force-stop $ra")
+                shizuku.exec("am force-stop $ra; rm -f $dummy")
                 // Seuls les cœurs testés comptent : un cœur supprimé du dossier sort de la liste.
                 prefs.coresVerified = ok
-                if (unknown > 0) report.appendLine("$unknown cœur(s) indéterminé(s) : le journal de RetroArch ne dit pas s'ils sont chargés.")
+                if (unknown > 0) report.appendLine("$unknown cœur(s) sans ligne « Libretro path » dans le journal.")
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 report.appendLine("Erreur : ${e.message}")
             } finally {
