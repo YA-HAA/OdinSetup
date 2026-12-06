@@ -26,6 +26,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -241,6 +242,11 @@ private fun ConsoleRow(vm: AppViewModel, ui: AppUi, group: ConsoleGroup, list: L
 @Composable
 private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
     var showApps by remember { mutableStateOf(false) }
+    var query by remember { mutableStateOf("") }
+    val q = query.trim().lowercase()
+    val found = if (q.isEmpty()) emptyList() else ui.emulators.distinctBy { it.id }
+        .filter { q in it.name.lowercase() || q in it.id.lowercase() || (it.why?.lowercase()?.contains(q) == true) }
+        .sortedBy { it.name.lowercase() }
     val groups = ui.emulators.groupBy { it.group }
     val consoles = groups.filterKeys { it in consoleGroups }
     val (main, extra) = consoles.entries.partition { (_, l) -> l.any { Reco.isRecommendedEmu(it.id, ui.active) } }
@@ -255,6 +261,25 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
             }
         }
         if (ui.emulators.isEmpty()) item { Text("Chargement du catalogue…") }
+        item {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                label = { Text("🔍 Rechercher une appli ou un émulateur") },
+                trailingIcon = { if (query.isNotEmpty()) TextButton({ query = "" }) { Text("✕") } },
+            )
+        }
+        if (q.isNotEmpty()) {
+            if (found.isEmpty()) item { Text("Aucun résultat pour « $query ».", style = MaterialTheme.typography.bodySmall, color = Muted) }
+            items(found, key = { "s-" + it.id }) { e ->
+                CheckRow(
+                    e.name,
+                    listOfNotNull(e.why, e.installedVersion?.let { "installé : $it" }).joinToString(" · ").ifBlank { null },
+                    e.id in ui.selectedEmus,
+                ) { vm.toggleEmu(e.id) }
+            }
+            item { Text("${ui.selectedEmus.size} appli(s) sélectionnée(s)", style = MaterialTheme.typography.labelMedium, color = Muted) }
+            return@LazyColumn
+        }
         item { Text("Consoles conseillées pour ton appareil", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp)) }
         main.forEach { (g, l) -> item(key = "c-" + g.name) { ConsoleRow(vm, ui, g, l) } }
         if (extra.isNotEmpty()) {
