@@ -54,7 +54,7 @@ import coil.compose.AsyncImage
 @Composable
 fun LibraryScreen(vm: AppViewModel = viewModel()) {
     val ui by vm.ui.collectAsState()
-    LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary() }
+    LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary(); vm.refreshManualSteps() }
     var query by rememberSaveable { mutableStateOf("") }
     var system by rememberSaveable { mutableStateOf<String?>(null) }
     // Les compteurs des consoles suivent la recherche : « GameCube (1) » veut dire 1 résultat pour ce qui est tapé.
@@ -97,6 +97,8 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
                 dismissButton = { TextButton({ vm.cancelRename() }) { Text("Annuler") } },
             )
         }
+        val todo = ui.manualSteps.count { it.done != true && !it.optional }
+        if (todo > 0) Text("$todo étape(s) à faire à la main : voir l'onglet Réglages, « À faire à la main ».", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (ui.coversBusy) Text("Recherche des jaquettes…", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
         else if (ui.library.isNotEmpty() && !ui.libraryBusy) Text("Jaquettes trouvées : ${ui.covers.size + ui.coverUrls.size} sur ${ui.library.size}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (ui.libraryBusy || ui.coversBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))

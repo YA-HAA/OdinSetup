@@ -123,6 +123,9 @@ data class AppUi(
     /** chemin du jeu → nom de la jaquette libretro la plus proche. */
     val covers: Map<String, String> = emptyMap(),
     val coversBusy: Boolean = false,
+    /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
+    val manualSteps: List<app.odinsetup.autosetup.ManualStep> = emptyList(),
+    val manualBusy: Boolean = false,
     /** chemin du jeu → adresse d'une affiche SteamGridDB (jeux sans jaquette libretro). */
     val coverUrls: Map<String, String> = emptyMap(),
     val renamePlan: app.odinsetup.library.RenamePlan? = null,
@@ -845,6 +848,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             reapplyConfigs()
         }
+    }
+
+    // --- Guide des étapes à faire à la main ---------------------------------------------------------
+    fun refreshManualSteps() {
+        if (_ui.value.manualBusy) return
+        refreshShizuku()
+        _ui.update { it.copy(manualBusy = true) }
+        viewModelScope.launch {
+            try {
+                val s = _ui.value
+                val ready = s.shizuku == ShizukuShell.State.READY
+                val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
+                val missing = if (!ready) emptyList() else runCatching {
+                    val folders = organizer().existingFolders()
+                    val profile = ProfileBuilder.build(s.choices, romsRoot = s.romsRoot, biosRoot = s.biosRoot, folderNames = folders)
+                    ConfigInjector(shizuku, File(getApplication<Application>().cacheDir, "inject"), null)
+                        .applyProfile(profile, installed, s.applyUnverified, dryRun = true)
+                        .filter { it.message.contains(app.odinsetup.autosetup.ManualSteps.FIRST_RUN) }
+                        .map { l -> l.target to profile.firstOrNull { it.name == l.target }?.packages?.firstOrNull(installed) }
+                }.getOrDefault(emptyList())
+                val ticked = prefs.manualDone
+                val steps = app.odinsetup.autosetup.ManualSteps.build(
+                    shizuku, ready, installed, missing, prefs.steamGridKey.isNotBlank(),
+                    xiaomi = s.info.manufacturer.contains("xiaomi", true) || android.os.Build.BRAND.orEmpty().lowercase().let { it == "poco" || it == "redmi" || it == "xiaomi" },
+                ).map { if (it.done == null && it.id in ticked) it.copy(done = true) else it }
+                _ui.update { it.copy(manualSteps = steps) }
+            } catch (e: CancellationException) { throw e } catch (_: Exception) {
+            } finally { _ui.update { it.copy(manualBusy = false) } }
+        }
+    }
+
+    /** Coche ou décoche une étape que l'appli ne sait pas vérifier elle-même. */
+    fun toggleManualStep(id: String) {
+        val now = prefs.manualDone
+        prefs.manualDone = if (id in now) now - id else now + id
+        refreshManualSteps()
+    }
+
+    fun openApp(pkg: String) {
+        if (!app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        viewModelScope.launch { runCatching { shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1") } }
     }
 
     // --- Ma Bibliothèque ---------------------------------------------------------------------------
