@@ -75,7 +75,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
 
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.refreshManualSteps() }
     LazyColumn(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { ManualStepsCard(ui.manualSteps, ui.manualBusy, ui.coresTest, vm::refreshManualSteps, vm::toggleManualStep, vm::openApp, vm::testCores) }
+        item { ManualStepsCard(ui.manualSteps, ui.manualBusy, ui.coresTest, ui.coresReport, vm::refreshManualSteps, vm::toggleManualStep, vm::openApp, vm::testCores) }
         item { ShizukuSetupCard(vm, ui) }
         item { ImportCard(vm, ui) }
         item { ReapplyCard(vm, ui) }
@@ -130,7 +130,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
 /** Guide : tout ce qu'Android oblige à faire à la main, avec le compte des étapes faites et leur vérification. */
 @Composable
 private fun ManualStepsCard(
-    steps: List<app.odinsetup.autosetup.ManualStep>, busy: Boolean, coresTest: String?,
+    steps: List<app.odinsetup.autosetup.ManualStep>, busy: Boolean, coresTest: String?, coresReport: List<String>,
     onRefresh: () -> Unit, onToggle: (String) -> Unit, onOpen: (String) -> Unit, onTestCores: () -> Unit,
 ) {
     val required = steps.filter { !it.optional }
@@ -165,6 +165,11 @@ private fun ManualStepsCard(
                     if (st.action == "tester-coeurs" && coresTest != null) {
                         Text("Test en cours : $coresTest (RetroArch s'affiche un instant)", style = MaterialTheme.typography.bodySmall)
                         androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    if (st.action == "tester-coeurs") {
+                        if (coresTest == null && coresReport.isEmpty() && st.done != true)
+                            Text("Le test lance chaque cœur 4 s : RetroArch passe à l'écran puis l'appli revient d'elle-même (compte ~4 s par cœur).", style = MaterialTheme.typography.bodySmall)
+                        coresReport.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         st.pkg?.let { p -> if (st.done != true) OutlinedButton({ onOpen(p) }, enabled = coresTest == null) { Text("Ouvrir") } }
