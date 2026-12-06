@@ -932,16 +932,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private var grantTried = false
-    private class BusyInfo(val title: String, val detail: String, val fraction: Float?, val full: Boolean)
-
-    private fun watchBusy() = viewModelScope.launch {
-        var shown = false
-        _ui.collect { u ->
-            val b = busyOf(u)
-            if (b == null) { if (shown) { busyWindow.hide(); shown = false } }
-            else { busyShow(b.title, b.detail, b.fraction, b.full); shown = true }
-        }
-    }
 
     /** Autorise l'affichage par-dessus les autres applis (Shizuku le peut) puis montre le message plein écran. */
     private suspend fun busyShow(title: String, detail: String, fraction: Float?, full: Boolean) {
