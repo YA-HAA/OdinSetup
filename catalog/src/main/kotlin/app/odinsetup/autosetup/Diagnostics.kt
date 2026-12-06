@@ -139,6 +139,12 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
                 val tree = lines("find ${Cmd.quote(top)} -maxdepth 3 2>/dev/null | head -n 40", 40)
                 if (tree.isNotEmpty()) { out.appendLine("$top :"); tree.forEach { out.appendLine("  " + it.removePrefix(top)) } }
             }
+            if (installed == "org.dolphinemu.dolphinemu") {
+                out.appendLine("Dolphin : droits des fichiers de config :")
+                lines("ls -l $D/$installed/files/Config 2>&1", 12).forEach { out.appendLine("  $it") }
+                out.appendLine("Dolphin : fin du journal (25 lignes) :")
+                lines("tail -n 25 $D/$installed/files/Logs/dolphin.log 2>&1", 25).forEach { out.appendLine("  " + it.take(200)) }
+            }
             tick(app.name)
         }
 
