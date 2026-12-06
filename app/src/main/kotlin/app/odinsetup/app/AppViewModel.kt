@@ -864,7 +864,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val current = Regex("(?m)^ISOPath\\d+\\s*=").findAll(text).count()
                     val theirs = "content://" in text || (current > 0 && owner != "shell")
                     if (text.isNotBlank() && !theirs) {
-                        fun firstDir(vararg n: String) = n.map { "${s.romsRoot}/$it" }.firstOrNull {
+                        suspend fun firstDir(vararg n: String) = n.map { "${s.romsRoot}/$it" }.firstOrNull {
                             shizuku.exec("[ -d ${app.odinsetup.booster.Cmd.quote(it)} ] && echo Y").output.contains("Y")
                         }
                         val dirs = listOfNotNull(firstDir("gamecube", "gc"), firstDir("wii"))
