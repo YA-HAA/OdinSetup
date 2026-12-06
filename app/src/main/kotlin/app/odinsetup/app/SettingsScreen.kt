@@ -117,6 +117,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
             }
         }
         item { Field("Jeton GitHub (mises à jour de l'appli, envoi du diagnostic, limite de requêtes)", vm.githubToken, vm::setGithubToken) }
+        item { Field("Clé API SteamGridDB (jaquettes Switch et jeux sans jaquette)", vm.steamGridKey, vm::setSteamGridKey) }
         item { Field("URL Raw des profils d'appareil (optionnel)", vm.profilesUrl, vm::setProfilesUrl) }
         item { OutlinedButton(vm::refreshProfiles) { Text("Actualiser les profils depuis l'URL") } }
         ui.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }

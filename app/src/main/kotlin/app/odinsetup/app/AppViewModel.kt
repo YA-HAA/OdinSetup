@@ -2,6 +2,7 @@ package app.odinsetup.app
 
 import app.odinsetup.library.CoverRepository
 import app.odinsetup.library.RomRenamer
+import app.odinsetup.library.SteamGridCovers
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -122,6 +123,8 @@ data class AppUi(
     /** chemin du jeu → nom de la jaquette libretro la plus proche. */
     val covers: Map<String, String> = emptyMap(),
     val coversBusy: Boolean = false,
+    /** chemin du jeu → adresse d'une affiche SteamGridDB (jeux sans jaquette libretro). */
+    val coverUrls: Map<String, String> = emptyMap(),
     val renamePlan: app.odinsetup.library.RenamePlan? = null,
     val canUndoRename: Boolean = false,
     val boost: BoostOptions = BoostOptions(),
@@ -436,6 +439,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     val githubToken get() = prefs.githubToken
     fun setGithubToken(v: String) { prefs.githubToken = v }
+    val steamGridKey get() = prefs.steamGridKey
+    fun setSteamGridKey(v: String) { prefs.steamGridKey = v; _ui.update { it.copy(libraryScanned = false) } }
     val profilesUrl get() = prefs.profilesUrl
     fun setProfilesUrl(v: String) { prefs.profilesUrl = v }
     val turnipRepo get() = prefs.turnipRepo
@@ -865,6 +870,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val coverRepo by lazy { CoverRepository(http, File(getApplication<Application>().filesDir, "covers")) }
+    private val steamGrid by lazy { SteamGridCovers(http, { prefs.steamGridKey }, File(getApplication<Application>().filesDir, "covers/steamgriddb.tsv")) }
     private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
 
     /** Prépare le renommage des jeux d'après leur jaquette ; rien n'est fait avant confirmation. */
@@ -917,6 +923,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val covers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coverRepo.match(games) }
             _ui.update { it.copy(covers = covers) }
+            // SteamGridDB en complément, seulement pour les jeux restés sans jaquette (Switch, noms inconnus de libretro).
+            val missing = games.filter { it.path !in covers }
+            val urls = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { steamGrid.match(missing) }
+            _ui.update { it.copy(coverUrls = urls) }
         } finally { _ui.update { it.copy(coversBusy = false) } }
     }
 
@@ -1171,7 +1181,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("--- Dernier « Réappliquer les réglages » (" + (if (reapply.exists())
                         "du " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).format(java.util.Date(reapply.lastModified())) else "jamais lancé") + ") ---")
                     if (reapply.exists()) appendLine(runCatching { reapply.readText() }.getOrDefault(""))
-                    appendLine("--- Jaquettes : ${s.covers.size} rapprochée(s) sur ${s.library.size} jeu(x), $coverErrors image(s) en échec" +
+                    appendLine("--- Jaquettes : ${s.covers.size} rapprochée(s) sur ${s.library.size} jeu(x), ${s.coverUrls.size} via SteamGridDB (clé ${if (prefs.steamGridKey.isBlank()) "absente" else "présente"}" +
+                        (if (steamGrid.lastError.isNotBlank()) ", ${steamGrid.lastError}" else "") + "), $coverErrors image(s) en échec" +
                         (if (lastCoverError.isNotBlank()) " · dernière erreur : $lastCoverError" else "") + " ---")
                     val launch = File(ctx.filesDir, "last_launch.log")
                     if (launch.exists()) {
