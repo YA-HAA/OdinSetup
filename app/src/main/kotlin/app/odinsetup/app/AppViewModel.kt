@@ -868,7 +868,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val owner = shizuku.exec("stat -c %U $q 2>/dev/null").output.trim()
                     val current = Regex("(?m)^ISOPath\\d+\\s*=").findAll(text).count()
                     val theirs = "content://" in text || (current > 0 && owner != "shell")
-                    if (text.isNotBlank() && !theirs) {
+                    if (text.isNotBlank() && !theirs && app.odinsetup.autosetup.SharedAccess.usable(shizuku, ini)) {
                         suspend fun firstDir(vararg n: String) = n.map { "${s.romsRoot}/$it" }.firstOrNull {
                             shizuku.exec("[ -d ${app.odinsetup.booster.Cmd.quote(it)} ] && echo Y").output.contains("Y")
                         }
