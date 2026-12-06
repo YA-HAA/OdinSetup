@@ -45,12 +45,13 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val tabs = listOf("Émulateurs", "Mes applis", "Optimisation", "Réglages")
+private val tabs = listOf("Ma Bibliothèque", "Émulateurs", "Mes applis", "Optimisation", "Réglages")
 
 /** L'installateur occupe tout l'écran ; les outils (anciens onglets) s'ouvrent à part. */
 @Composable
 private fun Root() {
-    var tools by remember { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var tools by remember { mutableStateOf(Prefs(context).startOnLibrary) }
     if (!tools) {
         HomeScreen(onOpenTools = { tools = true })
         return
@@ -76,9 +77,10 @@ private fun Root() {
             tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) }) }
         }
         when (tab) {
-            0 -> CatalogScreen()
-            1 -> AppsScreen()
-            2 -> BoosterScreen()
+            0 -> LibraryScreen()
+            1 -> CatalogScreen()
+            2 -> AppsScreen()
+            3 -> BoosterScreen()
             else -> SettingsScreen()
         }
     }

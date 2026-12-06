@@ -113,6 +113,10 @@ data class AppUi(
     val detectedRomFolders: List<DetectedRomFolder> = emptyList(),
     val detecting: Boolean = false,
     val destFolders: Map<String, String> = emptyMap(),
+    val library: List<app.odinsetup.library.Game> = emptyList(),
+    val libraryBusy: Boolean = false,
+    val libraryScanned: Boolean = false,
+    val libraryMsg: String? = null,
     val boost: BoostOptions = BoostOptions(),
     val installCores: Boolean = true,
     val useTurnip: Boolean = true,
@@ -831,6 +835,54 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- Ma Bibliothèque ---------------------------------------------------------------------------
+    fun scanLibrary() {
+        if (_ui.value.libraryBusy) return
+        refreshShizuku()
+        if (_ui.value.shizuku != ShizukuShell.State.READY) {
+            _ui.update { it.copy(libraryMsg = "Shizuku n'est pas prêt : la bibliothèque en a besoin pour lire ton dossier de jeux.") }
+            return
+        }
+        _ui.update { it.copy(libraryBusy = true, libraryMsg = null) }
+        viewModelScope.launch {
+            try {
+                val games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
+                if (games.isNotEmpty()) prefs.startOnLibrary = true
+                _ui.update { it.copy(library = games, libraryScanned = true, libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(libraryMsg = "Erreur : ${e.message}") }
+            } finally { _ui.update { it.copy(libraryBusy = false) } }
+        }
+    }
+
+    /** Ouvre le jeu dans son émulateur ; si le lancement direct échoue, ouvre au moins l'émulateur. */
+    fun launchGame(game: app.odinsetup.library.Game) {
+        if (_ui.value.libraryBusy) return
+        viewModelScope.launch {
+            val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
+            val cmds = app.odinsetup.library.GameLauncher.commands(game, installed)
+            val openOnly = app.odinsetup.library.GameLauncher.openOnly[game.system]
+            val msg = when {
+                cmds.isEmpty() && openOnly != null && installed(openOnly) -> {
+                    shizuku.exec("monkey -p $openOnly -c android.intent.category.LAUNCHER 1")
+                    "${game.systemLabel} : cet émulateur ne sait pas démarrer un jeu depuis l'extérieur, choisis « ${game.title} » dedans."
+                }
+                cmds.isEmpty() -> "${game.systemLabel} : aucun émulateur installé pour lancer « ${game.title} »."
+                else -> {
+                    var last = ""
+                    val ok = cmds.any { c -> shizuku.exec(c).output.also { last = it }.let { !app.odinsetup.library.GameLauncher.failed(it) } }
+                    runCatching { File(getApplication<Application>().filesDir, "last_launch.log").writeText(
+                        // Pas de nom de jeu dans le diagnostic : le fichier est remplacé par « jeu.ext ».
+                        ("${game.system} · ${cmds.joinToString("\n")}\n→ ${last.take(400)}")
+                            .replace(game.baseName, "jeu").replace(java.net.URLEncoder.encode(game.baseName, "UTF-8").replace("+", "%20"), "jeu"),
+                    ) }
+                    if (ok) null else "Lancement de « ${game.title} » refusé par l'émulateur : ${last.lines().firstOrNull { it.contains("Error") }.orEmpty().take(120)}"
+                }
+            }
+            _ui.update { it.copy(libraryMsg = msg) }
+        }
+    }
+
     // --- Réappliquer les configs (après le premier lancement des émulateurs) -----------------------
     fun reapplyConfigs() {
         if (_ui.value.reapplyRunning || job?.isActive == true || !requireReady()) return
@@ -1024,6 +1076,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("--- Dernier « Réappliquer les réglages » (" + (if (reapply.exists())
                         "du " + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).format(java.util.Date(reapply.lastModified())) else "jamais lancé") + ") ---")
                     if (reapply.exists()) appendLine(runCatching { reapply.readText() }.getOrDefault(""))
+                    val launch = File(ctx.filesDir, "last_launch.log")
+                    if (launch.exists()) {
+                        appendLine("--- Dernier lancement depuis Ma Bibliothèque ---")
+                        appendLine(runCatching { launch.readText() }.getOrDefault(""))
+                    }
                     val otherRoms = "${s.gamingRoot}/Roms"
                     if (otherRoms != s.romsRoot) {
                         appendLine("--- Autre dossier de jeux : $otherRoms (fichiers par sous-dossier) ---")

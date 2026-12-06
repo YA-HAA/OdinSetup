@@ -1,0 +1,144 @@
+package app.odinsetup.library
+
+import app.odinsetup.autosetup.RomOrganizer
+import app.odinsetup.autosetup.RomSystems
+import app.odinsetup.booster.Cmd
+import app.odinsetup.booster.PrivilegedShell
+import java.net.URLEncoder
+
+/** Un jeu trouvé dans le dossier de jeux. [dir] = dossier de la console (racine choisie dans l'émulateur). */
+data class Game(val path: String, val system: String, val dir: String) {
+    val fileName: String get() = path.substringAfterLast('/')
+    /** Nom du fichier sans extension : sert à trouver la jaquette. */
+    val baseName: String get() = fileName.substringBeforeLast('.')
+    /** Nom affiché : sans les mentions entre parenthèses ou crochets (région, version…). */
+    val title: String get() = baseName.replace(Regex("\\s*[(\\[][^)\\]]*[)\\]]"), "").trim().ifBlank { baseName }
+    val systemLabel: String get() = RomSystems.label(system)
+}
+
+object LibrarySystems {
+    private val cart = listOf("zip", "7z")
+    /** Extensions acceptées par console. */
+    val extensions: Map<String, List<String>> = mapOf(
+        "gb" to listOf("gb") + cart, "gbc" to listOf("gbc", "gb") + cart, "gba" to listOf("gba") + cart,
+        "nes" to listOf("nes", "fds") + cart, "snes" to listOf("sfc", "smc") + cart, "n64" to listOf("z64", "n64", "v64") + cart,
+        "nds" to listOf("nds"), "n3ds" to listOf("3ds", "cci", "cxi", "3dsx"),
+        "gc" to listOf("rvz", "iso", "gcm", "gcz", "ciso", "wbfs"), "wii" to listOf("rvz", "iso", "wbfs", "wad", "wia", "gcz"),
+        "wiiu" to listOf("wua", "wux", "rpx"), "switch" to listOf("nsp", "xci"),
+        "psx" to listOf("chd", "cue", "pbp", "m3u", "iso", "bin"), "ps2" to listOf("iso", "chd", "cso"),
+        "psp" to listOf("iso", "cso", "pbp"),
+        "mastersystem" to listOf("sms") + cart, "megadrive" to listOf("md", "gen", "smd", "bin") + cart,
+        "gamegear" to listOf("gg") + cart, "saturn" to listOf("chd", "cue", "iso"),
+        "dreamcast" to listOf("chd", "gdi", "cdi", "cue"), "pcengine" to listOf("pce", "chd", "cue") + cart,
+        "arcade" to cart,
+    )
+
+    /** Nom du dossier de jaquettes libretro pour chaque console. */
+    val thumbnails: Map<String, String> = mapOf(
+        "gb" to "Nintendo - Game Boy", "gbc" to "Nintendo - Game Boy Color", "gba" to "Nintendo - Game Boy Advance",
+        "nes" to "Nintendo - Nintendo Entertainment System", "snes" to "Nintendo - Super Nintendo Entertainment System",
+        "n64" to "Nintendo - Nintendo 64", "nds" to "Nintendo - Nintendo DS", "n3ds" to "Nintendo - Nintendo 3DS",
+        "gc" to "Nintendo - GameCube", "wii" to "Nintendo - Wii", "wiiu" to "Nintendo - Wii U",
+        "psx" to "Sony - PlayStation", "ps2" to "Sony - PlayStation 2", "psp" to "Sony - PlayStation Portable",
+        "mastersystem" to "Sega - Master System - Mark III", "megadrive" to "Sega - Mega Drive - Genesis",
+        "gamegear" to "Sega - Game Gear", "saturn" to "Sega - Saturn", "dreamcast" to "Sega - Dreamcast",
+        "pcengine" to "NEC - PC Engine - TurboGrafx 16", "arcade" to "FBNeo - Arcade Games",
+    )
+
+    /** Jaquette libretro (gratuite, sans compte) d'après le nom du fichier ; null si la console n'en a pas. */
+    fun coverUrl(game: Game): String? {
+        val sys = thumbnails[game.system] ?: return null
+        val name = game.baseName.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+        return "https://thumbnails.libretro.com/${enc(sys)}/Named_Boxarts/${enc(name)}.png"
+    }
+
+    /** Garde les jeux : bonne extension, et pas les .bin / .iso qui accompagnent un .cue / .gdi / .m3u du même dossier. */
+    fun pick(paths: List<String>, romsRoot: String): List<Game> {
+        val root = romsRoot.trimEnd('/')
+        val bySystem = paths.asSequence().map { it.trim() }.filter { it.startsWith("$root/") }.mapNotNull { p ->
+            val folder = p.removePrefix("$root/").substringBefore('/')
+            val key = RomOrganizer.folderKey(folder) ?: return@mapNotNull null
+            val ext = RomOrganizer.ext(p)
+            if (ext !in extensions[key].orEmpty() || p.substringAfterLast('/').startsWith(".")) null else Game(p, key, "$root/$folder")
+        }.toList()
+        val sheets = setOf("cue", "gdi", "m3u")
+        val dirsWithSheet = bySystem.filter { RomOrganizer.ext(it.path) in sheets }.map { it.path.substringBeforeLast('/') }.toSet()
+        return bySystem.filter { g ->
+            val ext = RomOrganizer.ext(g.path)
+            !((ext == "bin" || ext == "iso") && g.path.substringBeforeLast('/') in dirsWithSheet && g.system !in setOf("megadrive", "gc", "wii", "ps2", "psp"))
+        }.distinctBy { it.path }.sortedWith(compareBy({ it.system }, { it.title.lowercase() }))
+    }
+}
+
+class LibraryScanner(private val shell: PrivilegedShell, private val romsRoot: String) {
+    suspend fun scan(): List<Game> {
+        if (!Cmd.validPath(romsRoot)) return emptyList()
+        val out = shell.exec("find ${Cmd.quote(romsRoot)} -mindepth 2 -maxdepth 4 -type f 2>/dev/null | head -n 20000").output
+        return LibrarySystems.pick(out.lines(), romsRoot)
+    }
+}
+
+/** Commandes `am start` qui ouvrent un jeu directement dans son émulateur (règles reprises d'ES-DE pour Android). */
+object GameLauncher {
+    private const val RA_ACTIVITY = "com.retroarch.browser.retroactivity.RetroActivityFuture"
+    private const val CLEAR = "--activity-clear-task --activity-clear-top"
+
+    /** Cœur RetroArch par console (ceux qu'Odin Setup installe). */
+    val cores: Map<String, String> = mapOf(
+        "gb" to "gambatte", "gbc" to "gambatte", "gba" to "mgba", "nes" to "nestopia", "snes" to "snes9x",
+        "n64" to "mupen64plus_next_gles3", "megadrive" to "genesis_plus_gx", "mastersystem" to "genesis_plus_gx",
+        "gamegear" to "genesis_plus_gx", "saturn" to "mednafen_saturn", "pcengine" to "mednafen_pce_fast", "arcade" to "fbneo",
+    )
+
+    /** Émulateurs qui ne savent pas démarrer un jeu depuis l'extérieur : on ouvre seulement l'émulateur. */
+    val openOnly: Map<String, String> = mapOf("wiiu" to "info.cemu.cemu")
+
+    private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")
+
+    /** « primary:Roms/gc/jeu.rvz » pour /storage/emulated/0/Roms/gc/jeu.rvz ; « 1234-ABCD:… » pour une carte SD. */
+    fun docId(path: String): String? {
+        val internal = "/storage/emulated/0/"
+        if (path.startsWith(internal)) return "primary:" + path.removePrefix(internal)
+        val m = Regex("^/storage/([^/]+)/(.*)$").find(path) ?: return if (path.startsWith("/sdcard/")) "primary:" + path.removePrefix("/sdcard/") else null
+        return m.groupValues[1] + ":" + m.groupValues[2]
+    }
+
+    /** Lien SAF du jeu, dans l'arbre du dossier de la console (celui qu'on choisit dans l'émulateur). */
+    fun safUri(game: Game): String? {
+        val tree = docId(game.dir) ?: return null
+        val doc = docId(game.path) ?: return null
+        return "content://com.android.externalstorage.documents/tree/${enc(tree)}/document/${enc(doc)}"
+    }
+
+    /** Commandes à essayer dans l'ordre. Vide : pas de lancement direct pour cette console. */
+    fun commands(game: Game, isInstalled: (String) -> Boolean): List<String> {
+        val saf = safUri(game)?.let(::q) ?: return emptyList()
+        val rom = q(game.path)
+        fun n(pkg: String, activity: String) = "am start -n $pkg/$activity"
+        val cmds: List<Pair<String, String>> = when (game.system) {
+            "gc", "wii" -> listOf(
+                "org.dolphinemu.dolphinemu" to "${n("org.dolphinemu.dolphinemu", ".ui.main.MainActivity")} -a android.intent.action.MAIN -e AutoStartFile $saf",
+                "org.dolphinemu.dolphinemu" to "${n("org.dolphinemu.dolphinemu", ".ui.main.TvMainActivity")} -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER -e AutoStartFile $saf",
+            )
+            "psx" -> listOf("com.github.stenzek.duckstation" to "${n("com.github.stenzek.duckstation", ".EmulationActivity")} $CLEAR --ez resumeState false -e bootPath $saf")
+            "ps2" -> listOf("xyz.aethersx2.android" to "${n("xyz.aethersx2.android", ".EmulationActivity")} $CLEAR -a android.intent.action.MAIN -e bootPath $saf")
+            "psp" -> listOf("org.ppsspp.ppsspp", "org.ppsspp.ppssppgold").map { it to "${n(it, "org.ppsspp.ppsspp.PpssppActivity")} -a android.intent.action.VIEW -c android.intent.category.DEFAULT -d $saf" }
+            "n3ds" -> listOf("org.azahar_emu.azahar" to "${n("org.azahar_emu.azahar", "org.citra.citra_emu.activities.EmulationActivity")} $CLEAR -d $saf")
+            "nds" -> listOf("me.magnum.melonds" to "${n("me.magnum.melonds", ".ui.emulator.EmulatorActivity")} -a me.magnum.melonds.LAUNCH_ROM -e uri $saf")
+            "dreamcast" -> listOf("com.flycast.emulator.MainActivity", "com.reicast.emulator.MainActivity").map { "com.flycast.emulator" to "${n("com.flycast.emulator", it)} -a android.intent.action.VIEW -d $rom" }
+            "switch" -> listOf("dev.eden.eden_emulator" to "${n("dev.eden.eden_emulator", "org.yuzu.yuzu_emu.activities.EmulationActivity")} -a android.nfc.action.TECH_DISCOVERED -d $saf")
+            else -> {
+                val core = cores[game.system] ?: return emptyList()
+                listOf("com.retroarch.aarch64", "com.retroarch").map { p ->
+                    p to "${n(p, RA_ACTIVITY)} $CLEAR -e ROM $rom -e LIBRETRO /data/data/$p/cores/${core}_libretro_android.so -e CONFIGFILE /storage/emulated/0/Android/data/$p/files/retroarch.cfg"
+                }
+            }
+        }
+        return cmds.filter { isInstalled(it.first) }.map { it.second }
+    }
+
+    /** `am start` signale ses échecs dans sa sortie, pas par son code de retour. */
+    fun failed(output: String) = Regex("Error|Exception|does not exist|not found", RegexOption.IGNORE_CASE).containsMatchIn(output)
+}
