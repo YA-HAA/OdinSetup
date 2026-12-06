@@ -117,6 +117,10 @@ data class AppUi(
     val libraryBusy: Boolean = false,
     val libraryScanned: Boolean = false,
     val libraryMsg: String? = null,
+    /** chemin du jeu → nom de la jaquette libretro la plus proche. */
+    val covers: Map<String, String> = emptyMap(),
+    val renamePlan: app.odinsetup.library.RenamePlan? = null,
+    val canUndoRename: Boolean = false,
     val boost: BoostOptions = BoostOptions(),
     val installCores: Boolean = true,
     val useTurnip: Boolean = true,
@@ -848,11 +852,63 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
                 if (games.isNotEmpty()) prefs.startOnLibrary = true
-                _ui.update { it.copy(library = games, libraryScanned = true, libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
+                _ui.update { it.copy(library = games, libraryScanned = true, canUndoRename = renamer.canUndo(), libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
+                // Jaquettes : liste par console téléchargée une fois, puis rapprochement par le titre.
+                val covers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coverRepo.match(games) }
+                _ui.update { it.copy(covers = covers) }
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
                 _ui.update { it.copy(libraryMsg = "Erreur : ${e.message}") }
             } finally { _ui.update { it.copy(libraryBusy = false) } }
         }
+    }
+
+    private val coverRepo by lazy { app.odinsetup.library.CoverRepository(http, File(getApplication<Application>().filesDir, "covers")) }
+    private val renamer by lazy { app.odinsetup.library.RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
+
+    /** Prépare le renommage des jeux d'après leur jaquette ; rien n'est fait avant confirmation. */
+    fun planRename() {
+        if (_ui.value.libraryBusy || !requireReady()) return
+        _ui.update { it.copy(libraryBusy = true, libraryMsg = null) }
+        viewModelScope.launch {
+            try {
+                val s = _ui.value
+                val siblings = renamer.siblings(s.library)
+                val plan = app.odinsetup.library.RomRenamer.plan(s.library, s.covers, siblings, siblings.toSet())
+                _ui.update {
+                    if (plan.games.isEmpty()) it.copy(libraryMsg = "Rien à renommer : les noms correspondent déjà aux jaquettes trouvées" +
+                        (if (plan.skippedDiscs > 0) " (${plan.skippedDiscs} jeu(x) sur disque .cue/.gdi laissés tels quels)." else "."))
+                    else it.copy(renamePlan = plan)
+                }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(libraryMsg = "Erreur : ${e.message}") }
+            } finally { _ui.update { it.copy(libraryBusy = false) } }
+        }
+    }
+    fun cancelRename() = _ui.update { it.copy(renamePlan = null) }
+    fun confirmRename() {
+        val plan = _ui.value.renamePlan ?: return
+        _ui.update { it.copy(renamePlan = null, libraryBusy = true) }
+        viewModelScope.launch {
+            val n = runCatching { renamer.apply(plan) }.getOrDefault(0)
+            _ui.update { it.copy(libraryBusy = false, libraryMsg = "$n jeu(x) renommé(s), ${plan.companions.size} sauvegarde(s) suivie(s). « Annuler le renommage » remet les anciens noms.") }
+            rescanKeepingMessage()
+        }
+    }
+    fun undoRename() {
+        if (_ui.value.libraryBusy || !requireReady()) return
+        _ui.update { it.copy(libraryBusy = true) }
+        viewModelScope.launch {
+            val n = runCatching { renamer.undo() }.getOrDefault(0)
+            _ui.update { it.copy(libraryBusy = false, libraryMsg = "$n fichier(s) remis à leur ancien nom.") }
+            rescanKeepingMessage()
+        }
+    }
+    private suspend fun rescanKeepingMessage() {
+        val msg = _ui.value.libraryMsg
+        val games = runCatching { app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan() }.getOrNull() ?: return
+        _ui.update { it.copy(library = games, canUndoRename = renamer.canUndo(), libraryMsg = msg) }
+        val covers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coverRepo.match(games) }
+        _ui.update { it.copy(covers = covers) }
     }
 
     /** Ouvre le jeu dans son émulateur ; si le lancement direct échoue, ouvre au moins l'émulateur. */
