@@ -31,15 +31,18 @@ class Prefs(context: Context) {
         android.view.InputDevice.getDeviceIds().none { id ->
             val d = android.view.InputDevice.getDevice(id) ?: return@none false
             val pad = d.sources and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD
-            pad && !d.isVirtual && (android.os.Build.VERSION.SDK_INT < 29 || !d.isExternal)
+            // Faux « gamepads » des surcouches constructeur (ex. « uinput-xiaomi » de HyperOS, lecteur d'empreinte).
+            val n = d.name.orEmpty().lowercase()
+            val fake = n.startsWith("uinput") || "virtual" in n || "fingerprint" in n || "gpio" in n
+            pad && !fake && !d.isVirtual && (android.os.Build.VERSION.SDK_INT < 29 || !d.isExternal)
         }
     }.getOrDefault(false)
 
     init {
         Reco.phone = isPhone
         // Une fois : l'ancien réglage par défaut (Ozone) devient le menu mobile sur téléphone. Un choix fait ensuite est gardé.
-        if (!p.getBoolean("menu_theme_auto_v1", false)) {
-            p.edit().apply { if (isPhone) putString("menu_theme", MenuTheme.GLUI.name) }.putBoolean("menu_theme_auto_v1", true).apply()
+        if (!p.getBoolean("menu_theme_auto_v2", false)) {
+            p.edit().apply { if (isPhone) putString("menu_theme", MenuTheme.GLUI.name) }.putBoolean("menu_theme_auto_v2", true).apply()
         }
     }
 

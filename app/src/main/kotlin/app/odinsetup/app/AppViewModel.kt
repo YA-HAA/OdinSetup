@@ -940,10 +940,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 cmds.isEmpty() -> "${game.systemLabel} : aucun émulateur installé pour lancer « ${game.title} »."
                 else -> {
                     var last = ""
-                    val ok = cmds.any { c -> shizuku.exec(c).output.also { last = it }.let { !app.odinsetup.library.GameLauncher.failed(it) } }
+                    var used = ""
+                    shizuku.exec("logcat -c 2>/dev/null")
+                    val ok = cmds.any { c -> used = c; shizuku.exec(c).output.also { last = it }.let { !app.odinsetup.library.GameLauncher.failed(it) } }
+                    // Ce que l'émulateur a dit en démarrant (erreurs seulement) : sert au diagnostic quand l'écran reste noir.
+                    val pkg = app.odinsetup.library.GameLauncher.packageOf(used)
+                    if (ok && pkg != null && app.odinsetup.booster.Cmd.validPackage(pkg)) {
+                        delay(4000)
+                        val alive = shizuku.exec("pidof $pkg").output.trim()
+                        val log = shizuku.exec("logcat -d -t 3000 2>/dev/null | grep -i -E 'retroarch|libretro|dlopen|$pkg|FATAL|AndroidRuntime' | grep -i -E 'error|fail|fatal|denied|cannot|could not|not found|exception|dlopen|\\[ERROR\\]|core' | tail -n 25").output
+                        last += "\nprocessus après 4 s : ${alive.ifBlank { "arrêté" }}\n" + log.take(2500)
+                    }
                     runCatching { File(getApplication<Application>().filesDir, "last_launch.log").writeText(
                         // Pas de nom de jeu dans le diagnostic : le fichier est remplacé par « jeu.ext ».
-                        ("${game.system} · ${cmds.joinToString("\n")}\n→ ${last.take(400)}")
+                        ("${game.system} · ${cmds.joinToString("\n")}\n→ ${last.take(3200)}")
                             .replace(game.baseName, "jeu").replace(java.net.URLEncoder.encode(game.baseName, "UTF-8").replace("+", "%20"), "jeu"),
                     ) }
                     if (ok) null else "Lancement de « ${game.title} » refusé par l'émulateur : ${last.lines().firstOrNull { it.contains("Error") }.orEmpty().take(120)}"
