@@ -203,7 +203,7 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
                     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent), start = Offset(dist * 300f, 0f), end = Offset(dist * 300f + 260f, 480f))))
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
                         val logo = assets[s]
-                        if (logo != null) AsyncImage(java.io.File(logo), RomSystems.label(s), Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f }, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
+                        if (logo != null) AsyncImage(java.io.File(logo), RomSystems.label(s), modifier = Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f }, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
                         else ConsoleArt(s, Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f })
                         Text(RomSystems.label(s), color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(top = 10.dp))
                         Text("${bySystem[s]?.size ?: 0} jeu(x)", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
@@ -333,7 +333,7 @@ private fun Support(
         if (media == "disc") {
             // Disque qui sort à droite du boîtier et tourne quand il est au centre.
             Canvas(Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }) { if (discTexture == null) drawDisc(if (selected) spin else 0f) }
-            discTexture?.let { AsyncImage(java.io.File(it), null, Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }, imageLoader = svgLoader()) }
+            discTexture?.let { AsyncImage(java.io.File(it), null, modifier = Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }, imageLoader = svgLoader()) }
         }
         Box(
             Modifier.width(w).height(h).align(if (media == "disc") Alignment.CenterStart else Alignment.Center)
@@ -354,7 +354,7 @@ private fun Support(
                     Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 13.sp, maxLines = 4)
                     url?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
                 }
-                texture?.let { AsyncImage(java.io.File(it), null, Modifier.fillMaxSize().alpha(0.9f), imageLoader = svgLoader(), contentScale = ContentScale.FillBounds) }
+                texture?.let { AsyncImage(java.io.File(it), null, modifier = Modifier.fillMaxSize().alpha(0.9f), imageLoader = svgLoader(), contentScale = ContentScale.FillBounds) }
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).width(w - 60.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2F36)))
             } else {
                 Box(Modifier.fillMaxSize()) {
