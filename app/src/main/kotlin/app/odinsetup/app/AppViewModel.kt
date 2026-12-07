@@ -1263,7 +1263,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             // Jeu Switch jugé « natif » par Peanuts : on ouvre l'appli Peanuts Native (la conversion), pas Eden.
-            if (game.system == "switch" && _ui.value.peanutsBadges[game.path] is app.odinsetup.library.PeanutsBadge.Native) {
+            val pb = _ui.value.peanutsBadges[game.path]
+            if (game.system == "switch" && (pb is app.odinsetup.library.PeanutsBadge.Native || pb is app.odinsetup.library.PeanutsBadge.NeedsUpdate)) {
                 val peanuts = _ui.value.portPackages.values.firstOrNull { it.startsWith("dev.nxnative") || it.startsWith("dev.bananative") }
                 if (peanuts != null && app.odinsetup.booster.Cmd.validPackage(peanuts)) {
                     shizuku.exec("monkey -p $peanuts -c android.intent.category.LAUNCHER 1")
