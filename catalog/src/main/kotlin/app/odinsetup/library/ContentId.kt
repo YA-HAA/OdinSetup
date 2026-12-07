@@ -202,64 +202,104 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
      * chemin du jeu → nom de jaquette officiel (sans les caractères interdits dans les noms de fichiers libretro).
      * [onProgress] reçoit (fichiers lus, total).
      */
+    private val resultFile = File(dir, "contentid4.tsv")
+
+    /** Résultat gardé pour un fichier inchangé : nom officiel (ou vide) et verdict. Évite de recharger les listes No-Intro à chaque démarrage. */
+    private data class Saved(val size: Long, val mtime: Long, val name: String, val code: String, val reason: String)
+
+    private fun loadResults(): MutableMap<String, Saved> {
+        val out = mutableMapOf<String, Saved>()
+        runCatching {
+            for (l in resultFile.readLines()) {
+                val p = l.split('\t')
+                if (p.size == 7) out[p[0]] = Saved(p[1].toLong(), p[2].toLong(), p[3], p[4], p[6]).let { it }
+            }
+        }
+        return out
+    }
+
     suspend fun identify(games: List<Game>, nameGuess: (Game) -> String? = { null }, onProgress: (Int, Int) -> Unit = { _, _ -> }): Map<String, String> {
         val todo = games.filter {
             it.system in dats && it.path.substringAfterLast('.', "").lowercase() !in skipExt && Cmd.validPath(it.path)
         }
         if (todo.isEmpty()) return emptyMap()
-        val cache = loadCache()
         val stats = statAll(todo)
-        val missing = todo.filter { g ->
-            val st = stats[g.path] ?: return@filter false
-            if (st.first > MAX_SIZE) return@filter false
-            val c = cache[g.path]?.first
-            c == null || c.size != st.first || c.mtime != st.second
-        }
-        var done = 0
-        onProgress(0, missing.size)
-        for (chunk in missing.chunked(BATCH)) {
-            for (g in chunk) {
-                val st = stats[g.path] ?: continue
-                val h = runCatching { hashOne(g, st.first) }.onFailure { lastError = it.toString().take(120) }.getOrDefault(emptyList())
-                // Un échec n'est pas gardé : on réessaiera au prochain passage.
-                if (h.isNotEmpty()) cache[g.path] = Key(g.path, st.first, st.second) to h else cache.remove(g.path)
-            }
-            done += chunk.size
-            onProgress(done, missing.size)
-        }
-        if (missing.isNotEmpty()) runCatching {
-            dir.mkdirs()
-            cacheFile.writeText(cache.values.joinToString("\n") { (k, v) -> "${k.path}\t${k.size}\t${k.mtime}\t${v.joinToString(",")}" })
-        }
+        val saved = loadResults()
         val out = mutableMapOf<String, String>()
         val verdicts = mutableMapOf<String, RomCheck>()
+        // 1. Fichiers déjà analysés et inchangés : on reprend le résultat gardé, sans rien recalculer ni charger.
+        val pending = mutableListOf<Game>()
+        for (g in todo) {
+            val st = stats[g.path]
+            val r = saved[g.path]
+            if (st != null && r != null && r.size == st.first && r.mtime == st.second) {
+                if (r.name.isNotEmpty()) out[g.path] = r.name
+                verdicts[g.path] = when (r.code) { "O" -> RomCheck.Ok; "B" -> RomCheck.Broken(r.reason); else -> RomCheck.Unknown(r.reason) }
+            } else if (st != null) pending += g
+        }
+        // 2. Les nouveaux ou modifiés : empreintes (gardées), puis comparaison avec la liste officielle.
         var tablesOk = 0; var tablesKo = 0
-        for ((system, list) in todo.groupBy { it.system }) {
-            val table = runCatching { table(system) }.getOrNull()
-            if (table == null) tablesKo++ else tablesOk++
-            for (g in list) {
-                val st = stats[g.path]
-                val hashes = cache[g.path]?.second.orEmpty()
-                val isZip = g.path.substringAfterLast('.', "").lowercase() == "zip"
-                val name = table?.let { t -> hashes.firstNotNullOfOrNull { t.byHash[it] } }
-                if (name != null) { out[g.path] = thumbName(name); verdicts[g.path] = RomCheck.Ok; continue }
-                verdicts[g.path] = when {
-                    st != null && st.first == 0L -> RomCheck.Broken("fichier vide")
-                    hashes.isEmpty() -> RomCheck.Broken(if (isZip) "archive .zip illisible (corrompue ou tronquée)" else "fichier illisible")
-                    table == null -> RomCheck.Unknown("liste officielle indisponible")
-                    else -> {
-                        // Empreinte inconnue : si le nom du fichier désigne un jeu connu, sa taille attendue dit si le fichier est tronqué.
-                        val expected = nameGuess(g)?.let { table.sizes[it] }
-                        if (!isZip && st != null && expected != null && st.first !in expected)
-                            RomCheck.Broken("taille ${st.first} octets au lieu de ${expected.sorted().joinToString(" ou ")} : probablement tronquée ou corrompue")
-                        else RomCheck.Unknown("empreinte inconnue : version modifiée, traduite, piratée ou corrompue")
-                    }
+        if (pending.isNotEmpty()) {
+            val cache = loadCache()
+            val missing = pending.filter { g ->
+                val st = stats[g.path]!!
+                if (st.first > MAX_SIZE) return@filter false
+                val c = cache[g.path]?.first
+                c == null || c.size != st.first || c.mtime != st.second
+            }
+            var done = 0
+            onProgress(0, missing.size)
+            for (chunk in missing.chunked(BATCH)) {
+                for (g in chunk) {
+                    val st = stats[g.path] ?: continue
+                    val h = runCatching { hashOne(g, st.first) }.onFailure { lastError = it.toString().take(120) }.getOrDefault(emptyList())
+                    // Un échec de lecture n'est pas gardé : on réessaiera au prochain passage.
+                    if (h.isNotEmpty()) cache[g.path] = Key(g.path, st.first, st.second) to h else cache.remove(g.path)
                 }
+                done += chunk.size
+                onProgress(done, missing.size)
+            }
+            if (missing.isNotEmpty()) runCatching {
+                dir.mkdirs()
+                cacheFile.writeText(cache.values.joinToString("\n") { (k, v) -> "${k.path}\t${k.size}\t${k.mtime}\t${v.joinToString(",")}" })
+            }
+            for ((system, list) in pending.groupBy { it.system }) {
+                val table = runCatching { table(system) }.getOrNull()
+                if (table == null) tablesKo++ else tablesOk++
+                for (g in list) {
+                    val st = stats[g.path]!!
+                    val hashes = cache[g.path]?.second.orEmpty()
+                    val isZip = g.path.substringAfterLast('.', "").lowercase() == "zip"
+                    val name = table?.let { t -> hashes.firstNotNullOfOrNull { t.byHash[it] } }
+                    // Verdicts qu'on ne garde pas (on réessaiera) : fichier non lu, ou liste officielle indisponible.
+                    var keep = true
+                    val v: RomCheck = when {
+                        name != null -> { out[g.path] = thumbName(name); RomCheck.Ok }
+                        st.first == 0L -> RomCheck.Broken("fichier vide")
+                        hashes.isEmpty() -> { keep = false; RomCheck.Broken(if (isZip) "archive .zip illisible (corrompue ou tronquée)" else "fichier illisible") }
+                        table == null -> { keep = false; RomCheck.Unknown("liste officielle indisponible") }
+                        else -> {
+                            // Empreinte inconnue : si le nom du fichier désigne un jeu connu, sa taille attendue dit si le fichier est tronqué.
+                            val expected = nameGuess(g)?.let { table.sizes[it] }
+                            if (!isZip && expected != null && st.first !in expected)
+                                RomCheck.Broken("taille ${st.first} octets au lieu de ${expected.sorted().joinToString(" ou ")} : probablement tronquée ou corrompue")
+                            else RomCheck.Unknown("empreinte inconnue : version modifiée, traduite, piratée ou corrompue")
+                        }
+                    }
+                    verdicts[g.path] = v
+                    if (keep) saved[g.path] = Saved(st.first, st.second, out[g.path].orEmpty(),
+                        when (v) { RomCheck.Ok -> "O"; is RomCheck.Broken -> "B"; else -> "U" },
+                        when (v) { is RomCheck.Broken -> v.reason; is RomCheck.Unknown -> v.reason; else -> "" })
+                }
+            }
+            runCatching {
+                dir.mkdirs()
+                resultFile.writeText(saved.entries.joinToString("\n") { (k, r) -> "$k\t${r.size}\t${r.mtime}\t${r.name}\t${r.code}\t-\t${r.reason.replace('\t', ' ').replace('\n', ' ')}" })
             }
         }
         checks = verdicts
-        val hashed = todo.count { cache[it.path]?.second.orEmpty().isNotEmpty() }
-        summary = "${todo.size} cartouche(s) examinée(s), ${stats.size} lue(s) par stat, $hashed avec empreinte, ${out.size} reconnue(s), listes No-Intro : $tablesOk chargée(s) / $tablesKo en échec" + (if (lastError.isNotBlank()) " · dernière erreur : $lastError" else "")
+        summary = "${todo.size} cartouche(s) examinée(s), ${todo.size - pending.size} reprise(s) du cache, ${pending.size} analysée(s), ${out.size} reconnue(s), listes No-Intro : $tablesOk chargée(s) / $tablesKo en échec" +
+            (if (lastError.isNotBlank()) " · dernière erreur : $lastError" else "")
         return out
     }
 }
