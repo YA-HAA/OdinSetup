@@ -132,6 +132,9 @@ data class AppUi(
     /** Jeux Switch : chemin → verdict Peanuts Native (natif, mise à jour à vérifier, ou émulateur). */
     val peanutsBadges: Map<String, app.odinsetup.library.PeanutsBadge> = emptyMap(),
     val peanutsListSize: Int = 0,
+    /** Analyse des ROMs de cartouche : chemin → verdict (conforme, inconnue, abîmée). */
+    val romChecks: Map<String, app.odinsetup.library.RomCheck> = emptyMap(),
+    val romReportOpen: Boolean = false,
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
     val manualSteps: List<app.odinsetup.autosetup.ManualStep> = emptyList(),
     val manualBusy: Boolean = false,
@@ -1102,6 +1105,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
 
     /** Prépare le renommage des jeux d'après leur jaquette ; rien n'est fait avant confirmation. */
+    fun openRomReport(open: Boolean) { _ui.update { it.copy(romReportOpen = open) } }
+
     fun planRename() {
         if (_ui.value.libraryBusy || !requireReady()) return
         _ui.update { it.copy(libraryBusy = true, libraryMsg = null) }
@@ -1154,11 +1159,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Reconnaissance par le contenu du fichier : plus fiable que le nom, elle prend le dessus quand les deux diffèrent.
             val byContent = runCatching {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val ids = identifier.identify(games) { d, t -> _ui.update { it.copy(identifyPercent = if (t == 0) null else d * 100 / t) } }
+                    val ids = identifier.identify(games, nameGuess = { byName[it.path] }) { d, t -> _ui.update { it.copy(identifyPercent = if (t == 0) null else d * 100 / t) } }
                     coverRepo.resolve(games, ids)
                 }
             }.getOrDefault(emptyMap())
-            _ui.update { it.copy(identifyPercent = null) }
+            _ui.update { it.copy(identifyPercent = null, romChecks = identifier.checks) }
             val covers = byName + byContent
             _ui.update { it.copy(covers = covers, contentMatched = byContent.size) }
             // Jeux Switch : compatibilité avec la liste officielle de Peanuts Native (copie gardée si pas de réseau).
@@ -1452,6 +1457,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         (if (steamGrid.lastError.isNotBlank()) ", ${steamGrid.lastError}" else "") + "), $coverErrors image(s) en échec" +
                         (if (lastCoverError.isNotBlank()) " · dernière erreur : $lastCoverError" else "") + " ---")
                     appendLine("--- Reconnaissance par contenu : ${identifier.summary} ---")
+                    appendLine("--- Analyse des ROMs : ${s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Ok }} conforme(s), " +
+                        "${s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Unknown }} inconnue(s), ${s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Broken }} abîmée(s) ---")
                     appendLine("--- Peanuts Native : ${s.peanutsListSize} jeu(x) dans la liste officielle, ${s.peanutsBadges.size} jeu(x) Switch évalué(s) (" +
                         "${s.peanutsBadges.values.count { it is app.odinsetup.library.PeanutsBadge.Native }} natif, ${s.peanutsBadges.values.count { it is app.odinsetup.library.PeanutsBadge.NeedsUpdate }} MàJ à vérifier) ---")
                     val coreTest = File(ctx.filesDir, "last_core_test.log")

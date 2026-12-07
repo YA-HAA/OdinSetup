@@ -80,6 +80,7 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
             OutlinedButton(onFrontEnd) { Text("Mode console") }
         }
         if (ui.library.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton({ vm.openRomReport(true) }, enabled = !ui.libraryBusy && ui.romChecks.isNotEmpty()) { Text("Analyser les ROMs") }
             TextButton({ vm.planRename() }, enabled = !ui.libraryBusy && ui.covers.isNotEmpty()) { Text("Renommer d'après les jaquettes") }
             if (ui.canUndoRename) TextButton({ vm.undoRename() }, enabled = !ui.libraryBusy) { Text("Annuler le renommage") }
         }
@@ -110,6 +111,28 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
                 dismissButton = { TextButton({ vm.cancelRename() }) { Text("Annuler") } },
             )
         }
+        if (ui.romReportOpen) {
+            val broken = ui.romChecks.filter { it.value is app.odinsetup.library.RomCheck.Broken }
+            val unknown = ui.romChecks.filter { it.value is app.odinsetup.library.RomCheck.Unknown }
+            val ok = ui.romChecks.count { it.value is app.odinsetup.library.RomCheck.Ok }
+            AlertDialog(
+                onDismissRequest = { vm.openRomReport(false) },
+                title = { Text("Analyse des ROMs") },
+                text = {
+                    LazyColumn {
+                        item { Text("$ok conforme(s) à la liste officielle · ${unknown.size} inconnue(s) · ${broken.size} abîmée(s)", style = MaterialTheme.typography.bodyMedium) }
+                        if (broken.isNotEmpty()) item { Text("À refaire (fichier abîmé) :", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall) }
+                        items(broken.entries.toList()) { (path, c) ->
+                            Text(path.substringAfterLast('/') + "\n→ " + (c as app.odinsetup.library.RomCheck.Broken).reason, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (unknown.isNotEmpty()) item { Text("Pas dans la liste officielle (pas forcément abîmées : traductions, hacks…) :", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall) }
+                        items(unknown.keys.toList()) { path -> Text(path.substringAfterLast('/'), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall) }
+                        item { Text("Seules les cartouches sont vérifiées (Game Boy, GBA, NES, SNES, N64 .z64, DS, Sega 8/16 bits, PC Engine). Les disques ne le sont pas.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall) }
+                    }
+                },
+                confirmButton = { TextButton({ vm.openRomReport(false) }) { Text("Fermer") } },
+            )
+        }
         val req = ui.manualSteps.filter { !it.optional }
         if (req.any { it.done != true }) Text("${req.count { it.done == true }}/${req.size} étapes à la main faites : voir Réglages, « À faire à la main ».", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (ui.coversBusy) Text(ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
@@ -129,13 +152,13 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
             contentPadding = PaddingValues(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], ui.coverUrls[g.path], ui.peanutsBadges[g.path], enabled = !ui.libraryBusy, onCoverError = vm::coverFailed) { vm.launchGame(g) } }
+            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], ui.coverUrls[g.path], ui.peanutsBadges[g.path], ui.romChecks[g.path], enabled = !ui.libraryBusy, onCoverError = vm::coverFailed) { vm.launchGame(g) } }
         }
     }
 }
 
 @Composable
-private fun GameCard(game: Game, cover: String?, coverUrl: String?, badge: app.odinsetup.library.PeanutsBadge?, enabled: Boolean, onCoverError: (String) -> Unit, onClick: () -> Unit) {
+private fun GameCard(game: Game, cover: String?, coverUrl: String?, badge: app.odinsetup.library.PeanutsBadge?, romCheck: app.odinsetup.library.RomCheck?, enabled: Boolean, onCoverError: (String) -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Card(
         onClick, Modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
@@ -151,6 +174,11 @@ private fun GameCard(game: Game, cover: String?, coverUrl: String?, badge: app.o
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(game.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             Text(game.systemLabel, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            when (val rc = romCheck) {
+                is app.odinsetup.library.RomCheck.Broken -> Text("⚠️ ROM abîmée", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                is app.odinsetup.library.RomCheck.Unknown -> Text("❔ Non reconnue", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                else -> {}
+            }
             when (badge) {
                 is app.odinsetup.library.PeanutsBadge.Native -> Text("🟢 Natif Peanuts · ${badge.game.update.ifBlank { "version à vérifier" }}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
                 is app.odinsetup.library.PeanutsBadge.NeedsUpdate -> Text("🟡 Natif Peanuts · MàJ ${badge.game.update.ifBlank { "?" }} requise", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
