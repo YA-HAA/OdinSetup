@@ -125,6 +125,8 @@ data class AppUi(
     /** chemin du jeu → nom de la jaquette libretro la plus proche. */
     val covers: Map<String, String> = emptyMap(),
     val coversBusy: Boolean = false,
+    /** Jeux Switch : chemin → verdict Peanuts Native (natif, mise à jour à vérifier, ou émulateur). */
+    val peanutsBadges: Map<String, app.odinsetup.library.PeanutsBadge> = emptyMap(),
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
     val manualSteps: List<app.odinsetup.autosetup.ManualStep> = emptyList(),
     val manualBusy: Boolean = false,
