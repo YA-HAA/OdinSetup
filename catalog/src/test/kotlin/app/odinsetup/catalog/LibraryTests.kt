@@ -40,6 +40,20 @@ class LibraryTests {
         assertTrue(GameLauncher.failed("Error type 3\nError: Activity class {x} does not exist."))
         assertTrue(!GameLauncher.failed("Starting: Intent { cmp=x/y }"))
     }
+
+    @Test fun peanutsBadges() {
+        val list = app.odinsetup.library.PeanutsCompat.parse("""{"games":[{"title_id":"0100152000022000","name":"Mario Kart 8 Deluxe","readme_update":"3.0.0"},{"title_id":"01006BB00C6F0000","name":"The Legend of Zelda: Link's Awakening","readme_update":"?"}]}""")
+        assertEquals(2, list.size)
+        val mk = Game("$root/switch/Mario Kart 8 Deluxe [0100152000022800][v65536].nsp", "switch", "$root/switch")
+        val zl = Game("$root/switch/Zelda Links Awakening (Europe).xci", "switch", "$root/switch")
+        val zl2 = Game("$root/switch/The Legend of Zelda - Link's Awakening (Europe).xci", "switch", "$root/switch")
+        val other = Game("$root/switch/Inconnu.nsp", "switch", "$root/switch")
+        val b = app.odinsetup.library.PeanutsCompat.badges(listOf(mk, zl, zl2, other), list)
+        assertTrue(b[mk.path] is app.odinsetup.library.PeanutsBadge.Native)
+        assertTrue(b[zl.path] === app.odinsetup.library.PeanutsBadge.Emulator)
+        assertTrue(b[zl2.path] is app.odinsetup.library.PeanutsBadge.NeedsUpdate)
+        assertTrue(b[other.path] === app.odinsetup.library.PeanutsBadge.Emulator)
+    }
 }
 
 class CoverTests {
@@ -121,19 +135,5 @@ class CoreCheckTests {
         assertEquals(null, app.odinsetup.autosetup.CoreCheck.classify("I RetroArch: [ENV] Default system folder: \"x\"."))
         assertEquals(listOf("gambatte_libretro_android.so", "mgba_libretro_android.so"),
             app.odinsetup.autosetup.CoreCheck.coreFiles("/a/mgba_libretro_android.so\ngambatte_libretro_android.so\nreadme.txt\ninfo\n"))
-    }
-
-    @Test fun peanutsBadges() {
-        val list = app.odinsetup.library.PeanutsCompat.parse("""{"games":[{"title_id":"0100152000022000","name":"Mario Kart 8 Deluxe","readme_update":"3.0.0"},{"title_id":"01006BB00C6F0000","name":"The Legend of Zelda: Link's Awakening","readme_update":"?"}]}""")
-        assertEquals(2, list.size)
-        val mk = Game("$root/switch/Mario Kart 8 Deluxe [0100152000022800][v65536].nsp", "switch", "$root/switch")
-        val zl = Game("$root/switch/Zelda Links Awakening (Europe).xci", "switch", "$root/switch")
-        val zl2 = Game("$root/switch/The Legend of Zelda - Link's Awakening (Europe).xci", "switch", "$root/switch")
-        val other = Game("$root/switch/Inconnu.nsp", "switch", "$root/switch")
-        val b = app.odinsetup.library.PeanutsCompat.badges(listOf(mk, zl, zl2, other), list)
-        assertTrue(b[mk.path] is app.odinsetup.library.PeanutsBadge.Native)
-        assertTrue(b[zl.path] === app.odinsetup.library.PeanutsBadge.Emulator)
-        assertTrue(b[zl2.path] is app.odinsetup.library.PeanutsBadge.NeedsUpdate)
-        assertTrue(b[other.path] === app.odinsetup.library.PeanutsBadge.Emulator)
     }
 }
