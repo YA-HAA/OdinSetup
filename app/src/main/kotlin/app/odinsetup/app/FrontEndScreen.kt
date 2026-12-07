@@ -119,7 +119,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                 }
             } else Crossfade(system, Modifier.fillMaxSize(), animationSpec = tween(300), label = "vue") { sys ->
                 if (sys == null) ConsoleRibbon(systems, bySystem) { system = it; selectedGame = null }
-                else Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm) { selectedGame = it }
+                else Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }) { selectedGame = it }
             }
         }
     }
@@ -199,7 +199,7 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
 /** Étagère : supports posés côte à côte, le support centré est mis en avant, incliné par le doigt, et s'« insère » en glissant vers le bas. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel, onSelect: (Game?) -> Unit) {
+private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel, onRename: () -> Unit, onSelect: (Game?) -> Unit) {
     val state = rememberLazyListState()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -239,6 +239,13 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
             Column(Modifier.padding(bottom = 18.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(g?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 Text("${centered + 1} / ${games.size} · glisser vers le bas ou A pour insérer", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                when (val b = g?.let { ui.peanutsBadges[it.path] }) {
+                    is app.odinsetup.library.PeanutsBadge.Native -> Text("🟢 Natif Peanuts · ${b.game.update.ifBlank { "version à vérifier" }}", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    is app.odinsetup.library.PeanutsBadge.NeedsUpdate -> Text("🟡 Natif Peanuts · MàJ ${b.game.update.ifBlank { "?" }} requise", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    app.odinsetup.library.PeanutsBadge.Emulator -> Text("🔵 Émulateur (Eden / Sudachi)", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    null -> {}
+                }
+                if (ui.covers.isNotEmpty()) TextButton(onRename, enabled = !ui.libraryBusy) { Text("Renommer d'après les jaquettes", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
             }
         }
     }

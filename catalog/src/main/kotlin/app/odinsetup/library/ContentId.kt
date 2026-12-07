@@ -5,10 +5,10 @@ import app.odinsetup.booster.PrivilegedShell
 import app.odinsetup.catalog.Http
 import java.io.File
 
-/** Lecture des listes « No-Intro » du dépôt libretro-database : empreinte CRC32 → nom officiel du jeu. */
+/** Lecture des listes « No-Intro » du dépôt libretro-database : empreinte (CRC32 ou MD5) → nom officiel du jeu. */
 object DatParser {
     private val game = Regex("""game \(\s*name "([^"]+)"(.*?)\n\)""", RegexOption.DOT_MATCHES_ALL)
-    private val crc = Regex("""\bcrc ([0-9A-Fa-f]{8})\b""")
+    private val crc = Regex("""\b(?:crc|md5) ([0-9A-Fa-f]{8}|[0-9A-Fa-f]{32})\b""")
 
     fun parse(text: String): Map<String, String> {
         val out = HashMap<String, String>(8192)
@@ -72,19 +72,23 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
         private const val MAX_SIZE = 600L * 1024 * 1024
         /** Les .n64 et .v64 n'ont pas l'ordre d'octets des listes (.z64) : leur CRC ne correspondrait à rien. */
         private val skipExt = setOf("n64", "v64", "7z")
-        private val crcToken = Regex("^[0-9a-fA-F]{8}\\b")
+        private val hashToken = Regex("^[0-9a-fA-F]{32}\\b")
 
         /** Même nettoyage que les noms de jaquettes libretro. */
         fun thumbName(name: String) = name.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
     }
 
     private val tables = mutableMapOf<String, Map<String, String>>()
-    private val cacheFile = File(dir, "contentid.tsv")
+
+    /** Résumé pour le diagnostic : fichiers examinés, empreintes calculées, jeux reconnus, listes chargées. */
+    @Volatile var summary: String = "pas encore lancée"
+        private set
+    private val cacheFile = File(dir, "contentid2.tsv")
 
     private suspend fun table(system: String): Map<String, String>? {
         tables[system]?.let { return it }
         val dat = dats[system] ?: return null
-        val cache = File(dir, "dat-$system.tsv")
+        val cache = File(dir, "dat2-$system.tsv")
         val map: Map<String, String> = if (cache.exists() && cache.length() > 0) {
             cache.readLines().mapNotNull { l -> l.split('\t', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
         } else {
@@ -139,8 +143,8 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
             when {
                 ext == "zip" -> "echo @@$i; tail -c 70000 $q 2>/dev/null | od -An -v -tx1"
                 // Copieurs SNES : 512 octets d'en-tête ajoutés devant la ROM, absents des listes.
-                g.system == "snes" && size % 1024 == 512L -> "echo @@$i; tail -c +513 $q 2>/dev/null | crc32"
-                else -> "echo @@$i; crc32 $q 2>/dev/null"
+                g.system == "snes" && size % 1024 == 512L -> "echo @@$i; tail -c +513 $q 2>/dev/null | md5sum"
+                else -> "echo @@$i; md5sum $q 2>/dev/null"
             }
         }.joinToString("; ")
         val text = shell.exec(script).output
@@ -153,7 +157,7 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
                 // Si l'annuaire est plus gros que ce qu'on a lu, on ne devine pas.
                 ZipDirectory.crcs(bytes)
             } else {
-                block.lines().map { it.trim() }.firstOrNull { crcToken.containsMatchIn(it) }?.take(8)?.uppercase()?.let { listOf(it) }.orEmpty()
+                block.lines().map { it.trim() }.firstOrNull { hashToken.containsMatchIn(it) }?.take(32)?.uppercase()?.let { listOf(it) }.orEmpty()
             }
         }
         return out
@@ -192,13 +196,18 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
             cacheFile.writeText(cache.values.joinToString("\n") { (k, v) -> "${k.path}\t${k.size}\t${k.mtime}\t${v.joinToString(",")}" })
         }
         val out = mutableMapOf<String, String>()
+        var tablesOk = 0; var tablesKo = 0
         for ((system, list) in todo.groupBy { it.system }) {
-            val table = runCatching { table(system) }.getOrNull() ?: continue
+            val table = runCatching { table(system) }.getOrNull()
+            if (table == null) { tablesKo++; continue }
+            tablesOk++
             for (g in list) {
                 val name = cache[g.path]?.second.orEmpty().firstNotNullOfOrNull { table[it] } ?: continue
                 out[g.path] = thumbName(name)
             }
         }
+        val hashed = todo.count { cache[it.path]?.second.orEmpty().isNotEmpty() }
+        summary = "${todo.size} cartouche(s) examinée(s), ${stats.size} lue(s) par stat, $hashed avec empreinte, ${out.size} reconnue(s), listes No-Intro : $tablesOk chargée(s) / $tablesKo en échec"
         return out
     }
 }

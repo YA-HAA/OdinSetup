@@ -131,6 +131,7 @@ data class AppUi(
     val contentMatched: Int = 0,
     /** Jeux Switch : chemin → verdict Peanuts Native (natif, mise à jour à vérifier, ou émulateur). */
     val peanutsBadges: Map<String, app.odinsetup.library.PeanutsBadge> = emptyMap(),
+    val peanutsListSize: Int = 0,
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
     val manualSteps: List<app.odinsetup.autosetup.ManualStep> = emptyList(),
     val manualBusy: Boolean = false,
@@ -1163,7 +1164,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Jeux Switch : compatibilité avec la liste officielle de Peanuts Native (copie gardée si pas de réseau).
             runCatching {
                 val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { peanutsRepo.load() }
-                _ui.update { it.copy(peanutsBadges = PeanutsCompat.badges(games, list)) }
+                _ui.update { it.copy(peanutsBadges = PeanutsCompat.badges(games, list), peanutsListSize = list.size) }
             }
             // SteamGridDB en complément, seulement pour les jeux restés sans jaquette (Switch, noms inconnus de libretro).
             val missing = games.filter { it.path !in covers }
@@ -1450,6 +1451,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("--- Jaquettes : ${s.covers.size} rapprochée(s) sur ${s.library.size} jeu(x), ${s.coverUrls.size} via SteamGridDB (clé ${if (prefs.steamGridKey.isBlank()) "absente" else "présente"}" +
                         (if (steamGrid.lastError.isNotBlank()) ", ${steamGrid.lastError}" else "") + "), $coverErrors image(s) en échec" +
                         (if (lastCoverError.isNotBlank()) " · dernière erreur : $lastCoverError" else "") + " ---")
+                    appendLine("--- Reconnaissance par contenu : ${identifier.summary} ---")
+                    appendLine("--- Peanuts Native : ${s.peanutsListSize} jeu(x) dans la liste officielle, ${s.peanutsBadges.size} jeu(x) Switch évalué(s) (" +
+                        "${s.peanutsBadges.values.count { it is app.odinsetup.library.PeanutsBadge.Native }} natif, ${s.peanutsBadges.values.count { it is app.odinsetup.library.PeanutsBadge.NeedsUpdate }} MàJ à vérifier) ---")
                     val coreTest = File(ctx.filesDir, "last_core_test.log")
                     if (coreTest.exists()) {
                         appendLine("--- Dernier test des cœurs RetroArch ---")

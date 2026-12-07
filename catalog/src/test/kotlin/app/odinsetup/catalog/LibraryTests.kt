@@ -156,6 +156,9 @@ class CoreCheckTests {
         val m = app.odinsetup.library.DatParser.parse(dat)
         assertEquals("Zelda & Co (Europe)", m["CAF2E99F"])
         assertEquals("Autre (USA)", m["865709AB"]); assertEquals("Autre (USA)", m["A2C2C172"])
+        assertEquals("Zelda & Co (Europe)", m["AA"].let { m["CAF2E99F"] })
+        val withMd5 = app.odinsetup.library.DatParser.parse("game (\n\tname \"X (USA)\"\n\trom ( name \"x.gb\" size 8 crc 11223344 md5 0123456789ABCDEF0123456789ABCDEF sha1 BB )\n)")
+        assertEquals("X (USA)", withMd5["0123456789ABCDEF0123456789ABCDEF"])
         assertEquals("Zelda _ Co (Europe)", app.odinsetup.library.ContentIdentifier.thumbName("Zelda & Co (Europe)"))
     }
 
