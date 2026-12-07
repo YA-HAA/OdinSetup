@@ -113,6 +113,8 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                 TextButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy) { Text(if (ui.libraryBusy) "…" else "Actualiser", color = Color.White) }
                 TextButton(onList) { Text("Liste", color = Color.White) }
             }
+            if (ui.coversBusy) Text(ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…",
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, textAlign = TextAlign.Center)
             if (ui.library.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(ui.libraryMsg ?: if (ui.libraryBusy) "Recherche des jeux…" else "Aucun jeu trouvé.", color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
