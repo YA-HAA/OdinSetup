@@ -70,6 +70,12 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
             out.appendLine("$root :")
             if (rows.isEmpty() || rows.all { it.startsWith("*") }) out.appendLine("  (vide ou absent)") else rows.forEach { out.appendLine("  $it") }
         }
+        for (root in listOf(romsRoot)) {
+            if (!Cmd.validPath(root)) continue
+            out.appendLine("Contenu des dossiers switch / wiiu (3 niveaux, noms et tailles) :")
+            lines("find ${Cmd.quote(root)}/switch ${Cmd.quote(root)}/wiiu -mindepth 1 -maxdepth 3 -printf '%P (%y, %s o)\\n' 2>/dev/null | head -n 80", 80)
+                .ifEmpty { listOf("(vide ou absent)") }.forEach { out.appendLine("  $it") }
+        }
         if (Cmd.validPath(biosRoot)) {
             out.appendLine("BIOS ($biosRoot) :")
             lines("ls -1 ${Cmd.quote(biosRoot)} 2>/dev/null", 60).ifEmpty { listOf("(vide ou absent)") }.forEach { out.appendLine("  $it") }
