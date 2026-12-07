@@ -1262,6 +1262,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(libraryMsg = "Impossible d'ouvrir « ${game.title} » : ${r.output.trim().take(120)}") }
                 return@launch
             }
+            // Jeu Switch jugé « natif » par Peanuts : on ouvre l'appli Peanuts Native (la conversion), pas Eden.
+            if (game.system == "switch" && _ui.value.peanutsBadges[game.path] is app.odinsetup.library.PeanutsBadge.Native) {
+                val peanuts = _ui.value.portPackages.values.firstOrNull { it.startsWith("dev.nxnative") || it.startsWith("dev.bananative") }
+                if (peanuts != null && app.odinsetup.booster.Cmd.validPackage(peanuts)) {
+                    shizuku.exec("monkey -p $peanuts -c android.intent.category.LAUNCHER 1")
+                    _ui.update { it.copy(libraryMsg = "Peanuts Native ouvert : choisis « ${game.title} » dedans.") }
+                    return@launch
+                }
+            }
             val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
             val cmds = app.odinsetup.library.GameLauncher.commands(game, installed)
             val openOnly = app.odinsetup.library.GameLauncher.openOnly[game.system]
