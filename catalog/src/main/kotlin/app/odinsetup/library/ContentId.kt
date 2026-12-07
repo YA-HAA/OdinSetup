@@ -152,7 +152,10 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
                 if (crcs.isNotEmpty()) return crcs
                 if (bytes.size < n) break
             }
-            lastError = "zip illisible : ${g.fileName.takeLast(40)}"
+            val head = shell.exec("tail -c 4096 $q 2>/dev/null | od -An -v -tx1").output
+            val b = ZipDirectory.fromHex(head)
+            lastError = "zip illisible : ${g.fileName.takeLast(40)} (taille $size, ${b.size} octets lus en fin de fichier, début sans annuaire : " +
+                (if (b.size >= 4) "%02x%02x%02x%02x".format(b[0], b[1], b[2], b[3]) else "vide") + ")"
             return emptyList()
         }
         // Copieurs SNES : 512 octets d'en-tête ajoutés devant la ROM, absents des listes.
