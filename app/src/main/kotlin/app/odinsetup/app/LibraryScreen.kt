@@ -129,13 +129,13 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
             contentPadding = PaddingValues(bottom = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], ui.coverUrls[g.path], enabled = !ui.libraryBusy, onCoverError = vm::coverFailed) { vm.launchGame(g) } }
+            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], ui.coverUrls[g.path], ui.peanutsBadges[g.path], enabled = !ui.libraryBusy, onCoverError = vm::coverFailed) { vm.launchGame(g) } }
         }
     }
 }
 
 @Composable
-private fun GameCard(game: Game, cover: String?, coverUrl: String?, enabled: Boolean, onCoverError: (String) -> Unit, onClick: () -> Unit) {
+private fun GameCard(game: Game, cover: String?, coverUrl: String?, badge: app.odinsetup.library.PeanutsBadge?, enabled: Boolean, onCoverError: (String) -> Unit, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Card(
         onClick, Modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
@@ -151,6 +151,12 @@ private fun GameCard(game: Game, cover: String?, coverUrl: String?, enabled: Boo
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(game.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
             Text(game.systemLabel, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            when (badge) {
+                is app.odinsetup.library.PeanutsBadge.Native -> Text("🟢 Natif Peanuts · ${badge.game.update.ifBlank { "version à vérifier" }}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                is app.odinsetup.library.PeanutsBadge.NeedsUpdate -> Text("🟡 Natif Peanuts · MàJ ${badge.game.update.ifBlank { "?" }} requise", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                app.odinsetup.library.PeanutsBadge.Emulator -> Text("🔵 Émulateur (Eden / Sudachi)", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                null -> {}
+            }
         }
     }
 }
