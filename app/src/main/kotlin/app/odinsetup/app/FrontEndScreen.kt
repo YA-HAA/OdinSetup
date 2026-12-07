@@ -241,6 +241,11 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
             Column(Modifier.padding(bottom = 18.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(g?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 Text("${centered + 1} / ${games.size} · glisser vers le bas ou A pour insérer", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                when (g?.let { ui.romChecks[it.path] }) {
+                    is app.odinsetup.library.RomCheck.Broken -> Text("⚠️ ROM abîmée : voir « Analyser les ROMs » dans la liste", color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    is app.odinsetup.library.RomCheck.Unknown -> Text("❔ Non reconnue (traduction, hack ou fichier abîmé)", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                    else -> {}
+                }
                 when (val b = g?.let { ui.peanutsBadges[it.path] }) {
                     is app.odinsetup.library.PeanutsBadge.Native -> Text("🟢 Natif Peanuts · ${b.game.update.ifBlank { "version à vérifier" }}", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                     is app.odinsetup.library.PeanutsBadge.NeedsUpdate -> Text("🟡 Natif Peanuts · MàJ ${b.game.update.ifBlank { "?" }} requise", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))

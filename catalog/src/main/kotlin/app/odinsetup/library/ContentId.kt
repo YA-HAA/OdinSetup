@@ -5,10 +5,35 @@ import app.odinsetup.booster.PrivilegedShell
 import app.odinsetup.catalog.Http
 import java.io.File
 
+/** Résultat de l'analyse d'une ROM de cartouche. */
+sealed class RomCheck {
+    /** Identique à la ROM officielle. */
+    object Ok : RomCheck()
+    /** Pas dans la liste officielle : peut être une traduction, un hack… ou un fichier abîmé. */
+    data class Unknown(val reason: String) : RomCheck()
+    /** Fichier vide, illisible ou de mauvaise taille : à refaire. */
+    data class Broken(val reason: String) : RomCheck()
+}
+
 /** Lecture des listes « No-Intro » du dépôt libretro-database : empreinte (CRC32 ou MD5) → nom officiel du jeu. */
 object DatParser {
     private val game = Regex("""game \(\s*name "([^"]+)"(.*?)\n\)""", RegexOption.DOT_MATCHES_ALL)
     private val crc = Regex("""\b(?:crc|md5) ([0-9A-Fa-f]{8}|[0-9A-Fa-f]{32})\b""")
+
+    private val romSize = Regex("""\bsize (\d+)\b""")
+
+    /** (empreinte, nom, taille attendue) de chaque ROM de la liste. */
+    fun parseEntries(text: String): List<Triple<String, String, Long>> {
+        val out = ArrayList<Triple<String, String, Long>>(16384)
+        for (m in game.findAll(text)) {
+            val name = m.groupValues[1]
+            for (rom in Regex("""rom \((.*?)\)\s*(?=rom \(|$)""", RegexOption.DOT_MATCHES_ALL).findAll(m.groupValues[2])) {
+                val size = romSize.find(rom.groupValues[1])?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                for (c in crc.findAll(rom.groupValues[1])) out += Triple(c.groupValues[1].uppercase(), name, size)
+            }
+        }
+        return out
+    }
 
     fun parse(text: String): Map<String, String> {
         val out = HashMap<String, String>(8192)
@@ -78,29 +103,36 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
         fun thumbName(name: String) = name.replace(Regex("[&*/:`<>?\\\\|\"]"), "_")
     }
 
-    private val tables = mutableMapOf<String, Map<String, String>>()
+    private class DatTable(val byHash: Map<String, String>, val sizes: Map<String, Set<Long>>)
+    private val tables = mutableMapOf<String, DatTable>()
 
     /** Résumé pour le diagnostic : fichiers examinés, empreintes calculées, jeux reconnus, listes chargées. */
     @Volatile var summary: String = "pas encore lancée"
         private set
+    /** Verdict de l'analyse des ROMs au dernier passage : chemin → résultat. */
+    @Volatile var checks: Map<String, RomCheck> = emptyMap()
+        private set
     private val cacheFile = File(dir, "contentid3.tsv")
 
-    private suspend fun table(system: String): Map<String, String>? {
+    private suspend fun table(system: String): DatTable? {
         tables[system]?.let { return it }
         val dat = dats[system] ?: return null
-        val cache = File(dir, "dat2-$system.tsv")
-        val map: Map<String, String> = if (cache.exists() && cache.length() > 0) {
-            cache.readLines().mapNotNull { l -> l.split('\t', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        val cache = File(dir, "dat3-$system.tsv")
+        val rows: List<Triple<String, String, Long>> = if (cache.exists() && cache.length() > 0) {
+            cache.readLines().mapNotNull { l -> l.split('\t').takeIf { it.size == 3 }?.let { Triple(it[0], it[1], it[2].toLongOrNull() ?: 0L) } }
         } else {
             val url = "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/" + dat.replace(" ", "%20") + ".dat"
             val r = http.get(url)
             if (r.code != 200) return null
-            val parsed = DatParser.parse(r.body)
+            val parsed = DatParser.parseEntries(r.body)
             if (parsed.isEmpty()) return null
-            runCatching { dir.mkdirs(); cache.writeText(parsed.entries.joinToString("\n") { "${it.key}\t${it.value}" }) }
+            runCatching { dir.mkdirs(); cache.writeText(parsed.joinToString("\n") { "${it.first}\t${it.second}\t${it.third}" }) }
             parsed
         }
-        return map.also { tables[system] = it }
+        val byHash = HashMap<String, String>(rows.size)
+        val sizes = HashMap<String, MutableSet<Long>>()
+        for ((h, n, sz) in rows) { byHash.putIfAbsent(h, n); if (sz > 0) sizes.getOrPut(thumbName(n)) { mutableSetOf() }.add(sz) }
+        return DatTable(byHash, sizes).also { tables[system] = it }
     }
 
     private data class Key(val path: String, val size: Long, val mtime: Long)
@@ -170,7 +202,7 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
      * chemin du jeu → nom de jaquette officiel (sans les caractères interdits dans les noms de fichiers libretro).
      * [onProgress] reçoit (fichiers lus, total).
      */
-    suspend fun identify(games: List<Game>, onProgress: (Int, Int) -> Unit = { _, _ -> }): Map<String, String> {
+    suspend fun identify(games: List<Game>, nameGuess: (Game) -> String? = { null }, onProgress: (Int, Int) -> Unit = { _, _ -> }): Map<String, String> {
         val todo = games.filter {
             it.system in dats && it.path.substringAfterLast('.', "").lowercase() !in skipExt && Cmd.validPath(it.path)
         }
@@ -200,16 +232,32 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
             cacheFile.writeText(cache.values.joinToString("\n") { (k, v) -> "${k.path}\t${k.size}\t${k.mtime}\t${v.joinToString(",")}" })
         }
         val out = mutableMapOf<String, String>()
+        val verdicts = mutableMapOf<String, RomCheck>()
         var tablesOk = 0; var tablesKo = 0
         for ((system, list) in todo.groupBy { it.system }) {
             val table = runCatching { table(system) }.getOrNull()
-            if (table == null) { tablesKo++; continue }
-            tablesOk++
+            if (table == null) tablesKo++ else tablesOk++
             for (g in list) {
-                val name = cache[g.path]?.second.orEmpty().firstNotNullOfOrNull { table[it] } ?: continue
-                out[g.path] = thumbName(name)
+                val st = stats[g.path]
+                val hashes = cache[g.path]?.second.orEmpty()
+                val isZip = g.path.substringAfterLast('.', "").lowercase() == "zip"
+                val name = table?.let { t -> hashes.firstNotNullOfOrNull { t.byHash[it] } }
+                if (name != null) { out[g.path] = thumbName(name); verdicts[g.path] = RomCheck.Ok; continue }
+                verdicts[g.path] = when {
+                    st != null && st.first == 0L -> RomCheck.Broken("fichier vide")
+                    hashes.isEmpty() -> RomCheck.Broken(if (isZip) "archive .zip illisible (corrompue ou tronquée)" else "fichier illisible")
+                    table == null -> RomCheck.Unknown("liste officielle indisponible")
+                    else -> {
+                        // Empreinte inconnue : si le nom du fichier désigne un jeu connu, sa taille attendue dit si le fichier est tronqué.
+                        val expected = nameGuess(g)?.let { table.sizes[it] }
+                        if (!isZip && st != null && expected != null && st.first !in expected)
+                            RomCheck.Broken("taille ${st.first} octets au lieu de ${expected.sorted().joinToString(" ou ")} : probablement tronquée ou corrompue")
+                        else RomCheck.Unknown("empreinte inconnue : version modifiée, traduite, piratée ou corrompue")
+                    }
+                }
             }
         }
+        checks = verdicts
         val hashed = todo.count { cache[it.path]?.second.orEmpty().isNotEmpty() }
         summary = "${todo.size} cartouche(s) examinée(s), ${stats.size} lue(s) par stat, $hashed avec empreinte, ${out.size} reconnue(s), listes No-Intro : $tablesOk chargée(s) / $tablesKo en échec" + (if (lastError.isNotBlank()) " · dernière erreur : $lastError" else "")
         return out
