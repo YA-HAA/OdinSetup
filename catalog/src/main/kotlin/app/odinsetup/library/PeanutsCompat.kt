@@ -63,6 +63,10 @@ class PeanutsCompatRepository(private val http: Http, private val dir: File) {
 
     /** Liste à jour si le réseau répond, sinon la copie gardée sur l'appareil. */
     suspend fun load(): List<PeanutsGame> {
+        // La liste change rarement : on ne la retélécharge qu'après 12 h.
+        if (cache.exists() && System.currentTimeMillis() - cache.lastModified() < 12L * 3600_000) {
+            PeanutsCompat.parse(runCatching { cache.readText() }.getOrDefault("")).takeIf { it.isNotEmpty() }?.let { return it }
+        }
         val fresh = runCatching { http.get(PeanutsCompat.URL, useToken = false) }.getOrNull()?.takeIf { it.code == 200 }?.body
         val list = fresh?.let { PeanutsCompat.parse(it) }.orEmpty()
         if (list.isNotEmpty()) { runCatching { dir.mkdirs(); cache.writeText(fresh!!) }; return list }
