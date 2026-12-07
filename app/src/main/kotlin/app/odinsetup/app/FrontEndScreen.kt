@@ -49,6 +49,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusable
@@ -57,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -124,7 +131,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                     Text(ui.libraryMsg ?: if (ui.libraryBusy) "Recherche des jeux…" else "Aucun jeu trouvé.", color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
                 }
             } else Crossfade(system, Modifier.fillMaxSize(), animationSpec = tween(300), label = "vue") { sys ->
-                if (sys == null) ConsoleRibbon(systems, bySystem) { system = it; selectedGame = null }
+                if (sys == null) ConsoleRibbon(systems, bySystem, ui.customAssets) { system = it; selectedGame = null }
                 else Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }, onLaunch = { inserting = it }) { selectedGame = it }
             }
         }
@@ -170,7 +177,7 @@ private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, 
 /** Ruban horizontal des consoles : la tuile centrale grossit, les autres s'écartent en perspective. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game>>, onOpen: (String) -> Unit) {
+private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game>>, assets: Map<String, String>, onOpen: (String) -> Unit) {
     val state = rememberLazyListState()
     val density = LocalDensity.current
     BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -195,7 +202,9 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
                     // Reflet qui glisse avec la position de la tuile.
                     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent), start = Offset(dist * 300f, 0f), end = Offset(dist * 300f + 260f, 480f))))
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
-                        ConsoleArt(s, Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f })
+                        val logo = assets[s]
+                        if (logo != null) AsyncImage(java.io.File(logo), RomSystems.label(s), Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f }, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
+                        else ConsoleArt(s, Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f })
                         Text(RomSystems.label(s), color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(top = 10.dp))
                         Text("${bySystem[s]?.size ?: 0} jeu(x)", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
                     }
@@ -240,7 +249,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                 itemsIndexed(games, key = { _, g -> g.path }) { index, g ->
                     val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
                     val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
-                    Support(g, ui.covers[g.path], ui.coverUrls[g.path], dist, selected = index == centered, onTap = {
+                    Support(g, ui.covers[g.path], ui.coverUrls[g.path], ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })], ui.customAssets[g.system + "_disque"], dist, selected = index == centered, onTap = {
                         if (index == centered) onLaunch(g) else scope.launch { state.animateScrollToItem(index) }
                     }, onInsert = { onLaunch(g) }, onCoverError = vm::coverFailed)
                 }
@@ -271,7 +280,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
 /** Un support physique : cartouche, boîtier ou boîtier + disque qui tourne. */
 @Composable
 private fun Support(
-    game: Game, cover: String?, coverUrl: String?, dist: Float, selected: Boolean,
+    game: Game, cover: String?, coverUrl: String?, texture: String?, discTexture: String?, dist: Float, selected: Boolean,
     onTap: () -> Unit, onInsert: () -> Unit, onCoverError: (String) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -282,6 +291,16 @@ private fun Support(
     val w = if (media == "cart") 170.dp else 190.dp
     val h = if (media == "cart") 200.dp else 260.dp
     val url = coverUrl ?: LibrarySystems.coverUrl(game, cover)
+    val ctx = LocalContext.current
+    var halo by remember(url) { mutableStateOf(tint(game.system)) }
+    LaunchedEffect(url, selected) {
+        if (selected && url != null) runCatching {
+            val res = coil.ImageLoader(ctx).execute(coil.request.ImageRequest.Builder(ctx).data(url).allowHardware(false).size(96).build())
+            val bmp = (res.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            if (bmp != null) { val pal = androidx.palette.graphics.Palette.from(bmp).generate(); halo = Color(pal.getVibrantColor(pal.getDominantColor(halo.toArgb()))) }
+        }
+    }
+    val haloAlpha by androidx.compose.animation.core.animateFloatAsState(if (selected) 0.6f else 0f, tween(400), label = "halo")
     val spin by rememberInfiniteTransition(label = "disque").animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "tour")
     Box(
         Modifier.width(w + 70.dp).height(h + 60.dp)
@@ -309,25 +328,33 @@ private fun Support(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap),
         contentAlignment = Alignment.Center,
     ) {
+        // Halo lumineux aux couleurs de la jaquette sélectionnée.
+        if (haloAlpha > 0f) Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(halo.copy(alpha = haloAlpha), Color.Transparent))))
         if (media == "disc") {
             // Disque qui sort à droite du boîtier et tourne quand il est au centre.
-            Canvas(Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { rotationZ = if (selected) spin else 0f; translationX = 24f * near }) {
-                val r = size.minDimension / 2f
-                drawCircle(Brush.sweepGradient(listOf(Color(0xFFE0E0E0), Color(0xFF9E9E9E), Color(0xFFF5F5F5), Color(0xFF7E8A97), Color(0xFFE0E0E0))), r)
-                drawCircle(Color(0xFF111111), r * 0.2f); drawCircle(Color(0x33FFFFFF), r * 0.2f, style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
-            }
+            Canvas(Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }) { if (discTexture == null) drawDisc(if (selected) spin else 0f) }
+            discTexture?.let { AsyncImage(java.io.File(it), null, Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }, imageLoader = svgLoader()) }
         }
         Box(
             Modifier.width(w).height(h).align(if (media == "disc") Alignment.CenterStart else Alignment.Center)
+                .shadow((3f + 17f * near).dp, if (media == "cart") RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 22.dp, bottomEnd = 22.dp) else RoundedCornerShape(6.dp), clip = false)
                 .clip(if (media == "cart") RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 22.dp, bottomEnd = 22.dp) else RoundedCornerShape(6.dp))
-                .background(if (media == "cart") Brush.verticalGradient(listOf(Color(0xFF8E9AA6), Color(0xFF4F5A66))) else Brush.horizontalGradient(listOf(Color(0xFF14171C), Color(0xFF242932)))),
+                .background(if (media == "cart") Brush.verticalGradient(listOf(plastic(game.system), plastic(game.system).copy(red = plastic(game.system).red * 0.55f, green = plastic(game.system).green * 0.55f, blue = plastic(game.system).blue * 0.55f))) else Brush.horizontalGradient(listOf(Color(0xFF14171C), Color(0xFF242932)))),
         ) {
             if (media == "cart") {
+                // Moulage : rainures sur les côtés, coin coupé, contacts dorés en bas.
+                Canvas(Modifier.fillMaxSize()) {
+                    val g = Color.Black.copy(alpha = 0.28f); val hl = Color.White.copy(alpha = 0.16f)
+                    for (i in 0 until 4) { val y = size.height * (0.52f + i * 0.07f); drawRect(g, Offset(0f, y), Size(size.width * 0.07f, 3f)); drawRect(g, Offset(size.width * 0.93f, y), Size(size.width * 0.07f, 3f)); drawRect(hl, Offset(0f, y + 3f), Size(size.width * 0.07f, 1.5f)) }
+                    drawRect(g, Offset(size.width * 0.88f, 0f), Size(size.width * 0.12f, size.height * 0.05f))
+                    for (i in 0 until 12) drawRect(Color(0xFFC9A227).copy(alpha = 0.85f), Offset(size.width * (0.2f + i * 0.05f), size.height * 0.94f), Size(size.width * 0.03f, size.height * 0.06f))
+                }
                 // Cartouche : étiquette avec la jaquette, encoche en haut, rainures sur les côtés.
                 Box(Modifier.align(Alignment.TopCenter).padding(top = 10.dp).width(w - 28.dp).height(h - 70.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E2228))) {
                     Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 13.sp, maxLines = 4)
                     url?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
                 }
+                texture?.let { AsyncImage(java.io.File(it), null, Modifier.fillMaxSize().alpha(0.9f), imageLoader = svgLoader(), contentScale = ContentScale.FillBounds) }
                 Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).width(w - 60.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2F36)))
             } else {
                 Box(Modifier.fillMaxSize()) {
@@ -336,6 +363,8 @@ private fun Support(
                     Box(Modifier.width(12.dp).fillMaxSize().background(Color(0xCC000000)))   // tranche du boîtier
                 }
             }
+            // Reflet vitré : bande diagonale nette qui glisse avec l'inclinaison.
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(0.30f to Color.Transparent, 0.42f to Color.White.copy(alpha = 0.16f), 0.48f to Color.White.copy(alpha = 0.05f), 0.52f to Color.Transparent, start = Offset(-tiltY.value * 14f, 0f), end = Offset(300f - tiltY.value * 14f, 400f))))
             // Reflet lumineux qui bouge avec l'inclinaison.
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f + abs(tiltY.value) / 120f), Color.Transparent, Color.White.copy(alpha = 0.06f)), start = Offset(tiltY.value * 6f, 0f), end = Offset(300f + tiltY.value * 6f, 600f))))
         }
@@ -424,10 +453,7 @@ private fun InsertAnimation(game: Game, url: String?, onDone: () -> Unit) {
                 val sc = 0.9f - 0.3f * p.value; scaleX = sc; scaleY = sc; alpha = 1f - fade
             },
         ) {
-            if (media == "disc") Canvas(Modifier.size(120.dp)) {
-                val r = size.minDimension / 2f
-                drawCircle(Brush.sweepGradient(listOf(Color(0xFFE0E0E0), Color(0xFF9E9E9E), Color(0xFFF5F5F5), Color(0xFF7E8A97), Color(0xFFE0E0E0))), r); drawCircle(Color(0xFF111111), r * 0.2f)
-            } else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
+            if (media == "disc") Canvas(Modifier.size(120.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) { drawDisc(p.value * 540f) } else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
                 Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
                 url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
@@ -436,4 +462,31 @@ private fun InsertAnimation(game: Game, url: String?, onDone: () -> Unit) {
         Box(Modifier.fillMaxSize().alpha(if (p.value > 0.78f) (1f - abs(p.value - 0.86f) / 0.14f).coerceIn(0f, 0.55f) else 0f).background(tint(game.system)))
         Text("Insertion…", Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp), color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
     }
+}
+
+
+/** Couleur du plastique de la cartouche, selon la console. */
+private fun plastic(system: String): Color = when (system) {
+    "gb" -> Color(0xFFA9A9A1); "gbc" -> Color(0xFF7E57C2); "gba" -> Color(0xFF6C63B8); "nes" -> Color(0xFF9A9A9A); "snes" -> Color(0xFFB0B0B0)
+    "n64" -> Color(0xFF6B6B6B); "nds", "n3ds" -> Color(0xFF34363B); "switch" -> Color(0xFF3F4046); "megadrive", "mastersystem", "gamegear" -> Color(0xFF26282C)
+    "pcengine" -> Color(0xFFD7D2C4); "arcade" -> Color(0xFF8D6E3F); else -> Color(0xFF8E9AA6)
+}
+
+/** Disque : reflet holographique (arc-en-ciel qui glisse), trou central réellement transparent, anneau translucide autour. À dessiner sur un calque « Offscreen ». */
+private fun DrawScope.drawDisc(spin: Float) {
+    val r = size.minDimension / 2f; val c = Offset(size.width / 2f, size.height / 2f)
+    drawCircle(Brush.sweepGradient(listOf(Color(0xFFE6E8EB), Color(0xFF9AA3AD), Color(0xFFF7F8FA), Color(0xFF7E8A97), Color(0xFFE6E8EB))), r, c)
+    rotate(-spin * 1.7f, c) {
+        drawCircle(Brush.sweepGradient(listOf(Color(0x55FF4D9D), Color(0x5544D7FF), Color(0x55B6FF4D), Color(0x55FFD34D), Color(0x55B04DFF), Color(0x55FF4D9D)), c), r, c)
+    }
+    drawCircle(Color.White.copy(alpha = 0.35f), r * 0.34f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(r * 0.1f))
+    drawCircle(Color.White.copy(alpha = 0.5f), r, c, style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+    drawCircle(Color.Black, r * 0.17f, c, blendMode = BlendMode.Clear)
+}
+
+/** Chargeur d'images qui sait lire les .svg (assets perso). */
+@Composable
+private fun svgLoader(): coil.ImageLoader {
+    val ctx = LocalContext.current
+    return remember { coil.ImageLoader.Builder(ctx).components { add(coil.decode.SvgDecoder.Factory()) }.build() }
 }

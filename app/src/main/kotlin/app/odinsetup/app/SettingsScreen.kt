@@ -93,7 +93,25 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 }
             }
         }
+        item {
+            var packUrl by remember { mutableStateOf("") }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Thèmes & Personnalisation", style = MaterialTheme.typography.titleMedium)
+                Text("Colle le lien d'une archive .zip de logos de consoles sur GitHub (https://github.com/…). Les logos .svg/.png reconnus (nes, snes, n64, gc, wii, switch, gb, gba, nds, 3ds, psx, ps2, psp, vita, megadrive, dreamcast, saturn, arcade…) sont copiés dans OdinSetup/Assets. Vérifie la licence du pack avant de l'utiliser : rien n'est fourni avec l'appli.", style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(packUrl, { packUrl = it }, Modifier.fillMaxWidth(), label = { Text("Lien du pack (.zip GitHub)") }, singleLine = true)
+                OutlinedButton({ vm.downloadIconPack(packUrl) }, enabled = !ui.iconPackBusy && packUrl.isNotBlank()) { Text(if (ui.iconPackBusy) "En cours…" else "Télécharger les logos de consoles") }
+                ui.iconPackMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
         item { DiagnosticCard(vm, ui) }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Crédits et licence", style = MaterialTheme.typography.titleMedium)
+                Text("Odin Setup est publié sous licence GNU GPL v3.0.", style = MaterialTheme.typography.bodySmall)
+                Text("Images de jaquettes : Libretro thumbnails, SteamGridDB, ScreenScraper (chacun garde ses droits). Les dessins de consoles, cartouches et disques sont réalisés dans l'appli. Logos et textures perso : dossier OdinSetup/Assets de ton appareil, sous ta responsabilité.", style = MaterialTheme.typography.bodySmall)
+                Text("Inspirations de style : Cartouche (Hakimba), slot. (Baggio94), RetroHrai!.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         item { Text("Pavé pour noter le code d'association (optionnel)", style = MaterialTheme.typography.titleSmall) }
         item { Keypad(code) { code = it } }
 
