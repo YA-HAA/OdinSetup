@@ -1,6 +1,8 @@
 package app.odinsetup.app
 
 import app.odinsetup.library.CoverRepository
+import app.odinsetup.library.PeanutsCompat
+import app.odinsetup.library.PeanutsCompatRepository
 import app.odinsetup.library.RomRenamer
 import app.odinsetup.library.SteamGridCovers
 import android.app.Application
@@ -1087,7 +1089,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val coverRepo by lazy { CoverRepository(http, File(getApplication<Application>().filesDir, "covers")) }
-    private val peanutsRepo by lazy { app.odinsetup.library.PeanutsCompatRepository(http, File(getApplication<Application>().filesDir, "covers")) }
+    private val peanutsRepo by lazy { PeanutsCompatRepository(http, File(getApplication<Application>().filesDir, "covers")) }
     private val steamGrid by lazy { SteamGridCovers(http, { prefs.steamGridKey }, File(getApplication<Application>().filesDir, "covers/steamgriddb.tsv")) }
     private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
 
@@ -1144,7 +1146,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Jeux Switch : compatibilité avec la liste officielle de Peanuts Native (copie gardée si pas de réseau).
             runCatching {
                 val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { peanutsRepo.load() }
-                _ui.update { it.copy(peanutsBadges = app.odinsetup.library.PeanutsCompat.badges(games, list)) }
+                _ui.update { it.copy(peanutsBadges = PeanutsCompat.badges(games, list)) }
             }
             // SteamGridDB en complément, seulement pour les jeux restés sans jaquette (Switch, noms inconnus de libretro).
             val missing = games.filter { it.path !in covers }
