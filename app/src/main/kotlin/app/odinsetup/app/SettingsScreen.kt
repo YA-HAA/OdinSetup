@@ -94,6 +94,14 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
             }
         }
         item { DiagnosticCard(vm, ui) }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Crédits et licence", style = MaterialTheme.typography.titleMedium)
+                Text("Odin Setup est publié sous licence GNU GPL v3.0.", style = MaterialTheme.typography.bodySmall)
+                Text("Images de jaquettes : Libretro thumbnails, SteamGridDB, ScreenScraper (chacun garde ses droits). Les dessins de consoles, cartouches et disques sont réalisés dans l'appli. Logos et textures perso : dossier OdinSetup/Assets de ton appareil, sous ta responsabilité.", style = MaterialTheme.typography.bodySmall)
+                Text("Inspirations de style : Cartouche (Hakimba), slot. (Baggio94), RetroHrai!.", style = MaterialTheme.typography.bodySmall)
+            }
+        }
         item { Text("Pavé pour noter le code d'association (optionnel)", style = MaterialTheme.typography.titleSmall) }
         item { Keypad(code) { code = it } }
 
