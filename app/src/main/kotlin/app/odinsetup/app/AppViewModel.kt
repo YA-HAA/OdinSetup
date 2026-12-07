@@ -2,7 +2,6 @@ package app.odinsetup.app
 
 import app.odinsetup.library.ContentIdentifier
 import app.odinsetup.autosetup.RomSystems
-import app.odinsetup.catalog.ConsoleGroup
 import app.odinsetup.library.CoverRepository
 import app.odinsetup.library.Game
 import app.odinsetup.library.RomQuarantine
