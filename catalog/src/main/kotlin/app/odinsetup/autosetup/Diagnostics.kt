@@ -66,7 +66,7 @@ class DiagnosticsCollector(private val shell: PrivilegedShell) {
         h("DOSSIERS DE JEUX (nombres uniquement)")
         for (root in listOf(romsRoot)) {
             if (!Cmd.validPath(root)) continue
-            val rows = lines("for d in ${Cmd.quote(root)}/*/; do echo \"\$(basename \"\$d\") : \$(ls -1 \"\$d\" 2>/dev/null | wc -l) élément(s)\"; done", 60)
+            val rows = lines("for d in ${Cmd.quote(root)}/*/; do echo \"\$(basename \"\$d\") : \$(ls -1 \"\$d\" 2>/dev/null | wc -l) élément(s) · types : \$(ls -1 \"\$d\" 2>/dev/null | sed 's/.*\\.//' | sort | uniq -c | tr -s ' ' | tr '\\n' ',')\"; done", 60)
             out.appendLine("$root :")
             if (rows.isEmpty() || rows.all { it.startsWith("*") }) out.appendLine("  (vide ou absent)") else rows.forEach { out.appendLine("  $it") }
         }
