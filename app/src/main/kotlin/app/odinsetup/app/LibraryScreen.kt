@@ -53,6 +53,17 @@ import coil.compose.AsyncImage
 /** Onglet « Ma Bibliothèque » : les jeux du dossier de jeux, par console, avec jaquette ; un appui lance le jeu. */
 @Composable
 fun LibraryScreen(vm: AppViewModel = viewModel()) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var frontEnd by remember { mutableStateOf(Prefs(ctx).frontEnd) }
+    if (frontEnd) {
+        FrontEndScreen(onList = { Prefs(ctx).frontEnd = false; frontEnd = false }, vm = vm)
+        return
+    }
+    LibraryList(vm, onFrontEnd = { Prefs(ctx).frontEnd = true; frontEnd = true })
+}
+
+@Composable
+private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     val ui by vm.ui.collectAsState()
     LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary(); vm.refreshManualSteps() }
     var query by rememberSaveable { mutableStateOf("") }
@@ -66,6 +77,7 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("🔍 Chercher un jeu") })
             OutlinedButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy) { Text("Actualiser") }
+            OutlinedButton(onFrontEnd) { Text("Mode console") }
         }
         if (ui.library.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton({ vm.planRename() }, enabled = !ui.libraryBusy && ui.covers.isNotEmpty()) { Text("Renommer d'après les jaquettes") }

@@ -1,0 +1,319 @@
+package app.odinsetup.app
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.odinsetup.autosetup.RomSystems
+import app.odinsetup.library.Game
+import app.odinsetup.library.LibrarySystems
+import coil.compose.AsyncImage
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/** Couleur d'ambiance de chaque console (fond de sa tuile et halo). */
+private fun tint(system: String): Color = when (system) {
+    "gb", "gbc" -> Color(0xFF8BAC0F); "gba" -> Color(0xFF5B4FCF); "nes" -> Color(0xFFC62828); "snes" -> Color(0xFF7B1FA2)
+    "n64" -> Color(0xFF2E7D32); "nds", "n3ds" -> Color(0xFF0097A7); "gc" -> Color(0xFF512DA8); "wii", "wiiu" -> Color(0xFF29B6F6)
+    "switch" -> Color(0xFFE53935); "psx", "ps2", "psp", "psvita" -> Color(0xFF1565C0); "megadrive", "mastersystem", "gamegear", "saturn", "dreamcast" -> Color(0xFF0D47A1)
+    "pcengine" -> Color(0xFFEF6C00); "arcade" -> Color(0xFFFFB300); else -> Color(0xFF455A64)
+}
+
+/**
+ * Front-end « skeuomorphisme tactile 2.5D » : ruban des consoles, puis étagère de supports physiques (cartouches, boîtiers, disques)
+ * qui s'inclinent sous le doigt ; glisser vers le bas ou appuyer sur A « insère » le jeu et le lance. Fond flouté animé par jeu.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
+    val ui by vm.ui.collectAsState()
+    LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary(); vm.refreshManualSteps() }
+    var system by remember { mutableStateOf<String?>(null) }
+    var selectedGame by remember { mutableStateOf<Game?>(null) }
+    val bySystem = remember(ui.library) { ui.library.groupBy { it.system } }
+    val systems = remember(bySystem) { bySystem.keys.sortedBy { RomSystems.label(it) } }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(system) { runCatching { focus.requestFocus() } }
+
+    Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
+        .onPreviewKeyEvent { e ->
+            if (e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && system != null) { system = null; true } else false
+        }) {
+        Backdrop(ui, vm, system, selectedGame, bySystem)
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (system != null) TextButton({ system = null }) { Text("◀ Consoles", color = Color.White) }
+                Text(if (system == null) "Ma Bibliothèque" else RomSystems.label(system), Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                TextButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy) { Text(if (ui.libraryBusy) "…" else "Actualiser", color = Color.White) }
+                TextButton(onList) { Text("Liste", color = Color.White) }
+            }
+            if (ui.library.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(ui.libraryMsg ?: if (ui.libraryBusy) "Recherche des jeux…" else "Aucun jeu trouvé.", color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
+                }
+            } else Crossfade(system, Modifier.fillMaxSize(), animationSpec = tween(300), label = "vue") { sys ->
+                if (sys == null) ConsoleRibbon(systems, bySystem) { system = it; selectedGame = null }
+                else Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm) { selectedGame = it }
+            }
+        }
+    }
+}
+
+/** Fond : jaquettes qui flottent doucement derrière un voile ; sur l'étagère, capture du jeu choisi, floutée et en lent zoom. */
+@Composable
+private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, bySystem: Map<String, List<Game>>) {
+    val t = rememberInfiniteTransition(label = "fond")
+    val drift by t.animateFloat(0f, 1f, infiniteRepeatable(tween(40000, easing = LinearEasing), RepeatMode.Reverse), label = "derive")
+    val zoom by t.animateFloat(1.08f, 1.22f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "zoom")
+    val accent = tint(game?.system ?: system ?: "")
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.35f), Color.Black))))
+    if (game != null) {
+        val url = LibrarySystems.snapUrl(game, ui.covers[game.path]) ?: LibrarySystems.coverUrl(game, ui.covers[game.path])
+        Crossfade(url, Modifier.fillMaxSize(), animationSpec = tween(700), label = "snap") { u ->
+            if (u != null) AsyncImage(u, null, Modifier.fillMaxSize().blur(28.dp).graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = (drift - 0.5f) * 60f }.alpha(0.55f), contentScale = ContentScale.Crop)
+        }
+    } else {
+        // Jaquettes flottantes : quelques-unes, très floues, qui dérivent lentement.
+        val covers = remember(ui.library, system, ui.covers) {
+            (if (system != null) bySystem[system].orEmpty() else ui.library).shuffled().take(6).mapNotNull { g -> LibrarySystems.coverUrl(g, ui.covers[g.path])?.let { g to it } }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            covers.forEachIndexed { i, (g, u) ->
+                val phase = (i * 0.37f + drift) % 1f
+                AsyncImage(
+                    u, null,
+                    Modifier.size(220.dp).graphicsLayer { translationX = (i * 190f + phase * 260f) % (maxWidth.toPx() + 200f) - 100f; translationY = (i % 3) * 260f + phase * 80f; rotationZ = (i - 3) * 6f + phase * 8f }
+                        .blur(18.dp).alpha(0.22f),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x66000000), Color(0xCC000000)))))
+}
+
+/** Ruban horizontal des consoles : la tuile centrale grossit, les autres s'écartent en perspective. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game>>, onOpen: (String) -> Unit) {
+    val state = rememberLazyListState()
+    val density = LocalDensity.current
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val half = with(density) { maxWidth.toPx() / 2f }
+        val pad = (maxWidth - 190.dp) / 2
+        LazyRow(
+            state = state, modifier = Modifier.align(Alignment.Center), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
+            horizontalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = rememberSnapFlingBehavior(state),
+        ) {
+            itemsIndexed(systems, key = { _, s -> s }) { _, s ->
+                val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == s }
+                val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half   // -1 .. 1 autour du centre
+                val near = 1f - abs(dist).coerceIn(0f, 1f)
+                Box(
+                    Modifier.width(190.dp).height(240.dp)
+                        .graphicsLayer { cameraDistance = 14f * density.density; rotationY = -dist * 38f; val sc = 0.72f + 0.38f * near; scaleX = sc; scaleY = sc; alpha = 0.45f + 0.55f * near }
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(tint(s), tint(s).copy(alpha = 0.45f), Color(0xFF101114))))
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onOpen(s) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    // Reflet qui glisse avec la position de la tuile.
+                    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent), start = Offset(dist * 300f, 0f), end = Offset(dist * 300f + 260f, 480f))))
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
+                        Text(RomSystems.label(s), color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp, textAlign = TextAlign.Center, maxLines = 2)
+                        Text("${bySystem[s]?.size ?: 0} jeu(x)", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+                    }
+                }
+            }
+        }
+        Text("◀ ▶ pour choisir · toucher ou A pour ouvrir", Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp), color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+    }
+}
+
+/** Étagère : supports posés côte à côte, le support centré est mis en avant, incliné par le doigt, et s'« insère » en glissant vers le bas. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel, onSelect: (Game?) -> Unit) {
+    val state = rememberLazyListState()
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val centered by remember(state) { androidx.compose.runtime.derivedStateOf {
+        val info = state.layoutInfo
+        val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+        info.visibleItemsInfo.minByOrNull { abs((it.offset + it.size / 2f) - mid) }?.index ?: 0
+    } }
+    LaunchedEffect(centered, games) { onSelect(games.getOrNull(centered)) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    BoxWithConstraints(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (e.key) {
+            Key.DirectionRight -> { scope.launch { state.animateScrollToItem((centered + 1).coerceAtMost(games.lastIndex)) }; true }
+            Key.DirectionLeft -> { scope.launch { state.animateScrollToItem((centered - 1).coerceAtLeast(0)) }; true }
+            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { games.getOrNull(centered)?.let { vm.launchGame(it) }; true }
+            else -> false
+        }
+    }) {
+        val half = with(density) { maxWidth.toPx() / 2f }
+        val pad = (maxWidth - 200.dp) / 2
+        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            LazyRow(
+                state = state, modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, flingBehavior = rememberSnapFlingBehavior(state),
+            ) {
+                itemsIndexed(games, key = { _, g -> g.path }) { index, g ->
+                    val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                    val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
+                    Support(g, ui.covers[g.path], ui.coverUrls[g.path], dist, selected = index == centered, onTap = {
+                        if (index == centered) vm.launchGame(g) else scope.launch { state.animateScrollToItem(index) }
+                    }, onInsert = { vm.launchGame(g) }, onCoverError = vm::coverFailed)
+                }
+            }
+            val g = games.getOrNull(centered)
+            Column(Modifier.padding(bottom = 18.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(g?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                Text("${centered + 1} / ${games.size} · glisser vers le bas ou A pour insérer", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+    }
+}
+
+/** Un support physique : cartouche, boîtier ou boîtier + disque qui tourne. */
+@Composable
+private fun Support(
+    game: Game, cover: String?, coverUrl: String?, dist: Float, selected: Boolean,
+    onTap: () -> Unit, onInsert: () -> Unit, onCoverError: (String) -> Unit,
+) {
+    val density = LocalDensity.current
+    val tiltX = remember { Animatable(0f) }; val tiltY = remember { Animatable(0f) }; val insert = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val near = 1f - abs(dist).coerceIn(0f, 1f)
+    val media = LibrarySystems.media(game.system)
+    val w = if (media == "cart") 170.dp else 190.dp
+    val h = if (media == "cart") 200.dp else 260.dp
+    val url = coverUrl ?: LibrarySystems.coverUrl(game, cover)
+    val spin by rememberInfiniteTransition(label = "disque").animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "tour")
+    Box(
+        Modifier.width(w + 70.dp).height(h + 60.dp)
+            .graphicsLayer {
+                cameraDistance = 16f * density.density
+                val sc = 0.7f + 0.4f * near; scaleX = sc; scaleY = sc; alpha = 0.5f + 0.5f * near
+                rotationY = -dist * 32f + tiltY.value; rotationX = tiltX.value; translationY = insert.value
+            }
+            .pointerInput(selected) {
+                if (!selected) return@pointerInput
+                detectDragGestures(
+                    onDrag = { c, d ->
+                        c.consume()
+                        scope.launch { tiltY.snapTo((tiltY.value + d.x * 0.15f).coerceIn(-22f, 22f)); tiltX.snapTo((tiltX.value - d.y * 0.1f).coerceIn(-14f, 14f)); if (d.y > 0) insert.snapTo((insert.value + d.y).coerceAtLeast(0f)) }
+                    },
+                    onDragEnd = {
+                        scope.launch {
+                            if (insert.value > 140f) { insert.animateTo(420f, tween(180)); onInsert(); insert.snapTo(0f) }
+                            launch { tiltX.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }; launch { tiltY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }; launch { insert.animateTo(0f, spring(Spring.DampingRatioLowBouncy)) }
+                        }
+                    },
+                    onDragCancel = { scope.launch { tiltX.animateTo(0f); tiltY.animateTo(0f); insert.animateTo(0f) } },
+                )
+            }
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (media == "disc") {
+            // Disque qui sort à droite du boîtier et tourne quand il est au centre.
+            Canvas(Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { rotationZ = if (selected) spin else 0f; translationX = 24f * near }) {
+                val r = size.minDimension / 2f
+                drawCircle(Brush.sweepGradient(listOf(Color(0xFFE0E0E0), Color(0xFF9E9E9E), Color(0xFFF5F5F5), Color(0xFF7E8A97), Color(0xFFE0E0E0))), r)
+                drawCircle(Color(0xFF111111), r * 0.2f); drawCircle(Color(0x33FFFFFF), r * 0.2f, style = androidx.compose.ui.graphics.drawscope.Stroke(3f))
+            }
+        }
+        Box(
+            Modifier.width(w).height(h).align(if (media == "disc") Alignment.CenterStart else Alignment.Center)
+                .clip(if (media == "cart") RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 22.dp, bottomEnd = 22.dp) else RoundedCornerShape(6.dp))
+                .background(if (media == "cart") Brush.verticalGradient(listOf(Color(0xFF8E9AA6), Color(0xFF4F5A66))) else Brush.horizontalGradient(listOf(Color(0xFF14171C), Color(0xFF242932)))),
+        ) {
+            if (media == "cart") {
+                // Cartouche : étiquette avec la jaquette, encoche en haut, rainures sur les côtés.
+                Box(Modifier.align(Alignment.TopCenter).padding(top = 10.dp).width(w - 28.dp).height(h - 70.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E2228))) {
+                    Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 13.sp, maxLines = 4)
+                    url?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
+                }
+                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).width(w - 60.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2F36)))
+            } else {
+                Box(Modifier.fillMaxSize()) {
+                    Text(game.title, Modifier.align(Alignment.Center).padding(12.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp, maxLines = 5)
+                    url?.let { AsyncImage(it, game.title, Modifier.fillMaxSize().padding(start = 12.dp), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
+                    Box(Modifier.width(12.dp).fillMaxSize().background(Color(0xCC000000)))   // tranche du boîtier
+                }
+            }
+            // Reflet lumineux qui bouge avec l'inclinaison.
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f + abs(tiltY.value) / 120f), Color.Transparent, Color.White.copy(alpha = 0.06f)), start = Offset(tiltY.value * 6f, 0f), end = Offset(300f + tiltY.value * 6f, 600f))))
+        }
+    }
+}

@@ -54,6 +54,16 @@ object LibrarySystems {
         return "https://raw.githubusercontent.com/libretro-thumbnails/${sys.replace(' ', '_')}/master/Named_Boxarts/${enc(name)}.png"
     }
 
+    /** Capture d'écran libretro du jeu (sert de fond animé) ; même nom que la jaquette, autre dossier. */
+    fun snapUrl(game: Game, matched: String? = null): String? = coverUrl(game, matched)?.replace("/Named_Boxarts/", "/Named_Snaps/")
+
+    /** Forme du support physique dessiné dans le front-end : cartouche, boîtier ou disque. */
+    fun media(system: String): String = when (system) {
+        "psx", "saturn", "dreamcast", "gc", "wii", "ps2", "pcengine" -> "disc"
+        "psp", "wiiu", "switch", "n3ds", "psvita" -> "box"
+        else -> "cart"
+    }
+
     /** Garde les jeux : bonne extension, et pas les .bin / .iso qui accompagnent un .cue / .gdi / .m3u du même dossier. */
     fun pick(paths: List<String>, romsRoot: String): List<Game> {
         val root = romsRoot.trimEnd('/')

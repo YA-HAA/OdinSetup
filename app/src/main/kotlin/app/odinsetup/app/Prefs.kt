@@ -95,6 +95,10 @@ class Prefs(context: Context) {
     var coresNoGame: Set<String>
         get() = p.getStringSet("cores_nogame", emptySet()).orEmpty().toSet()
         set(v) { p.edit().putStringSet("cores_nogame", v).apply() }
+    /** Ma Bibliothèque en mode console (étagère 2.5D) plutôt qu'en liste. */
+    var frontEnd: Boolean
+        get() = p.getBoolean("front_end", true)
+        set(v) { p.edit().putBoolean("front_end", v).apply() }
     var githubToken: String
         get() = p.getString("github_token", "").orEmpty()
         set(v) { p.edit().putString("github_token", v.trim()).apply() }
