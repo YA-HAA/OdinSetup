@@ -64,6 +64,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -132,7 +133,10 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                 }
             } else Crossfade(system, Modifier.fillMaxSize(), animationSpec = tween(300), label = "vue") { sys ->
                 if (sys == null) ConsoleRibbon(systems, bySystem, ui.customAssets) { system = it; selectedGame = null }
-                else Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }, onLaunch = { inserting = it }) { selectedGame = it }
+                else Column(Modifier.fillMaxSize()) {
+                    SystemPills(systems, sys) { system = it; selectedGame = null }
+                    Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }, onLaunch = { inserting = it }) { selectedGame = it }
+                }
             }
         }
         inserting?.let { g ->
@@ -165,7 +169,7 @@ private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, 
                 AsyncImage(
                     u, null,
                     Modifier.size(220.dp).graphicsLayer { translationX = (i * 190f + phase * 260f) % (maxWidth.toPx() + 200f) - 100f; translationY = (i % 3) * 260f + phase * 80f; rotationZ = (i - 3) * 6f + phase * 8f }
-                        .blur(18.dp).alpha(0.22f),
+                        .blur(6.dp).alpha(0.32f),
                     contentScale = ContentScale.Crop,
                 )
             }
@@ -330,13 +334,12 @@ private fun Support(
     ) {
         // Halo lumineux aux couleurs de la jaquette sélectionnée.
         if (haloAlpha > 0f) Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(halo.copy(alpha = haloAlpha), Color.Transparent))))
-        if (media == "disc") {
-            // Disque qui sort à droite du boîtier et tourne quand il est au centre.
-            Canvas(Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }) { if (discTexture == null) drawDisc(if (selected) spin else 0f) }
-            discTexture?.let { AsyncImage(java.io.File(it), null, modifier = Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }, imageLoader = svgLoader()) }
-        }
-        Box(
-            Modifier.width(w).height(h).align(if (media == "disc") Alignment.CenterStart else Alignment.Center)
+        if (media == "disc") DiscView(
+            url, discTexture, game.title, if (selected) spin else 0f,
+            Modifier.size(h - 20.dp).align(Alignment.Center).shadow((3f + 17f * near).dp, androidx.compose.foundation.shape.CircleShape, clip = false),
+        )
+        if (media != "disc") Box(
+            Modifier.width(w).height(h).align(Alignment.Center)
                 .shadow((3f + 17f * near).dp, if (media == "cart") RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 22.dp, bottomEnd = 22.dp) else RoundedCornerShape(6.dp), clip = false)
                 .clip(if (media == "cart") RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 22.dp, bottomEnd = 22.dp) else RoundedCornerShape(6.dp))
                 .background(if (media == "cart") Brush.verticalGradient(listOf(plastic(game.system), plastic(game.system).copy(red = plastic(game.system).red * 0.55f, green = plastic(game.system).green * 0.55f, blue = plastic(game.system).blue * 0.55f))) else Brush.horizontalGradient(listOf(Color(0xFF14171C), Color(0xFF242932)))),
@@ -453,7 +456,7 @@ private fun InsertAnimation(game: Game, url: String?, onDone: () -> Unit) {
                 val sc = 0.9f - 0.3f * p.value; scaleX = sc; scaleY = sc; alpha = 1f - fade
             },
         ) {
-            if (media == "disc") Canvas(Modifier.size(120.dp).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }) { drawDisc(p.value * 540f) } else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
+            if (media == "disc") DiscView(url, null, game.title, p.value * 540f, Modifier.size(120.dp)) else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
                 Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
                 url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
@@ -489,4 +492,46 @@ private fun DrawScope.drawDisc(spin: Float) {
 private fun svgLoader(): coil.ImageLoader {
     val ctx = LocalContext.current
     return remember { coil.ImageLoader.Builder(ctx).components { add(coil.decode.SvgDecoder.Factory()) }.build() }
+}
+
+
+/** Disque rond : la jaquette découpée en cercle sur un disque (reflet holographique, trou central transparent). Tourne quand il est sélectionné. */
+@Composable
+private fun DiscView(url: String?, texture: String?, title: String, spin: Float, modifier: Modifier) {
+    Box(modifier.graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; rotationZ = spin }.clip(androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+        if (texture != null) AsyncImage(java.io.File(texture), null, modifier = Modifier.fillMaxSize(), imageLoader = svgLoader(), contentScale = ContentScale.Fit)
+        else Canvas(Modifier.fillMaxSize()) { drawDisc(0f) }
+        Box(Modifier.fillMaxSize(0.9f).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xFF1B1E24)), contentAlignment = Alignment.Center) {
+            Text(title, color = Color.White, textAlign = TextAlign.Center, fontSize = 11.sp, maxLines = 4, modifier = Modifier.padding(20.dp))
+            url?.let { AsyncImage(it, title, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+        }
+        // Reflet holographique et anneaux par-dessus la jaquette, puis trou central réellement transparent.
+        Canvas(Modifier.fillMaxSize()) {
+            val r = size.minDimension / 2f; val c = Offset(size.width / 2f, size.height / 2f)
+            rotate(-spin * 1.2f, c) {
+                drawCircle(Brush.sweepGradient(listOf(Color(0x33FF4D9D), Color(0x3344D7FF), Color(0x33B6FF4D), Color(0x33FFD34D), Color(0x33B04DFF), Color(0x33FF4D9D)), c), r * 0.9f, c)
+            }
+            drawCircle(Color.White.copy(alpha = 0.55f), r * 0.2f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(r * 0.12f))
+            drawCircle(Color.White.copy(alpha = 0.6f), r * 0.9f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(2f))
+            drawCircle(Color.Black, r * 0.1f, c, blendMode = BlendMode.Clear)
+        }
+    }
+}
+
+
+/** Pastilles de consoles en haut de l'étagère (comme RetroHrai!) : toucher une pastille change de console. */
+@Composable
+private fun SystemPills(systems: List<String>, current: String, onPick: (String) -> Unit) {
+    val state = rememberLazyListState()
+    LaunchedEffect(current) { systems.indexOf(current).takeIf { it >= 0 }?.let { state.animateScrollToItem(it) } }
+    LazyRow(state = state, Modifier.fillMaxWidth().padding(vertical = 4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        itemsIndexed(systems, key = { _, s -> s }) { _, s ->
+            val on = s == current
+            Text(
+                RomSystems.label(s).uppercase(), color = if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) tint(s).copy(alpha = 0.95f).compositeOver(Color.White) else Color.White.copy(alpha = 0.14f))
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPick(s) }.padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+    }
 }
