@@ -97,7 +97,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
     var system by remember { mutableStateOf<String?>(null) }
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     val bySystem = remember(ui.library) { ui.library.groupBy { it.system } }
-    val systems = remember(bySystem) { bySystem.keys.sortedBy { RomSystems.label(it) } }
+    val systems = remember(bySystem) { bySystem.keys.sortedBy { if (it == RomSystems.PORTS) "" else RomSystems.label(it) } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(system) { runCatching { focus.requestFocus() } }
 
