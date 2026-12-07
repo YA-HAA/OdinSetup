@@ -140,6 +140,8 @@ data class AppUi(
     val romReportOpen: Boolean = false,
     /** Catégorie « Ports & Natif » : chemin fictif du jeu → nom de paquet de l'appli à ouvrir. */
     val portPackages: Map<String, String> = emptyMap(),
+    /** Images perso de /storage/emulated/0/OdinSetup/Assets : nom (sans extension, minuscules) → fichier copié dans l'appli. */
+    val customAssets: Map<String, String> = emptyMap(),
     val romDeleteConfirm: Boolean = false,
     val canRestoreRoms: Boolean = false,
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
@@ -1093,6 +1095,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         return out to pkgs
     }
 
+    /**
+     * Lit /storage/emulated/0/OdinSetup/Assets (logos .svg, textures .png/.jpg/.webp, ≤ 600 Ko) et les copie dans l'appli.
+     * « <console>.svg » = logo du ruban ; « <console>_cartouche.png » = texture de cartouche/boîtier de cette console.
+     */
+    private suspend fun loadCustomAssets(): Map<String, String> {
+        val dir = "${_ui.value.storageBase}/OdinSetup/Assets"
+        if (!app.odinsetup.booster.Cmd.validPath(dir)) return emptyMap()
+        val out = File(getApplication<Application>().filesDir, "custom_assets").apply { deleteRecursively(); mkdirs() }
+        val names = runCatching { shizuku.exec("ls -1 ${app.odinsetup.booster.Cmd.quote(dir)} 2>/dev/null").output.lines().map { it.trim() } }.getOrDefault(emptyList())
+        val result = linkedMapOf<String, String>()
+        for (n in names.take(80)) {
+            val ext = n.substringAfterLast('.', "").lowercase()
+            if (ext !in setOf("svg", "png", "jpg", "jpeg", "webp") || !Regex("[A-Za-z0-9 _.()-]+").matches(n)) continue
+            val path = "$dir/$n"
+            val size = shizuku.exec("stat -c %s ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim().toLongOrNull() ?: continue
+            if (size > 600_000) continue
+            val b64 = shizuku.exec("base64 -w0 ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim()
+            val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: continue
+            val f = File(out, n.lowercase().replace(' ', '_')); runCatching { f.writeBytes(bytes) }.onSuccess { result[n.substringBeforeLast('.').lowercase().replace(' ', '_')] = f.absolutePath }
+        }
+        return result
+    }
+
     fun scanLibrary() {
         if (_ui.value.libraryBusy) return
         refreshShizuku()
@@ -1120,7 +1145,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (games.isNotEmpty()) prefs.startOnLibrary = true
                 val (ports, portPkgs) = portGames()
                 games = games + ports
-                _ui.update { it.copy(portPackages = portPkgs) }
+                val assets = runCatching { loadCustomAssets() }.getOrDefault(emptyMap())
+                _ui.update { it.copy(portPackages = portPkgs, customAssets = assets) }
                 _ui.update { it.copy(library = games, libraryScanned = true, canUndoRename = renamer.canUndo(), canRestoreRoms = quarantine.canUndo(), libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
                 // Jaquettes : liste par console téléchargée une fois, puis rapprochement par le titre.
                 loadCovers(games)
