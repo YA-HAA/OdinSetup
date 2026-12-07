@@ -63,6 +63,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -248,7 +249,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                 itemsIndexed(games, key = { _, g -> g.path }) { index, g ->
                     val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
                     val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
-                    Support(g, ui.covers[g.path], ui.coverUrls[g.path], ui.customAssets[g.system + "_cartouche"], dist, selected = index == centered, onTap = {
+                    Support(g, ui.covers[g.path], ui.coverUrls[g.path], ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })], ui.customAssets[g.system + "_disque"], dist, selected = index == centered, onTap = {
                         if (index == centered) onLaunch(g) else scope.launch { state.animateScrollToItem(index) }
                     }, onInsert = { onLaunch(g) }, onCoverError = vm::coverFailed)
                 }
@@ -279,7 +280,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
 /** Un support physique : cartouche, boîtier ou boîtier + disque qui tourne. */
 @Composable
 private fun Support(
-    game: Game, cover: String?, coverUrl: String?, texture: String?, dist: Float, selected: Boolean,
+    game: Game, cover: String?, coverUrl: String?, texture: String?, discTexture: String?, dist: Float, selected: Boolean,
     onTap: () -> Unit, onInsert: () -> Unit, onCoverError: (String) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -290,6 +291,16 @@ private fun Support(
     val w = if (media == "cart") 170.dp else 190.dp
     val h = if (media == "cart") 200.dp else 260.dp
     val url = coverUrl ?: LibrarySystems.coverUrl(game, cover)
+    val ctx = LocalContext.current
+    var halo by remember(url) { mutableStateOf(tint(game.system)) }
+    LaunchedEffect(url, selected) {
+        if (selected && url != null) runCatching {
+            val res = coil.ImageLoader(ctx).execute(coil.request.ImageRequest.Builder(ctx).data(url).allowHardware(false).size(96).build())
+            val bmp = (res.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            if (bmp != null) { val pal = androidx.palette.graphics.Palette.from(bmp).generate(); halo = Color(pal.getVibrantColor(pal.getDominantColor(halo.toArgb()))) }
+        }
+    }
+    val haloAlpha by androidx.compose.animation.core.animateFloatAsState(if (selected) 0.6f else 0f, tween(400), label = "halo")
     val spin by rememberInfiniteTransition(label = "disque").animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "tour")
     Box(
         Modifier.width(w + 70.dp).height(h + 60.dp)
@@ -317,9 +328,12 @@ private fun Support(
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap),
         contentAlignment = Alignment.Center,
     ) {
+        // Halo lumineux aux couleurs de la jaquette sélectionnée.
+        if (haloAlpha > 0f) Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(halo.copy(alpha = haloAlpha), Color.Transparent))))
         if (media == "disc") {
             // Disque qui sort à droite du boîtier et tourne quand il est au centre.
-            Canvas(Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }) { drawDisc(if (selected) spin else 0f) }
+            Canvas(Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }) { if (discTexture == null) drawDisc(if (selected) spin else 0f) }
+            discTexture?.let { AsyncImage(java.io.File(it), null, Modifier.size(h - 40.dp).align(Alignment.CenterEnd).graphicsLayer { rotationZ = if (selected) spin else 0f; translationX = 24f * near + (if (selected) 34f else 0f) }, imageLoader = svgLoader()) }
         }
         Box(
             Modifier.width(w).height(h).align(if (media == "disc") Alignment.CenterStart else Alignment.Center)
@@ -349,6 +363,8 @@ private fun Support(
                     Box(Modifier.width(12.dp).fillMaxSize().background(Color(0xCC000000)))   // tranche du boîtier
                 }
             }
+            // Reflet vitré : bande diagonale nette qui glisse avec l'inclinaison.
+            Box(Modifier.fillMaxSize().background(Brush.linearGradient(0.30f to Color.Transparent, 0.42f to Color.White.copy(alpha = 0.16f), 0.48f to Color.White.copy(alpha = 0.05f), 0.52f to Color.Transparent, start = Offset(-tiltY.value * 14f, 0f), end = Offset(300f - tiltY.value * 14f, 400f))))
             // Reflet lumineux qui bouge avec l'inclinaison.
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f + abs(tiltY.value) / 120f), Color.Transparent, Color.White.copy(alpha = 0.06f)), start = Offset(tiltY.value * 6f, 0f), end = Offset(300f + tiltY.value * 6f, 600f))))
         }

@@ -1096,8 +1096,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * Lit /storage/emulated/0/OdinSetup/Assets (logos .svg, textures .png/.jpg/.webp, ≤ 600 Ko) et les copie dans l'appli.
-     * « <console>.svg » = logo du ruban ; « <console>_cartouche.png » = texture de cartouche/boîtier de cette console.
+     * Lit /storage/emulated/0/OdinSetup/Assets (logos .svg, textures .png/.jpg/.webp, ≤ 5 Mo) et les copie dans l'appli.
+     * « <console>.svg » = logo du ruban ; « <console>_cartouche.png », « <console>_boitier.png », « <console>_disque.png » = textures de cartouche, de boîtier et de disque de cette console.
      */
     private suspend fun loadCustomAssets(): Map<String, String> {
         val dir = "${_ui.value.storageBase}/OdinSetup/Assets"
@@ -1110,7 +1110,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             if (ext !in setOf("svg", "png", "jpg", "jpeg", "webp") || !Regex("[A-Za-z0-9 _.()-]+").matches(n)) continue
             val path = "$dir/$n"
             val size = shizuku.exec("stat -c %s ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim().toLongOrNull() ?: continue
-            if (size > 600_000) continue
+            if (size > 5_000_000) continue
             val b64 = shizuku.exec("base64 -w0 ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim()
             val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: continue
             val f = File(out, n.lowercase().replace(' ', '_')); runCatching { f.writeBytes(bytes) }.onSuccess { result[n.substringBeforeLast('.').lowercase().replace(' ', '_')] = f.absolutePath }
