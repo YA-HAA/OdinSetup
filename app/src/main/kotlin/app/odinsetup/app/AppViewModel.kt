@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.library.ContentIdentifier
 import app.odinsetup.library.CoverRepository
 import app.odinsetup.library.RomRenamer
 import app.odinsetup.library.SteamGridCovers
@@ -1090,7 +1091,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val coverRepo by lazy { CoverRepository(http, File(getApplication<Application>().filesDir, "covers")) }
-    private val identifier by lazy { app.odinsetup.library.ContentIdentifier(shizuku, http, File(getApplication<Application>().filesDir, "covers")) }
+    private val identifier by lazy { ContentIdentifier(shizuku, http, File(getApplication<Application>().filesDir, "covers")) }
     private val steamGrid by lazy { SteamGridCovers(http, { prefs.steamGridKey }, File(getApplication<Application>().filesDir, "covers/steamgriddb.tsv")) }
     private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
 
