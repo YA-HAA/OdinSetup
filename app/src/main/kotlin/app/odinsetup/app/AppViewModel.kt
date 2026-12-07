@@ -142,6 +142,8 @@ data class AppUi(
     val portPackages: Map<String, String> = emptyMap(),
     /** Images perso de /storage/emulated/0/OdinSetup/Assets : nom (sans extension, minuscules) → fichier copié dans l'appli. */
     val customAssets: Map<String, String> = emptyMap(),
+    val iconPackBusy: Boolean = false,
+    val iconPackMsg: String? = null,
     val romDeleteConfirm: Boolean = false,
     val canRestoreRoms: Boolean = false,
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
@@ -1116,6 +1118,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val f = File(out, n.lowercase().replace(' ', '_')); runCatching { f.writeBytes(bytes) }.onSuccess { result[n.substringBeforeLast('.').lowercase().replace(' ', '_')] = f.absolutePath }
         }
         return result
+    }
+
+    private val packAliases: Map<String, String> = mapOf(
+        "nes" to "nes", "famicom" to "nes", "snes" to "snes", "sfc" to "snes", "superfamicom" to "snes", "n64" to "n64", "nintendo64" to "n64",
+        "gc" to "gc", "gamecube" to "gc", "ngc" to "gc", "wii" to "wii", "wiiu" to "wiiu", "switch" to "switch", "gb" to "gb", "gameboy" to "gb",
+        "gbc" to "gbc", "gameboycolor" to "gbc", "gba" to "gba", "gameboyadvance" to "gba", "nds" to "nds", "ds" to "nds", "3ds" to "n3ds", "n3ds" to "n3ds",
+        "psx" to "psx", "ps1" to "psx", "playstation" to "psx", "ps2" to "ps2", "playstation2" to "ps2", "psp" to "psp", "vita" to "psvita", "psvita" to "psvita",
+        "megadrive" to "megadrive", "genesis" to "megadrive", "dreamcast" to "dreamcast", "saturn" to "saturn", "arcade" to "arcade", "fbneo" to "arcade", "mame" to "arcade",
+        "pcengine" to "pcengine", "tg16" to "pcengine", "turbografx16" to "pcengine", "mastersystem" to "mastersystem", "sms" to "mastersystem", "gamegear" to "gamegear",
+    )
+
+    /**
+     * Télécharge, sur demande, un .zip d'icônes de consoles (GitHub uniquement) et en extrait les logos .svg/.png dont le nom correspond à une console,
+     * vers OdinSetup/Assets/<console>.<ext>. Rien n'est embarqué dans l'APK ; les fichiers déjà présents ne sont pas écrasés.
+     */
+    fun downloadIconPack(url: String) {
+        val u = url.trim()
+        val host = runCatching { java.net.URI(u).host.orEmpty().lowercase() }.getOrDefault("")
+        if (!u.startsWith("https://") || host !in setOf("github.com", "codeload.github.com")) {
+            _ui.update { it.copy(iconPackMsg = "Adresse refusée : un lien https://github.com/… vers une archive .zip est attendu.") }; return
+        }
+        if (_ui.value.iconPackBusy) return
+        _ui.update { it.copy(iconPackBusy = true, iconPackMsg = "Téléchargement…") }
+        viewModelScope.launch {
+            val tmpDir = File(getApplication<Application>().cacheDir, "iconpack").apply { deleteRecursively(); mkdirs() }
+            try {
+                val zip = File(tmpDir, "pack.zip")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    client.newCall(okhttp3.Request.Builder().url(u).header("User-Agent", Http.USER_AGENT).build()).execute().use { r ->
+                        require(r.isSuccessful) { "HTTP ${r.code}" }
+                        require(r.request.url.host in setOf("github.com", "codeload.github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")) { "redirection refusée" }
+                        val body = r.body ?: error("réponse vide")
+                        require(body.contentLength() <= 150_000_000L) { "archive trop grosse (> 150 Mo)" }
+                        zip.outputStream().use { o -> body.byteStream().copyTo(o) }
+                    }
+                }
+                _ui.update { it.copy(iconPackMsg = "Extraction des logos…") }
+                val chosen = linkedMapOf<String, Pair<String, ByteArray>>()   // console → (extension, octets)
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    java.util.zip.ZipInputStream(zip.inputStream().buffered()).use { zin ->
+                        var e = zin.nextEntry
+                        while (e != null) {
+                            val parts = e.name.lowercase().split('/')
+                            val file = parts.last(); val ext = file.substringAfterLast('.', "")
+                            if (!e.isDirectory && ext in setOf("svg", "png")) {
+                                val base = file.substringBeforeLast('.')
+                                val name = (if (base in setOf("logo", "system", "console", "icon") && parts.size >= 2) parts[parts.size - 2] else base).filter { it.isLetterOrDigit() }
+                                val key = packAliases[name]
+                                if (key != null) {
+                                    val bos = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192); var total = 0
+                                    while (total <= 5_000_000) { val n = zin.read(buf); if (n <= 0) break; bos.write(buf, 0, n); total += n }
+                                    val bytes = bos.toByteArray()
+                                    val old = chosen[key]
+                                    if (bytes.size <= 5_000_000 && (old == null || (ext == "svg" && old.first == "png"))) chosen[key] = ext to bytes
+                                }
+                            }
+                            e = zin.nextEntry
+                        }
+                    }
+                }
+                val dir = "${_ui.value.storageBase}/OdinSetup/Assets"
+                shizuku.exec("mkdir -p ${app.odinsetup.booster.Cmd.quote(dir)}")
+                var written = 0; var kept = 0
+                for ((key, v) in chosen) {
+                    val dest = "$dir/$key.${v.first}"
+                    if (!app.odinsetup.booster.Cmd.validPath(dest)) continue
+                    if (shizuku.exec("[ -e ${app.odinsetup.booster.Cmd.quote(dest)} ] && echo Y").output.contains("Y")) { kept++; continue }
+                    val f = File(tmpDir, "$key.${v.first}").apply { writeBytes(v.second) }
+                    if (shizuku.exec("cat > ${app.odinsetup.booster.Cmd.quote(dest)}", stdin = f).ok) written++
+                }
+                val assets = loadCustomAssets()
+                _ui.update { it.copy(customAssets = assets, iconPackMsg = if (chosen.isEmpty()) "Aucun logo de console reconnu dans cette archive." else "$written logo(s) installé(s), $kept déjà présent(s) laissé(s) en place. Ouvre « Ma Bibliothèque » pour les voir.") }
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(iconPackMsg = "Échec : ${e.message}") }
+            } finally { tmpDir.deleteRecursively(); _ui.update { it.copy(iconPackBusy = false) } }
+        }
     }
 
     fun scanLibrary() {
