@@ -68,7 +68,7 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
             "mastersystem" to "Sega - Master System - Mark III", "megadrive" to "Sega - Mega Drive - Genesis",
             "gamegear" to "Sega - Game Gear", "pcengine" to "NEC - PC Engine - TurboGrafx 16",
         )
-        private const val BATCH = 20
+        private const val BATCH = 5
         private const val MAX_SIZE = 600L * 1024 * 1024
         /** Les .n64 et .v64 n'ont pas l'ordre d'octets des listes (.z64) : leur CRC ne correspondrait à rien. */
         private val skipExt = setOf("n64", "v64", "7z")
@@ -83,7 +83,7 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
     /** Résumé pour le diagnostic : fichiers examinés, empreintes calculées, jeux reconnus, listes chargées. */
     @Volatile var summary: String = "pas encore lancée"
         private set
-    private val cacheFile = File(dir, "contentid2.tsv")
+    private val cacheFile = File(dir, "contentid3.tsv")
 
     private suspend fun table(system: String): Map<String, String>? {
         tables[system]?.let { return it }
@@ -135,32 +135,32 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
         return ids.mapIndexed { k, id -> id to parts.getOrElse(k + 1) { "" } }
     }
 
-    /** CRC32 d'un lot de fichiers ; chaque entrée donne les empreintes utilisables (fichier entier, ou contenu des .zip, ou sans en-tête copieur). */
-    private suspend fun crcBatch(batch: List<Pair<Game, Long>>): Map<String, List<String>> {
-        val script = batch.mapIndexed { i, (g, size) ->
-            val q = Cmd.quote(g.path)
-            val ext = g.path.substringAfterLast('.', "").lowercase()
-            when {
-                ext == "zip" -> "echo @@$i; tail -c 70000 $q 2>/dev/null | od -An -v -tx1"
-                // Copieurs SNES : 512 octets d'en-tête ajoutés devant la ROM, absents des listes.
-                g.system == "snes" && size % 1024 == 512L -> "echo @@$i; tail -c +513 $q 2>/dev/null | md5sum"
-                else -> "echo @@$i; md5sum $q 2>/dev/null"
+    /** Dernière erreur rencontrée (pour le diagnostic). */
+    @Volatile private var lastError = ""
+
+    /**
+     * Empreintes d'un fichier : MD5 du fichier entier, ou CRC32 des fichiers d'un .zip (lus dans l'annuaire, sans décompresser).
+     * Un fichier à la fois : la sortie de `od` sur un lot de .zip dépassait la taille qu'Android laisse passer entre les deux processus.
+     */
+    private suspend fun hashOne(g: Game, size: Long): List<String> {
+        val q = Cmd.quote(g.path)
+        val ext = g.path.substringAfterLast('.', "").lowercase()
+        if (ext == "zip") {
+            for (n in listOf(4096, 65600)) {
+                val bytes = ZipDirectory.fromHex(shell.exec("tail -c $n $q 2>/dev/null | od -An -v -tx1").output)
+                val crcs = ZipDirectory.crcs(bytes)
+                if (crcs.isNotEmpty()) return crcs
+                if (bytes.size < n) break
             }
-        }.joinToString("; ")
-        val text = shell.exec(script).output
-        val out = mutableMapOf<String, List<String>>()
-        for ((i, block) in splitBlocks(text)) {
-            val (g, size) = batch.getOrNull(i) ?: continue
-            val ext = g.path.substringAfterLast('.', "").lowercase()
-            out[g.path] = if (ext == "zip") {
-                val bytes = ZipDirectory.fromHex(block)
-                // Si l'annuaire est plus gros que ce qu'on a lu, on ne devine pas.
-                ZipDirectory.crcs(bytes)
-            } else {
-                block.lines().map { it.trim() }.firstOrNull { hashToken.containsMatchIn(it) }?.take(32)?.uppercase()?.let { listOf(it) }.orEmpty()
-            }
+            lastError = "zip illisible : ${g.fileName.takeLast(40)}"
+            return emptyList()
         }
-        return out
+        // Copieurs SNES : 512 octets d'en-tête ajoutés devant la ROM, absents des listes.
+        val cmd = if (g.system == "snes" && size % 1024 == 512L) "tail -c +513 $q 2>&1 | md5sum 2>&1" else "md5sum $q 2>&1"
+        val out = shell.exec(cmd).output
+        val h = out.lines().map { it.trim() }.firstOrNull { hashToken.containsMatchIn(it) }?.take(32)?.uppercase()
+        if (h == null) lastError = "md5sum : " + out.trim().take(120)
+        return listOfNotNull(h)
     }
 
     /**
@@ -183,10 +183,11 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
         var done = 0
         onProgress(0, missing.size)
         for (chunk in missing.chunked(BATCH)) {
-            val crcs = runCatching { crcBatch(chunk.map { it to (stats[it.path]?.first ?: 0L) }) }.getOrDefault(emptyMap())
             for (g in chunk) {
                 val st = stats[g.path] ?: continue
-                cache[g.path] = Key(g.path, st.first, st.second) to crcs[g.path].orEmpty()
+                val h = runCatching { hashOne(g, st.first) }.onFailure { lastError = it.toString().take(120) }.getOrDefault(emptyList())
+                // Un échec n'est pas gardé : on réessaiera au prochain passage.
+                if (h.isNotEmpty()) cache[g.path] = Key(g.path, st.first, st.second) to h else cache.remove(g.path)
             }
             done += chunk.size
             onProgress(done, missing.size)
@@ -207,7 +208,7 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
             }
         }
         val hashed = todo.count { cache[it.path]?.second.orEmpty().isNotEmpty() }
-        summary = "${todo.size} cartouche(s) examinée(s), ${stats.size} lue(s) par stat, $hashed avec empreinte, ${out.size} reconnue(s), listes No-Intro : $tablesOk chargée(s) / $tablesKo en échec"
+        summary = "${todo.size} cartouche(s) examinée(s), ${stats.size} lue(s) par stat, $hashed avec empreinte, ${out.size} reconnue(s), listes No-Intro : $tablesOk chargée(s) / $tablesKo en échec" + (if (lastError.isNotBlank()) " · dernière erreur : $lastError" else "")
         return out
     }
 }
