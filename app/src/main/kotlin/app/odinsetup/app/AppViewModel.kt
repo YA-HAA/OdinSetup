@@ -2,6 +2,7 @@ package app.odinsetup.app
 
 import app.odinsetup.library.ContentIdentifier
 import app.odinsetup.library.CoverRepository
+import app.odinsetup.library.RomQuarantine
 import app.odinsetup.library.PeanutsCompat
 import app.odinsetup.library.PeanutsCompatRepository
 import app.odinsetup.library.RomRenamer
@@ -1107,7 +1108,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
 
     /** Prépare le renommage des jeux d'après leur jaquette ; rien n'est fait avant confirmation. */
-    private val quarantine by lazy { app.odinsetup.library.RomQuarantine(shizuku, File(getApplication<Application>().filesDir, "last_quarantine.log")) }
+    private val quarantine by lazy { RomQuarantine(shizuku, File(getApplication<Application>().filesDir, "last_quarantine.log")) }
     private fun brokenGames(): List<app.odinsetup.library.Game> {
         val s = _ui.value
         return s.library.filter { s.romChecks[it.path] is app.odinsetup.library.RomCheck.Broken }
@@ -1119,7 +1120,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         _ui.update { it.copy(libraryBusy = true, romReportOpen = false) }
         viewModelScope.launch {
             val n = runCatching { quarantine.isolate(games, _ui.value.romsRoot) }.getOrDefault(0)
-            _ui.update { it.copy(libraryBusy = false, canRestoreRoms = quarantine.canUndo(), libraryMsg = "$n ROM(s) abîmée(s) isolée(s) dans « ${app.odinsetup.library.RomQuarantine.FOLDER} » (dans ton dossier de jeux). « Remettre les ROMs isolées » les replace.") }
+            _ui.update { it.copy(libraryBusy = false, canRestoreRoms = quarantine.canUndo(), libraryMsg = "$n ROM(s) abîmée(s) isolée(s) dans « ${RomQuarantine.FOLDER} » (dans ton dossier de jeux). « Remettre les ROMs isolées » les replace.") }
             rescanKeepingMessage()
         }
     }
