@@ -18,7 +18,9 @@ object RomSystems {
         RomSystem("gamegear", "Game Gear"), RomSystem("saturn", "Saturn"), RomSystem("dreamcast", "Dreamcast"),
         RomSystem("pcengine", "PC Engine"), RomSystem("arcade", "Arcade (MAME / FBNeo)"),
     )
-    fun label(key: String?) = all.firstOrNull { it.key == key }?.label ?: "À choisir"
+    /** « ports » n'est pas un dossier de ROMs : c'est la catégorie des applis natives de la bibliothèque (ports, Peanuts Native…). */
+    const val PORTS = "ports"
+    fun label(key: String?) = if (key == PORTS) "Ports & Natif" else all.firstOrNull { it.key == key }?.label ?: "À choisir"
 }
 
 /**

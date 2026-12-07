@@ -60,7 +60,7 @@ object LibrarySystems {
     /** Forme du support physique dessiné dans le front-end : cartouche, boîtier ou disque. */
     fun media(system: String): String = when (system) {
         "psx", "saturn", "dreamcast", "gc", "wii", "ps2", "pcengine" -> "disc"
-        "psp", "wiiu", "switch", "n3ds", "psvita" -> "box"
+        "psp", "wiiu", "switch", "n3ds", "psvita", "ports" -> "box"
         else -> "cart"
     }
 

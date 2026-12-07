@@ -1,7 +1,9 @@
 package app.odinsetup.app
 
 import app.odinsetup.library.ContentIdentifier
+import app.odinsetup.autosetup.RomSystems
 import app.odinsetup.library.CoverRepository
+import app.odinsetup.library.Game
 import app.odinsetup.library.RomQuarantine
 import app.odinsetup.library.PeanutsCompat
 import app.odinsetup.library.PeanutsCompatRepository
@@ -136,6 +138,8 @@ data class AppUi(
     /** Analyse des ROMs de cartouche : chemin → verdict (conforme, inconnue, abîmée). */
     val romChecks: Map<String, app.odinsetup.library.RomCheck> = emptyMap(),
     val romReportOpen: Boolean = false,
+    /** Catégorie « Ports & Natif » : chemin fictif du jeu → nom de paquet de l'appli à ouvrir. */
+    val portPackages: Map<String, String> = emptyMap(),
     val romDeleteConfirm: Boolean = false,
     val canRestoreRoms: Boolean = false,
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
@@ -1067,6 +1071,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // --- Ma Bibliothèque ---------------------------------------------------------------------------
+    /** Applis natives installées (ports recompilés, Peanuts Native et ses variantes) présentées comme des jeux de la catégorie « Ports & Natif ». */
+    private suspend fun portGames(): Pair<List<Game>, Map<String, String>> {
+        val out = mutableListOf<Game>(); val pkgs = linkedMapOf<String, String>()
+        fun add(label: String, pkg: String) {
+            val path = "/ports/" + label.replace('/', '-') + ".app"
+            if (pkgs.values.contains(pkg)) return
+            out += Game(path, RomSystems.PORTS, "/ports"); pkgs[path] = pkg
+        }
+        val entries = runCatching { catalogRepo.load().entries.filter { it.installable && it.group == ConsoleGroup.PORTS } }.getOrDefault(emptyList())
+        for (e in entries) {
+            val pkg = e.packageCandidates.firstOrNull { versionOf(listOf(it)) != null } ?: continue
+            add(e.name.substringBefore(" (").trim(), pkg)
+        }
+        // Peanuts Native et ses copies (une par jeu converti) : leurs noms de paquet commencent par dev.nxnative / dev.bananative.
+        val extra = runCatching {
+            shizuku.exec("pm list packages 2>/dev/null | grep -E 'package:dev\\.(nxnative|bananative)'").output.lines()
+                .map { it.removePrefix("package:").trim() }.filter { app.odinsetup.booster.Cmd.validPackage(it) }
+        }.getOrDefault(emptyList())
+        for (p in extra) add("Peanuts Native" + (p.removePrefix("dev.nxnative.android").removePrefix("dev.bananative.android").trim('.').takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: ""), p)
+        return out to pkgs
+    }
+
     fun scanLibrary() {
         if (_ui.value.libraryBusy) return
         refreshShizuku()
@@ -1092,6 +1118,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 if (games.isNotEmpty()) prefs.startOnLibrary = true
+                val (ports, portPkgs) = portGames()
+                games = games + ports
+                _ui.update { it.copy(portPackages = portPkgs) }
                 _ui.update { it.copy(library = games, libraryScanned = true, canUndoRename = renamer.canUndo(), canRestoreRoms = quarantine.canUndo(), libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
                 // Jaquettes : liste par console téléchargée une fois, puis rapprochement par le titre.
                 loadCovers(games)
@@ -1225,6 +1254,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun launchGame(game: app.odinsetup.library.Game) {
         if (_ui.value.libraryBusy) return
         viewModelScope.launch {
+            if (game.system == RomSystems.PORTS) {
+                val pkg = _ui.value.portPackages[game.path]
+                if (pkg == null || !app.odinsetup.booster.Cmd.validPackage(pkg)) return@launch
+                val r = shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
+                if (r.output.contains("No activities found", ignoreCase = true) || r.output.contains("Error", ignoreCase = true))
+                    _ui.update { it.copy(libraryMsg = "Impossible d'ouvrir « ${game.title} » : ${r.output.trim().take(120)}") }
+                return@launch
+            }
             val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
             val cmds = app.odinsetup.library.GameLauncher.commands(game, installed)
             val openOnly = app.odinsetup.library.GameLauncher.openOnly[game.system]
