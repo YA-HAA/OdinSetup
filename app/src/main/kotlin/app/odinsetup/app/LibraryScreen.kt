@@ -111,44 +111,7 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
                 dismissButton = { TextButton({ vm.cancelRename() }) { Text("Annuler") } },
             )
         }
-        if (ui.romReportOpen) {
-            val broken = ui.romChecks.filter { it.value is app.odinsetup.library.RomCheck.Broken }
-            val unknown = ui.romChecks.filter { it.value is app.odinsetup.library.RomCheck.Unknown }
-            val ok = ui.romChecks.count { it.value is app.odinsetup.library.RomCheck.Ok }
-            AlertDialog(
-                onDismissRequest = { vm.openRomReport(false) },
-                title = { Text("Analyse des ROMs") },
-                text = {
-                    LazyColumn {
-                        item { Text("$ok conforme(s) à la liste officielle · ${unknown.size} inconnue(s) · ${broken.size} abîmée(s)", style = MaterialTheme.typography.bodyMedium) }
-                        if (broken.isNotEmpty()) item { Text("À refaire (fichier abîmé) :", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall) }
-                        items(broken.entries.toList()) { (path, c) ->
-                            Text(path.substringAfterLast('/') + "\n→ " + (c as app.odinsetup.library.RomCheck.Broken).reason, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (unknown.isNotEmpty()) item { Text("Pas dans la liste officielle (pas forcément abîmées : traductions, hacks…) :", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall) }
-                        items(unknown.keys.toList()) { path -> Text(path.substringAfterLast('/'), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall) }
-                        item { Text("Seules les cartouches sont vérifiées (Game Boy, GBA, NES, SNES, N64 .z64, DS, Sega 8/16 bits, PC Engine). Les disques ne le sont pas.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall) }
-                    }
-                },
-                confirmButton = { TextButton({ vm.openRomReport(false) }) { Text("Fermer") } },
-                dismissButton = if (broken.isEmpty()) null else ({
-                    Row {
-                        TextButton({ vm.isolateBroken() }) { Text("Isoler") }
-                        TextButton({ vm.askDeleteBroken(true) }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) }
-                    }
-                }),
-            )
-        }
-        if (ui.romDeleteConfirm) {
-            val n = ui.romChecks.count { it.value is app.odinsetup.library.RomCheck.Broken }
-            AlertDialog(
-                onDismissRequest = { vm.askDeleteBroken(false) },
-                title = { Text("Supprimer $n ROM(s) abîmée(s) ?") },
-                text = { Text("Les fichiers seront effacés définitivement, sans corbeille. Pour pouvoir les récupérer, choisis plutôt « Isoler ».") },
-                confirmButton = { Button({ vm.deleteBroken() }) { Text("Supprimer pour de bon") } },
-                dismissButton = { TextButton({ vm.askDeleteBroken(false) }) { Text("Annuler") } },
-            )
-        }
+        RomReportDialogs(ui, vm)
         if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées") }
         val req = ui.manualSteps.filter { !it.optional }
         if (req.any { it.done != true }) Text("${req.count { it.done == true }}/${req.size} étapes à la main faites : voir Réglages, « À faire à la main ».", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -203,5 +166,48 @@ private fun GameCard(game: Game, cover: String?, coverUrl: String?, badge: app.o
                 null -> {}
             }
         }
+    }
+}
+
+/** Rapport de l'analyse des ROMs et confirmation de suppression : partagés entre la liste et le mode console. */
+@Composable
+fun RomReportDialogs(ui: AppUi, vm: AppViewModel) {
+    if (ui.romReportOpen) {
+        val broken = ui.romChecks.filter { it.value is app.odinsetup.library.RomCheck.Broken }
+        val unknown = ui.romChecks.filter { it.value is app.odinsetup.library.RomCheck.Unknown }
+        val ok = ui.romChecks.count { it.value is app.odinsetup.library.RomCheck.Ok }
+        AlertDialog(
+            onDismissRequest = { vm.openRomReport(false) },
+            title = { Text("Analyse des ROMs") },
+            text = {
+                LazyColumn {
+                    item { Text("$ok conforme(s) à la liste officielle · ${unknown.size} inconnue(s) · ${broken.size} abîmée(s)", style = MaterialTheme.typography.bodyMedium) }
+                    if (broken.isNotEmpty()) item { Text("À refaire (fichier abîmé) :", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall) }
+                    items(broken.entries.toList()) { (path, c) ->
+                        Text(path.substringAfterLast('/') + "\n→ " + (c as app.odinsetup.library.RomCheck.Broken).reason, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (unknown.isNotEmpty()) item { Text("Pas dans la liste officielle (pas forcément abîmées : traductions, hacks…) :", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall) }
+                    items(unknown.keys.toList()) { path -> Text(path.substringAfterLast('/'), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall) }
+                    item { Text("Seules les cartouches sont vérifiées (Game Boy, GBA, NES, SNES, N64 .z64, DS, Sega 8/16 bits, PC Engine). Les disques ne le sont pas.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall) }
+                }
+            },
+            confirmButton = { TextButton({ vm.openRomReport(false) }) { Text("Fermer") } },
+            dismissButton = if (broken.isEmpty()) null else ({
+                Row {
+                    TextButton({ vm.isolateBroken() }) { Text("Isoler") }
+                    TextButton({ vm.askDeleteBroken(true) }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) }
+                }
+            }),
+        )
+    }
+    if (ui.romDeleteConfirm) {
+        val n = ui.romChecks.count { it.value is app.odinsetup.library.RomCheck.Broken }
+        AlertDialog(
+            onDismissRequest = { vm.askDeleteBroken(false) },
+            title = { Text("Supprimer $n ROM(s) abîmée(s) ?") },
+            text = { Text("Les fichiers seront effacés définitivement, sans corbeille. Pour pouvoir les récupérer, choisis plutôt « Isoler ».") },
+            confirmButton = { Button({ vm.deleteBroken() }) { Text("Supprimer pour de bon") } },
+            dismissButton = { TextButton({ vm.askDeleteBroken(false) }) { Text("Annuler") } },
+        )
     }
 }

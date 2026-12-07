@@ -105,6 +105,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
         .onPreviewKeyEvent { e ->
             if (e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && system != null) { system = null; true } else false
         }) {
+        RomReportDialogs(ui, vm)
         Backdrop(ui, vm, system, selectedGame, bySystem)
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -252,6 +253,8 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                     app.odinsetup.library.PeanutsBadge.Emulator -> Text("🔵 Émulateur (Eden / Sudachi)", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                     null -> {}
                 }
+                if (ui.romChecks.isNotEmpty()) TextButton({ vm.openRomReport(true) }, enabled = !ui.libraryBusy) { Text("Analyser les ROMs", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
+                if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
                 if (ui.covers.isNotEmpty()) TextButton(onRename, enabled = !ui.libraryBusy) { Text("Renommer d'après les jaquettes", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
             }
         }

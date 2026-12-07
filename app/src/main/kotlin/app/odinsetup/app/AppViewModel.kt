@@ -1197,7 +1197,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Reconnaissance par le contenu du fichier : plus fiable que le nom, elle prend le dessus quand les deux diffèrent.
             val byContent = runCatching {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val ids = identifier.identify(games, nameGuess = { byName[it.path] }) { d, t -> _ui.update { it.copy(identifyPercent = if (t == 0) null else d * 100 / t) } }
+                    val ids = identifier.identify(games, nameGuess = { byName[it.path] }) { d, t -> _ui.update { it.copy(identifyPercent = if (t == 0 || d >= t) null else d * 100 / t) } }
                     coverRepo.resolve(games, ids)
                 }
             }.getOrDefault(emptyMap())
