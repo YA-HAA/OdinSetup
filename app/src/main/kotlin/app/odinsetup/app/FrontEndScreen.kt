@@ -50,7 +50,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.focusable
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -168,7 +168,7 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
         val half = with(density) { maxWidth.toPx() / 2f }
         val pad = (maxWidth - 190.dp) / 2
         LazyRow(
-            state = state, Modifier.align(Alignment.Center), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
+            state = state, modifier = Modifier.align(Alignment.Center), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
             horizontalArrangement = Arrangement.spacedBy(14.dp), flingBehavior = rememberSnapFlingBehavior(state),
         ) {
             itemsIndexed(systems, key = { _, s -> s }) { _, s ->
@@ -224,7 +224,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
         val pad = (maxWidth - 200.dp) / 2
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             LazyRow(
-                state = state, Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
+                state = state, modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
                 horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, flingBehavior = rememberSnapFlingBehavior(state),
             ) {
                 itemsIndexed(games, key = { _, g -> g.path }) { index, g ->
