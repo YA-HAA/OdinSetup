@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.library.ContentIdentifier
 import app.odinsetup.library.CoverRepository
 import app.odinsetup.library.PeanutsCompat
 import app.odinsetup.library.PeanutsCompatRepository
@@ -125,6 +126,9 @@ data class AppUi(
     /** chemin du jeu → nom de la jaquette libretro la plus proche. */
     val covers: Map<String, String> = emptyMap(),
     val coversBusy: Boolean = false,
+    /** Avancement (0-100) de la reconnaissance des jeux par leur contenu ; null quand elle ne tourne pas. */
+    val identifyPercent: Int? = null,
+    val contentMatched: Int = 0,
     /** Jeux Switch : chemin → verdict Peanuts Native (natif, mise à jour à vérifier, ou émulateur). */
     val peanutsBadges: Map<String, app.odinsetup.library.PeanutsBadge> = emptyMap(),
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
@@ -1091,6 +1095,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private val coverRepo by lazy { CoverRepository(http, File(getApplication<Application>().filesDir, "covers")) }
+    private val identifier by lazy { ContentIdentifier(shizuku, http, File(getApplication<Application>().filesDir, "covers")) }
     private val peanutsRepo by lazy { PeanutsCompatRepository(http, File(getApplication<Application>().filesDir, "covers")) }
     private val steamGrid by lazy { SteamGridCovers(http, { prefs.steamGridKey }, File(getApplication<Application>().filesDir, "covers/steamgriddb.tsv")) }
     private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
@@ -1143,8 +1148,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun loadCovers(games: List<app.odinsetup.library.Game>) {
         _ui.update { it.copy(coversBusy = true) }
         try {
-            val covers = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coverRepo.match(games) }
-            _ui.update { it.copy(covers = covers) }
+            val byName = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { coverRepo.match(games) }
+            _ui.update { it.copy(covers = byName) }
+            // Reconnaissance par le contenu du fichier : plus fiable que le nom, elle prend le dessus quand les deux diffèrent.
+            val byContent = runCatching {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val ids = identifier.identify(games) { d, t -> _ui.update { it.copy(identifyPercent = if (t == 0) null else d * 100 / t) } }
+                    coverRepo.resolve(games, ids)
+                }
+            }.getOrDefault(emptyMap())
+            _ui.update { it.copy(identifyPercent = null) }
+            val covers = byName + byContent
+            _ui.update { it.copy(covers = covers, contentMatched = byContent.size) }
             // Jeux Switch : compatibilité avec la liste officielle de Peanuts Native (copie gardée si pas de réseau).
             runCatching {
                 val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { peanutsRepo.load() }
