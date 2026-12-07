@@ -4,6 +4,7 @@ import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -51,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusable
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -96,6 +98,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
     LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary(); vm.refreshManualSteps() }
     var system by remember { mutableStateOf<String?>(null) }
     var selectedGame by remember { mutableStateOf<Game?>(null) }
+    var inserting by remember { mutableStateOf<Game?>(null) }
     val bySystem = remember(ui.library) { ui.library.groupBy { it.system } }
     val systems = remember(bySystem) { bySystem.keys.sortedBy { if (it == RomSystems.PORTS) "" else RomSystems.label(it) } }
     val focus = remember { FocusRequester() }
@@ -122,8 +125,11 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                 }
             } else Crossfade(system, Modifier.fillMaxSize(), animationSpec = tween(300), label = "vue") { sys ->
                 if (sys == null) ConsoleRibbon(systems, bySystem) { system = it; selectedGame = null }
-                else Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }) { selectedGame = it }
+                else Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }, onLaunch = { inserting = it }) { selectedGame = it }
             }
+        }
+        inserting?.let { g ->
+            InsertAnimation(g, LibrarySystems.coverUrl(g, ui.covers[g.path])) { vm.launchGame(g); inserting = null }
         }
     }
 }
@@ -189,8 +195,9 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
                     // Reflet qui glisse avec la position de la tuile.
                     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent), start = Offset(dist * 300f, 0f), end = Offset(dist * 300f + 260f, 480f))))
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
-                        Text(RomSystems.label(s), color = Color.White, fontWeight = FontWeight.Black, fontSize = 22.sp, textAlign = TextAlign.Center, maxLines = 2)
-                        Text("${bySystem[s]?.size ?: 0} jeu(x)", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
+                        ConsoleArt(s, Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f })
+                        Text(RomSystems.label(s), color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(top = 10.dp))
+                        Text("${bySystem[s]?.size ?: 0} jeu(x)", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
             }
@@ -202,7 +209,7 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
 /** Étagère : supports posés côte à côte, le support centré est mis en avant, incliné par le doigt, et s'« insère » en glissant vers le bas. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel, onRename: () -> Unit, onSelect: (Game?) -> Unit) {
+private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel, onRename: () -> Unit, onLaunch: (Game) -> Unit, onSelect: (Game?) -> Unit) {
     val state = rememberLazyListState()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -219,7 +226,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
         when (e.key) {
             Key.DirectionRight -> { scope.launch { state.animateScrollToItem((centered + 1).coerceAtMost(games.lastIndex)) }; true }
             Key.DirectionLeft -> { scope.launch { state.animateScrollToItem((centered - 1).coerceAtLeast(0)) }; true }
-            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { games.getOrNull(centered)?.let { vm.launchGame(it) }; true }
+            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { games.getOrNull(centered)?.let { onLaunch(it) }; true }
             else -> false
         }
     }) {
@@ -234,8 +241,8 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                     val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
                     val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
                     Support(g, ui.covers[g.path], ui.coverUrls[g.path], dist, selected = index == centered, onTap = {
-                        if (index == centered) vm.launchGame(g) else scope.launch { state.animateScrollToItem(index) }
-                    }, onInsert = { vm.launchGame(g) }, onCoverError = vm::coverFailed)
+                        if (index == centered) onLaunch(g) else scope.launch { state.animateScrollToItem(index) }
+                    }, onInsert = { onLaunch(g) }, onCoverError = vm::coverFailed)
                 }
             }
             val g = games.getOrNull(centered)
@@ -332,5 +339,101 @@ private fun Support(
             // Reflet lumineux qui bouge avec l'inclinaison.
             Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f + abs(tiltY.value) / 120f), Color.Transparent, Color.White.copy(alpha = 0.06f)), start = Offset(tiltY.value * 6f, 0f), end = Offset(300f + tiltY.value * 6f, 600f))))
         }
+    }
+}
+
+
+private enum class Body { HANDHELD, TABLET, CART_BOX, DISC_BOX, PAD }
+
+private fun bodyOf(system: String) = when (system) {
+    "gb", "gbc", "gba", "gamegear", "nds", "n3ds", "psp", "psvita" -> Body.HANDHELD
+    "switch", "wiiu" -> Body.TABLET
+    "nes", "snes", "n64", "megadrive", "mastersystem", "pcengine", "arcade" -> Body.CART_BOX
+    "psx", "ps2", "ps3", "gc", "wii", "saturn", "dreamcast" -> Body.DISC_BOX
+    else -> Body.PAD
+}
+
+/** Silhouette dessinée de la console (portable, tablette, console à cartouche, à disque, manette), aux couleurs de la console. */
+@Composable
+private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
+    val c = tint(system)
+    Canvas(modifier) {
+        val w = size.width; val h = size.height
+        val dark = Color(0xFF15181D); val mid = Color(0xFF2B3038); val light = Color(0xFFE8EAED)
+        when (bodyOf(system)) {
+            Body.HANDHELD -> {
+                val bw = w * 0.52f; val bh = h * 0.96f; val x0 = (w - bw) / 2f; val y0 = (h - bh) / 2f
+                drawRoundRect(c, Offset(x0, y0), Size(bw, bh), CornerRadius(bw * 0.12f))
+                drawRoundRect(dark, Offset(x0 + bw * 0.1f, y0 + bh * 0.07f), Size(bw * 0.8f, bh * 0.45f), CornerRadius(bw * 0.05f))
+                drawRoundRect(light.copy(alpha = 0.25f), Offset(x0 + bw * 0.16f, y0 + bh * 0.11f), Size(bw * 0.68f, bh * 0.37f), CornerRadius(bw * 0.03f))
+                drawRect(dark, Offset(x0 + bw * 0.12f, y0 + bh * 0.68f), Size(bw * 0.26f, bw * 0.08f))
+                drawRect(dark, Offset(x0 + bw * 0.21f, y0 + bh * 0.62f), Size(bw * 0.08f, bw * 0.2f))
+                drawCircle(dark, bw * 0.065f, Offset(x0 + bw * 0.68f, y0 + bh * 0.72f))
+                drawCircle(dark, bw * 0.065f, Offset(x0 + bw * 0.82f, y0 + bh * 0.65f))
+            }
+            Body.TABLET -> {
+                val bw = w * 0.9f; val bh = h * 0.62f; val x0 = (w - bw) / 2f; val y0 = (h - bh) / 2f
+                drawRoundRect(Color(0xFF0E5FB5), Offset(x0, y0), Size(bw * 0.14f, bh), CornerRadius(bh * 0.14f))
+                drawRoundRect(Color(0xFFD7263D), Offset(x0 + bw * 0.86f, y0), Size(bw * 0.14f, bh), CornerRadius(bh * 0.14f))
+                drawRoundRect(dark, Offset(x0 + bw * 0.13f, y0), Size(bw * 0.74f, bh), CornerRadius(bh * 0.06f))
+                drawRoundRect(light.copy(alpha = 0.22f), Offset(x0 + bw * 0.16f, y0 + bh * 0.07f), Size(bw * 0.68f, bh * 0.86f), CornerRadius(bh * 0.04f))
+                drawCircle(dark, bh * 0.09f, Offset(x0 + bw * 0.07f, y0 + bh * 0.3f)); drawCircle(dark, bh * 0.09f, Offset(x0 + bw * 0.93f, y0 + bh * 0.62f))
+            }
+            Body.CART_BOX -> {
+                val bw = w * 0.92f; val bh = h * 0.5f; val x0 = (w - bw) / 2f; val y0 = h * 0.4f
+                drawRoundRect(mid, Offset(x0, y0), Size(bw, bh), CornerRadius(bh * 0.12f))
+                drawRoundRect(c, Offset(x0, y0), Size(bw, bh * 0.22f), CornerRadius(bh * 0.1f))
+                drawRoundRect(dark, Offset(x0 + bw * 0.22f, y0 - h * 0.08f), Size(bw * 0.56f, h * 0.14f), CornerRadius(6f))
+                drawRect(Color.Black, Offset(x0 + bw * 0.27f, y0 - h * 0.02f), Size(bw * 0.46f, h * 0.05f))
+                drawCircle(dark, bh * 0.08f, Offset(x0 + bw * 0.12f, y0 + bh * 0.62f)); drawRect(dark, Offset(x0 + bw * 0.62f, y0 + bh * 0.52f), Size(bw * 0.26f, bh * 0.14f))
+            }
+            Body.DISC_BOX -> {
+                val bw = w * 0.92f; val bh = h * 0.5f; val x0 = (w - bw) / 2f; val y0 = h * 0.3f
+                drawRoundRect(mid, Offset(x0, y0), Size(bw, bh), CornerRadius(bh * 0.16f))
+                drawRoundRect(c, Offset(x0, y0), Size(bw * 0.04f, bh), CornerRadius(8f))
+                drawRect(dark, Offset(x0 + bw * 0.12f, y0 + bh * 0.3f), Size(bw * 0.76f, bh * 0.1f))
+                drawCircle(light.copy(alpha = 0.8f), bh * 0.07f, Offset(x0 + bw * 0.86f, y0 + bh * 0.75f))
+                drawCircle(dark, bh * 0.05f, Offset(x0 + bw * 0.74f, y0 + bh * 0.75f))
+            }
+            Body.PAD -> {
+                val bw = w * 0.82f; val bh = h * 0.56f; val x0 = (w - bw) / 2f; val y0 = (h - bh) / 2f
+                drawRoundRect(mid, Offset(x0, y0), Size(bw, bh), CornerRadius(bh * 0.45f))
+                drawCircle(dark, bh * 0.17f, Offset(x0 + bw * 0.28f, y0 + bh * 0.42f)); drawCircle(dark, bh * 0.17f, Offset(x0 + bw * 0.62f, y0 + bh * 0.65f))
+                drawCircle(c, bh * 0.07f, Offset(x0 + bw * 0.78f, y0 + bh * 0.3f)); drawCircle(c, bh * 0.07f, Offset(x0 + bw * 0.88f, y0 + bh * 0.42f))
+            }
+        }
+    }
+}
+
+/** Animation d'insertion : le support descend (ou glisse) dans la console dessinée, un éclair marque le contact, puis le jeu se lance. */
+@Composable
+private fun InsertAnimation(game: Game, url: String?, onDone: () -> Unit) {
+    val p = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    LaunchedEffect(Unit) { p.animateTo(1f, tween(950, easing = FastOutSlowInEasing)); onDone() }
+    val media = LibrarySystems.media(game.system)
+    val body = bodyOf(game.system)
+    Box(Modifier.fillMaxSize().background(Color(0xF2000000)).pointerInput(Unit) { detectDragGestures { c, _ -> c.consume() } }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
+        ConsoleArt(game.system, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.06f * p.value; scaleX = sc; scaleY = sc })
+        val fromDp = if (body == Body.DISC_BOX) 220.dp else 260.dp
+        val from = with(density) { fromDp.toPx() }
+        val fade = ((p.value - 0.78f) / 0.22f).coerceIn(0f, 1f)
+        Box(
+            Modifier.graphicsLayer {
+                if (body == Body.DISC_BOX) translationX = from * (1f - p.value) else translationY = -from * (1f - p.value) - 20f * p.value
+                val sc = 0.9f - 0.3f * p.value; scaleX = sc; scaleY = sc; alpha = 1f - fade
+            },
+        ) {
+            if (media == "disc") Canvas(Modifier.size(120.dp)) {
+                val r = size.minDimension / 2f
+                drawCircle(Brush.sweepGradient(listOf(Color(0xFFE0E0E0), Color(0xFF9E9E9E), Color(0xFFF5F5F5), Color(0xFF7E8A97), Color(0xFFE0E0E0))), r); drawCircle(Color(0xFF111111), r * 0.2f)
+            } else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
+                Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
+                url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+            }
+        }
+        // Éclair au contact.
+        Box(Modifier.fillMaxSize().alpha(if (p.value > 0.78f) (1f - abs(p.value - 0.86f) / 0.14f).coerceIn(0f, 0.55f) else 0f).background(tint(game.system)))
+        Text("Insertion…", Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp), color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
     }
 }
