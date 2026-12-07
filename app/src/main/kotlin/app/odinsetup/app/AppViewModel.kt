@@ -135,6 +135,8 @@ data class AppUi(
     /** Analyse des ROMs de cartouche : chemin → verdict (conforme, inconnue, abîmée). */
     val romChecks: Map<String, app.odinsetup.library.RomCheck> = emptyMap(),
     val romReportOpen: Boolean = false,
+    val romDeleteConfirm: Boolean = false,
+    val canRestoreRoms: Boolean = false,
     /** Ce qu'il reste à faire à la main (Android ne laisse pas l'appli le faire). */
     val manualSteps: List<app.odinsetup.autosetup.ManualStep> = emptyList(),
     val manualBusy: Boolean = false,
@@ -1089,7 +1091,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 if (games.isNotEmpty()) prefs.startOnLibrary = true
-                _ui.update { it.copy(library = games, libraryScanned = true, canUndoRename = renamer.canUndo(), libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
+                _ui.update { it.copy(library = games, libraryScanned = true, canUndoRename = renamer.canUndo(), canRestoreRoms = quarantine.canUndo(), libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
                 // Jaquettes : liste par console téléchargée une fois, puis rapprochement par le titre.
                 loadCovers(games)
             } catch (e: CancellationException) { throw e } catch (e: Exception) {
@@ -1105,6 +1107,41 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
 
     /** Prépare le renommage des jeux d'après leur jaquette ; rien n'est fait avant confirmation. */
+    private val quarantine by lazy { app.odinsetup.library.RomQuarantine(shizuku, File(getApplication<Application>().filesDir, "last_quarantine.log")) }
+    private fun brokenGames(): List<app.odinsetup.library.Game> {
+        val s = _ui.value
+        return s.library.filter { s.romChecks[it.path] is app.odinsetup.library.RomCheck.Broken }
+    }
+    fun askDeleteBroken(ask: Boolean) { _ui.update { it.copy(romDeleteConfirm = ask) } }
+    fun isolateBroken() {
+        if (_ui.value.libraryBusy || !requireReady()) return
+        val games = brokenGames(); if (games.isEmpty()) return
+        _ui.update { it.copy(libraryBusy = true, romReportOpen = false) }
+        viewModelScope.launch {
+            val n = runCatching { quarantine.isolate(games, _ui.value.romsRoot) }.getOrDefault(0)
+            _ui.update { it.copy(libraryBusy = false, canRestoreRoms = quarantine.canUndo(), libraryMsg = "$n ROM(s) abîmée(s) isolée(s) dans « ${app.odinsetup.library.RomQuarantine.FOLDER} » (dans ton dossier de jeux). « Remettre les ROMs isolées » les replace.") }
+            rescanKeepingMessage()
+        }
+    }
+    fun deleteBroken() {
+        if (_ui.value.libraryBusy || !requireReady()) return
+        val games = brokenGames(); if (games.isEmpty()) return
+        _ui.update { it.copy(libraryBusy = true, romReportOpen = false, romDeleteConfirm = false) }
+        viewModelScope.launch {
+            val n = runCatching { quarantine.delete(games) }.getOrDefault(0)
+            _ui.update { it.copy(libraryBusy = false, libraryMsg = "$n ROM(s) abîmée(s) supprimée(s).") }
+            rescanKeepingMessage()
+        }
+    }
+    fun restoreIsolated() {
+        if (_ui.value.libraryBusy || !requireReady()) return
+        _ui.update { it.copy(libraryBusy = true) }
+        viewModelScope.launch {
+            val n = runCatching { quarantine.restore() }.getOrDefault(0)
+            _ui.update { it.copy(libraryBusy = false, canRestoreRoms = false, libraryMsg = "$n ROM(s) remise(s) à leur place.") }
+            rescanKeepingMessage()
+        }
+    }
     fun openRomReport(open: Boolean) { _ui.update { it.copy(romReportOpen = open) } }
 
     fun planRename() {

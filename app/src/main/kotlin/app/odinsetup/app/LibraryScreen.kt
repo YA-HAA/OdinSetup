@@ -131,8 +131,25 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
                     }
                 },
                 confirmButton = { TextButton({ vm.openRomReport(false) }) { Text("Fermer") } },
+                dismissButton = if (broken.isEmpty()) null else ({
+                    Row {
+                        TextButton({ vm.isolateBroken() }) { Text("Isoler") }
+                        TextButton({ vm.askDeleteBroken(true) }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) }
+                    }
+                }),
             )
         }
+        if (ui.romDeleteConfirm) {
+            val n = ui.romChecks.count { it.value is app.odinsetup.library.RomCheck.Broken }
+            AlertDialog(
+                onDismissRequest = { vm.askDeleteBroken(false) },
+                title = { Text("Supprimer $n ROM(s) abîmée(s) ?") },
+                text = { Text("Les fichiers seront effacés définitivement, sans corbeille. Pour pouvoir les récupérer, choisis plutôt « Isoler ».") },
+                confirmButton = { Button({ vm.deleteBroken() }) { Text("Supprimer pour de bon") } },
+                dismissButton = { TextButton({ vm.askDeleteBroken(false) }) { Text("Annuler") } },
+            )
+        }
+        if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées") }
         val req = ui.manualSteps.filter { !it.optional }
         if (req.any { it.done != true }) Text("${req.count { it.done == true }}/${req.size} étapes à la main faites : voir Réglages, « À faire à la main ».", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (ui.coversBusy) Text(ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
