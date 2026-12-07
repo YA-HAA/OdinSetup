@@ -97,6 +97,21 @@ class CoverRepository(private val http: Http, private val cacheDir: File) {
         return CoverMatcher.index(names).also { memory[system] = it }
     }
 
+    /** Noms officiels trouvés par le contenu → nom de jaquette réellement présent chez libretro (sinon le plus proche, sinon rien). */
+    suspend fun resolve(games: List<Game>, identified: Map<String, String>): Map<String, String> {
+        val out = mutableMapOf<String, String>()
+        for ((system, list) in games.groupBy { it.system }) {
+            val idx = runCatching { index(system) }.getOrNull()
+            for (g in list) {
+                val name = identified[g.path] ?: continue
+                if (idx == null) { out[g.path] = name; continue }
+                val exact = idx[CoverMatcher.key(name)]?.firstOrNull { it == name }
+                (exact ?: CoverMatcher.match(name, idx))?.let { out[g.path] = it }
+            }
+        }
+        return out
+    }
+
     /** chemin du jeu → nom de jaquette, pour les jeux dont on a trouvé la jaquette. */
     suspend fun match(games: List<Game>): Map<String, String> {
         val out = mutableMapOf<String, String>()

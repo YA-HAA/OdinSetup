@@ -122,4 +122,36 @@ class CoreCheckTests {
         assertEquals(listOf("gambatte_libretro_android.so", "mgba_libretro_android.so"),
             app.odinsetup.autosetup.CoreCheck.coreFiles("/a/mgba_libretro_android.so\ngambatte_libretro_android.so\nreadme.txt\ninfo\n"))
     }
+
+    @Test fun datParserMapsCrcToGameName() {
+        val dat = """
+            clrmamepro (
+            	name "x"
+            )
+
+            game (
+            	name "Zelda & Co (Europe)"
+            	rom ( name "a.gba" size 8 crc caf2e99f md5 AA sha1 BB )
+            )
+            game (
+            	name "Autre (USA)"
+            	rom ( name "b.nes" size 16400 crc 865709AB md5 CC )
+            	rom ( name "b.unh" size 16384 crc A2C2C172 md5 DD )
+            )
+        """.trimIndent()
+        val m = app.odinsetup.library.DatParser.parse(dat)
+        assertEquals("Zelda & Co (Europe)", m["CAF2E99F"])
+        assertEquals("Autre (USA)", m["865709AB"]); assertEquals("Autre (USA)", m["A2C2C172"])
+        assertEquals("Zelda _ Co (Europe)", app.odinsetup.library.ContentIdentifier.thumbName("Zelda & Co (Europe)"))
+    }
+
+    @Test fun zipDirectoryGivesCrcOfFiles() {
+        fun le(v: Long, n: Int) = ByteArray(n) { ((v shr (8 * it)) and 0xFF).toByte() }
+        val name = "rom.gba".toByteArray()
+        val cd = le(0x02014b50, 4) + ByteArray(12) + le(0xCAF2E99FL, 4) + ByteArray(8) + le(name.size.toLong(), 2) + ByteArray(2 + 2 + 2 + 2 + 2 + 4 + 4) + name
+        val eocd = le(0x06054b50, 4) + ByteArray(4) + le(1, 2) + le(1, 2) + le(cd.size.toLong(), 4) + le(0, 4) + le(0, 2)
+        val zip = ByteArray(100) + cd + eocd
+        assertEquals(listOf("CAF2E99F"), app.odinsetup.library.ZipDirectory.crcs(zip))
+        assertEquals(listOf<Byte>(0x50, 0x4b), app.odinsetup.library.ZipDirectory.fromHex(" 50 4b\n").toList())
+    }
 }
