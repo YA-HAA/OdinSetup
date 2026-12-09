@@ -125,6 +125,15 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 Text("Boutons : ronds, croix, triangles et carrés de la manette de la console. Logo : le logo de la console (OdinSetup/Assets), très pâle. Sans logo, la console n'a que les boutons.", style = MaterialTheme.typography.bodySmall)
             }
         }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Images de supports scannées (disques, cartouches)", style = MaterialTheme.typography.titleMedium)
+                Text("Sur ton PC, télécharge avec Skraper les images « Support 2D » (support-2D de ScreenScraper) et copie-les sur l'appareil dans OdinSetup/Supports/<console>/ (une image par jeu, au même nom que la ROM, dans un dossier dont le nom contient « support » ou « physicalmedia »). Le dossier ES-DE/downloaded_media est lu aussi. Elles remplacent le dessin du support pour les jeux trouvés.", style = MaterialTheme.typography.bodySmall)
+                Field("Dossier des images de supports (dans le stockage)", ui.supportsDir) { vm.setSupportsDir(it) }
+                OutlinedButton({ vm.refreshSupports() }) { Text("Chercher les images de supports") }
+                ui.supportsMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
         item { DiagnosticCard(vm, ui) }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

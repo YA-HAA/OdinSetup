@@ -71,6 +71,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import rikka.shizuku.Shizuku
 import java.io.File
 
@@ -89,6 +90,9 @@ data class AppUi(
     val menuTheme: MenuTheme = MenuTheme.OZONE,
     val glassStyle: Boolean = false,
     val frontView: String = "carousel",
+    val supportsDir: String = "OdinSetup/Supports",
+    val supportImages: Map<String, String> = emptyMap(),
+    val supportsMsg: String? = null,
     val frontBg: String = "mix",
     val retroUpscale: RetroUpscale = RetroUpscale.FHD,
     val integerScale: Boolean = false,
@@ -244,7 +248,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(
         AppUi(
             info = DeviceInfo.fromBuild(app), controlMode = prefs.controlMode, aspect = prefs.aspect, confirm = prefs.confirm,
-            shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, frontView = prefs.frontView, frontBg = prefs.frontBg, manualProfileId = prefs.manualProfileId,
+            shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, frontView = prefs.frontView, supportsDir = prefs.supportsDir, frontBg = prefs.frontBg, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
         ),
@@ -1225,6 +1229,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         _ui.update { it.copy(libraryBusy = true, libraryMsg = null) }
+        supportIndex = null; supportMissing.clear()
         viewModelScope.launch {
             try {
                 var games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
@@ -1373,6 +1378,74 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Dernière jaquette qui n'a pas pu s'afficher : gardée pour le diagnostic (sans nom de jeu). */
     @Volatile private var coverErrors = 0
     @Volatile private var lastCoverError = ""
+    // --- Images de supports scannées (disques, cartouches) : fournies par l'utilisateur (Skraper, ES-DE), lues hors ligne ---
+    private var supportIndex: Map<String, List<String>>? = null
+    private val supportLock = kotlinx.coroutines.sync.Mutex()
+    private val supportMissing = HashSet<String>()
+
+    fun setSupportsDir(v: String) { prefs.supportsDir = v; _ui.update { it.copy(supportsDir = v) } }
+
+    /** Index « nom de ROM → images de supports » : seuls les dossiers dont un segment parle de support / physicalmedia / cartouche / disque comptent (pas les jaquettes ni les captures). */
+    private suspend fun buildSupportIndex(): Map<String, List<String>> {
+        val base = _ui.value.storageBase
+        val roots = listOf("$base/${prefs.supportsDir.trim('/')}", "$base/ES-DE/downloaded_media").filter { app.odinsetup.booster.Cmd.validPath(it) }
+        val out = HashMap<String, MutableList<String>>()
+        for (r in roots) {
+            val lines = runCatching { shizuku.exec("find ${app.odinsetup.booster.Cmd.quote(r)} -type f \\( -iname '*.png' -o -iname '*.webp' -o -iname '*.jpg' \\) 2>/dev/null").output.lines() }.getOrDefault(emptyList())
+            for (l in lines.asSequence().map { it.trim() }.filter { it.startsWith("/") }.take(30000)) {
+                val parts = l.lowercase().split('/')
+                val dirs = parts.dropLast(1)
+                if (dirs.none { it.contains("support") || it.contains("physical") || it == "cart" || it == "cartridge" || it == "cartridges" || it == "disc" || it == "discs" }) continue
+                out.getOrPut(parts.last().substringBeforeLast('.')) { mutableListOf() }.add(l)
+            }
+        }
+        return out
+    }
+
+    /** Cherche (ou re-cherche) les images de supports et dit combien ont été trouvées. */
+    fun refreshSupports() {
+        viewModelScope.launch {
+            supportLock.withLock {
+                supportMissing.clear(); supportIndex = null
+                _ui.update { it.copy(supportImages = emptyMap(), supportsMsg = "Recherche des images…") }
+                if (_ui.value.shizuku != ShizukuShell.State.READY) { _ui.update { it.copy(supportsMsg = "Shizuku n'est pas prêt.") }; return@withLock }
+                val idx = buildSupportIndex(); supportIndex = idx
+                _ui.update { it.copy(supportsMsg = "${idx.values.sumOf { v -> v.size }} image(s) de support trouvée(s) dans « ${prefs.supportsDir} » et ES-DE/downloaded_media.") }
+            }
+        }
+    }
+
+    /** Copie dans l'appli les images de supports des jeux demandés (à la demande, quelques-uns à la fois). */
+    fun loadSupports(games: List<app.odinsetup.library.Game>) {
+        if (games.isEmpty() || _ui.value.shizuku != ShizukuShell.State.READY) return
+        viewModelScope.launch {
+            supportLock.withLock {
+                val idx = supportIndex ?: buildSupportIndex().also { supportIndex = it }
+                if (idx.isEmpty()) return@withLock
+                val dir = File(getApplication<Application>().filesDir, "supports").apply { mkdirs() }
+                for (g in games) {
+                    if (g.path in _ui.value.supportImages || g.path in supportMissing) continue
+                    val stem = g.path.substringAfterLast('/').substringBeforeLast('.').lowercase()
+                    val cands = idx[stem].orEmpty()
+                    val folder = g.dir.substringAfterLast('/').lowercase()
+                    val pick = cands.firstOrNull { "/$folder/" in it.lowercase() } ?: cands.firstOrNull()
+                    if (pick == null) { supportMissing.add(g.path); continue }
+                    val f = File(dir, "${pick.hashCode().toString(16)}.${pick.substringAfterLast('.', "png").lowercase()}")
+                    if (!f.exists()) {
+                        val size = runCatching { shizuku.exec("stat -c %s ${app.odinsetup.booster.Cmd.quote(pick)} 2>/dev/null").output.trim().toLongOrNull() }.getOrNull()
+                        if (size == null || size > 5_000_000) { supportMissing.add(g.path); continue }
+                        val b64 = runCatching { shizuku.exec("base64 -w0 ${app.odinsetup.booster.Cmd.quote(pick)} 2>/dev/null").output.trim() }.getOrNull().orEmpty()
+                        val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull()
+                        if (bytes == null || bytes.isEmpty()) { supportMissing.add(g.path); continue }
+                        val wrote = runCatching { f.writeBytes(bytes) }.isSuccess
+                        if (!wrote) { supportMissing.add(g.path); continue }
+                    }
+                    _ui.update { it.copy(supportImages = it.supportImages + (g.path to f.absolutePath)) }
+                }
+            }
+        }
+    }
+
     fun coverFailed(error: String) { coverErrors++; lastCoverError = error.take(160) }
 
     /** Ouvre le jeu dans son émulateur ; si le lancement direct échoue, ouvre au moins l'émulateur. */
