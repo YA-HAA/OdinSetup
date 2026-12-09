@@ -174,3 +174,35 @@ class CoreCheckTests {
         assertEquals(listOf<Byte>(0x50, 0x4b), app.odinsetup.library.ZipDirectory.fromHex(" 50 4b\n").toList())
     }
 }
+
+class ArcadeNamesTests {
+    private val dat = """
+clrmamepro (
+	name "FBNeo - Arcade Games"
+	version 1.0.0.03
+)
+
+game (
+	name "'99: The Last War (Kyugo)"
+	releaseyear "1985"
+	rom ( name 99lstwark.zip size 13800 crc 5AB61E0E )
+)
+
+game (
+	name "'99: The Last War (bootleg)"
+	rom ( name 99lstwar.zip size 1 crc 1 )
+)
+"""
+    @Test fun mapsShortNamesToTitles() {
+        val m = app.odinsetup.library.ArcadeNames.parse(dat)
+        assertEquals("'99: The Last War (Kyugo)", m["99lstwark"])
+        assertEquals("'99: The Last War (bootleg)", m["99lstwar"])
+        assertEquals(2, m.size)
+    }
+
+    @Test fun titleMatchesTheThumbnailFile() {
+        val title = app.odinsetup.library.ArcadeNames.parse(dat)["99lstwark"]!!
+        val idx = app.odinsetup.library.CoverMatcher.index(listOf("'99_ The Last War (bootleg)", "'99_ The Last War (Kyugo)"))
+        assertEquals("'99_ The Last War (Kyugo)", app.odinsetup.library.CoverMatcher.match(app.odinsetup.library.ArcadeNames.asThumbnailName(title), idx))
+    }
+}

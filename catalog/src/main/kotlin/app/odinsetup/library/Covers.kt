@@ -73,14 +73,53 @@ object CoverMatcher {
     }
 }
 
+/** Noms courts de ROMs d'arcade (« 99lstwark.zip ») → titre complet (« '99: The Last War (Kyugo) »), d'après la liste FBNeo de libretro. */
+object ArcadeNames {
+    const val URL = "https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/fbneo-split/FBNeo%20-%20Arcade%20Games.dat"
+    private val rom = Regex("""rom \(\s*name\s+(\S+?)\.zip\b""")
+    private val illegal = Regex("[&*/:`<>?\\\\|\"]")
+
+    /** Lit le fichier .dat : chaque bloc « game ( name "Titre" … rom ( name court.zip … ) ) » donne court → Titre. */
+    fun parse(text: String): Map<String, String> {
+        val out = HashMap<String, String>()
+        var title: String? = null
+        var inGame = false
+        for (raw in text.lineSequence()) {
+            val l = raw.trim()
+            if (l == "game (") { inGame = true; title = null; continue }
+            if (!inGame) continue
+            if (title == null && l.startsWith("name \"") && l.endsWith("\"")) { title = l.substring(6, l.length - 1); continue }
+            val t = title ?: continue
+            rom.find(l)?.let { out.putIfAbsent(it.groupValues[1].lowercase(), t) }
+        }
+        return out
+    }
+
+    /** Même nettoyage que les noms de fichiers libretro-thumbnails (les caractères interdits deviennent « _ »). */
+    fun asThumbnailName(title: String) = title.replace(illegal, "_")
+}
+
 /** Liste des jaquettes d'une console (dépôt GitHub libretro-thumbnails), gardée sur l'appareil après le premier téléchargement. */
 class CoverRepository(private val http: Http, private val cacheDir: File) {
     private val memory = mutableMapOf<String, Map<String, List<String>>>()
+    private var arcadeTitles: Map<String, String>? = null
+
+    /** Titres complets des jeux d'arcade, téléchargés une fois puis gardés sur l'appareil ; vide si le téléchargement échoue. */
+    private suspend fun arcadeNames(): Map<String, String> {
+        arcadeTitles?.let { return it }
+        val cache = File(cacheDir, "arcade_names.txt")
+        val text = if (cache.exists() && cache.length() > 0) cache.readText() else {
+            val r = http.get(ArcadeNames.URL, useToken = false)
+            if (r.code != 200) return emptyMap()
+            runCatching { cacheDir.mkdirs(); cache.writeText(r.body) }
+            r.body
+        }
+        return ArcadeNames.parse(text).also { if (it.isNotEmpty()) arcadeTitles = it }
+    }
 
     suspend fun index(system: String): Map<String, List<String>>? {
         memory[system]?.let { return it }
         val folder = LibrarySystems.thumbnails[system] ?: return null
-        if (system == "arcade") return null // noms courts de MAME : pas de rapprochement possible par le titre
         val cache = File(cacheDir, "$system.txt")
         val names = if (cache.exists() && cache.length() > 0) cache.readLines() else {
             val url = "https://api.github.com/repos/libretro-thumbnails/${folder.replace(' ', '_')}/git/trees/master?recursive=1"
@@ -117,7 +156,12 @@ class CoverRepository(private val http: Http, private val cacheDir: File) {
         val out = mutableMapOf<String, String>()
         for ((system, list) in games.groupBy { it.system }) {
             val idx = runCatching { index(system) }.getOrNull() ?: continue
-            for (g in list) CoverMatcher.match(g.baseName, idx)?.let { out[g.path] = it }
+            // Arcade : le fichier porte le nom court de MAME, on cherche la jaquette avec le titre complet.
+            val titles = if (system == "arcade") runCatching { arcadeNames() }.getOrDefault(emptyMap()) else emptyMap()
+            for (g in list) {
+                val name = titles[g.baseName.lowercase()]?.let(ArcadeNames::asThumbnailName) ?: g.baseName
+                CoverMatcher.match(name, idx)?.let { out[g.path] = it }
+            }
         }
         return out
     }
