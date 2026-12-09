@@ -520,14 +520,20 @@ private fun DiscView(url: String?, texture: String?, title: String, spin: Float,
 private fun SystemPills(systems: List<String>, current: String, onPick: (String) -> Unit) {
     val state = rememberLazyListState()
     LaunchedEffect(current) { systems.indexOf(current).takeIf { it >= 0 }?.let { state.animateScrollToItem((it - 1).coerceAtLeast(0)) } }
-    LazyRow(state = state, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        itemsIndexed(systems, key = { _, s -> s }) { _, s ->
-            val on = s == current
-            Text(
-                RomSystems.label(s).uppercase(), color = if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) tint(s).copy(alpha = 0.95f).compositeOver(Color.White) else Color.White.copy(alpha = 0.14f))
-                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPick(s) }.padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text("Touche une console pour changer", color = Color.White.copy(alpha = 0.55f), fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (state.canScrollBackward) Text("◀", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(start = 10.dp))
+            LazyRow(state = state, modifier = Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(systems, key = { _, s -> s }) { _, s ->
+                    val on = s == current
+                    Text(
+                        RomSystems.label(s).uppercase(), color = if (on) Color.Black else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                        modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) tint(s).copy(alpha = 0.95f).compositeOver(Color.White) else Color.White.copy(alpha = 0.18f))
+                            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPick(s) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+            }
+            if (state.canScrollForward) Text("▶", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(end = 10.dp))
         }
     }
-}
