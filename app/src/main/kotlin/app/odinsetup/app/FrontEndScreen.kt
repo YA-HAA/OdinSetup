@@ -537,3 +537,4 @@ private fun SystemPills(systems: List<String>, current: String, onPick: (String)
             if (state.canScrollForward) Text("▶", color = Color.White, fontSize = 18.sp, modifier = Modifier.padding(end = 10.dp))
         }
     }
+}
