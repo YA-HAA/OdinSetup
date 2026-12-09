@@ -140,7 +140,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
             }
         }
         inserting?.let { g ->
-            InsertAnimation(g, LibrarySystems.coverUrl(g, ui.covers[g.path])) { vm.launchGame(g); inserting = null }
+            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path])) { vm.launchGame(g); inserting = null }
         }
     }
 }
@@ -148,9 +148,10 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
 /** Fond : jaquettes qui flottent doucement derrière un voile ; sur l'étagère, capture du jeu choisi, floutée et en lent zoom. */
 @Composable
 private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, bySystem: Map<String, List<Game>>) {
-    val t = rememberInfiniteTransition(label = "fond")
-    val drift by t.animateFloat(0f, 1f, infiniteRepeatable(tween(40000, easing = LinearEasing), RepeatMode.Reverse), label = "derive")
-    val zoom by t.animateFloat(1.08f, 1.22f, infiniteRepeatable(tween(14000, easing = LinearEasing), RepeatMode.Reverse), label = "zoom")
+    val c1 by rememberClock(80000)
+    val c2 by rememberClock(28000)
+    val drift = 1f - abs(2f * c1 - 1f)
+    val zoom = 1.08f + 0.14f * (1f - abs(2f * c2 - 1f))
     val accent = tint(game?.system ?: system ?: "")
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.35f), Color.Black))))
     if (game != null) {
@@ -244,7 +245,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
         }
     }) {
         val half = with(density) { maxWidth.toPx() / 2f }
-        val pad = (maxWidth - 200.dp) / 2
+        val pad = (maxWidth - 250.dp) / 2
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             LazyRow(
                 state = state, modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
@@ -253,7 +254,8 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                 itemsIndexed(games, key = { _, g -> g.path }) { index, g ->
                     val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
                     val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
-                    Support(g, ui.covers[g.path], ui.coverUrls[g.path], ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })], ui.customAssets[g.system + "_disque"], dist, selected = index == centered, onTap = {
+                    val media = mediaFor(g, ui)
+                    Support(g, media, ui.covers[g.path], ui.coverUrls[g.path], ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })], ui.customAssets[g.system + "_disque"], dist, selected = index == centered, onTap = {
                         if (index == centered) onLaunch(g) else scope.launch { state.animateScrollToItem(index) }
                     }, onInsert = { onLaunch(g) }, onCoverError = vm::coverFailed)
                 }
@@ -281,19 +283,24 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
     }
 }
 
+/** Support dessiné pour ce jeu : un jeu Switch compilé en natif (Peanuts) est un jeu PC, donc un boîtier ; sinon selon la console. */
+private fun mediaFor(g: Game, ui: AppUi): String {
+    if (g.system == "switch") { val b = ui.peanutsBadges[g.path]; if (b is app.odinsetup.library.PeanutsBadge.Native || b is app.odinsetup.library.PeanutsBadge.NeedsUpdate) return "box" }
+    return LibrarySystems.media(g.system)
+}
+
 /** Un support physique : cartouche, boîtier ou boîtier + disque qui tourne. */
 @Composable
 private fun Support(
-    game: Game, cover: String?, coverUrl: String?, texture: String?, discTexture: String?, dist: Float, selected: Boolean,
+    game: Game, media: String, cover: String?, coverUrl: String?, texture: String?, discTexture: String?, dist: Float, selected: Boolean,
     onTap: () -> Unit, onInsert: () -> Unit, onCoverError: (String) -> Unit,
 ) {
     val density = LocalDensity.current
     val tiltX = remember { Animatable(0f) }; val tiltY = remember { Animatable(0f) }; val insert = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val near = 1f - abs(dist).coerceIn(0f, 1f)
-    val media = LibrarySystems.media(game.system)
-    val w = if (media == "cart") 170.dp else 190.dp
-    val h = if (media == "cart") 200.dp else 260.dp
+    val w = 190.dp
+    val h = 260.dp
     val url = coverUrl ?: LibrarySystems.coverUrl(game, cover)
     val ctx = LocalContext.current
     var halo by remember(url) { mutableStateOf(tint(game.system)) }
@@ -305,9 +312,10 @@ private fun Support(
         }
     }
     val haloAlpha by androidx.compose.animation.core.animateFloatAsState(if (selected) 0.6f else 0f, tween(400), label = "halo")
-    val spin by rememberInfiniteTransition(label = "disque").animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "tour")
+    val spinClock by rememberClock(2600)
+    val spin = spinClock * 360f
     Box(
-        Modifier.width(w + 70.dp).height(h + 60.dp)
+        Modifier.width(250.dp).height(320.dp)
             .graphicsLayer {
                 cameraDistance = 16f * density.density
                 val sc = 0.7f + 0.4f * near; scaleX = sc; scaleY = sc; alpha = 0.5f + 0.5f * near
@@ -322,7 +330,7 @@ private fun Support(
                     },
                     onDragEnd = {
                         scope.launch {
-                            if (insert.value > 140f) { insert.animateTo(420f, tween(180)); onInsert(); insert.snapTo(0f) }
+                            if (insert.value > 140f) { kotlinx.coroutines.withContext(FixedMotion) { insert.animateTo(420f, tween(180)) }; onInsert(); insert.snapTo(0f) }
                             launch { tiltX.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }; launch { tiltY.animateTo(0f, spring(Spring.DampingRatioMediumBouncy)) }; launch { insert.animateTo(0f, spring(Spring.DampingRatioLowBouncy)) }
                         }
                     },
@@ -338,28 +346,17 @@ private fun Support(
             url, discTexture, game.title, if (selected) spin else 0f,
             Modifier.size(h - 20.dp).align(Alignment.Center).shadow((3f + 17f * near).dp, androidx.compose.foundation.shape.CircleShape, clip = false),
         )
-        if (media != "disc") Box(
+        if (media == "cart") CartridgeView(
+            game.system, game.title, url, texture, cartSpec(game.system).width.dp, tiltY.value, near,
+            Modifier.align(Alignment.Center), onCoverError,
+        )
+        if (media == "box") Box(
             Modifier.width(w).height(h).align(Alignment.Center)
-                .shadow((3f + 17f * near).dp, if (media == "cart") RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 22.dp, bottomEnd = 22.dp) else RoundedCornerShape(6.dp), clip = false)
-                .clip(if (media == "cart") RoundedCornerShape(topStart = 10.dp, topEnd = 10.dp, bottomStart = 22.dp, bottomEnd = 22.dp) else RoundedCornerShape(6.dp))
-                .background(if (media == "cart") Brush.verticalGradient(listOf(plastic(game.system), plastic(game.system).copy(red = plastic(game.system).red * 0.55f, green = plastic(game.system).green * 0.55f, blue = plastic(game.system).blue * 0.55f))) else Brush.horizontalGradient(listOf(Color(0xFF14171C), Color(0xFF242932)))),
+                .shadow((3f + 17f * near).dp, RoundedCornerShape(6.dp), clip = false)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Brush.horizontalGradient(listOf(Color(0xFF14171C), Color(0xFF242932)))),
         ) {
-            if (media == "cart") {
-                // Moulage : rainures sur les côtés, coin coupé, contacts dorés en bas.
-                Canvas(Modifier.fillMaxSize()) {
-                    val g = Color.Black.copy(alpha = 0.28f); val hl = Color.White.copy(alpha = 0.16f)
-                    for (i in 0 until 4) { val y = size.height * (0.52f + i * 0.07f); drawRect(g, Offset(0f, y), Size(size.width * 0.07f, 3f)); drawRect(g, Offset(size.width * 0.93f, y), Size(size.width * 0.07f, 3f)); drawRect(hl, Offset(0f, y + 3f), Size(size.width * 0.07f, 1.5f)) }
-                    drawRect(g, Offset(size.width * 0.88f, 0f), Size(size.width * 0.12f, size.height * 0.05f))
-                    for (i in 0 until 12) drawRect(Color(0xFFC9A227).copy(alpha = 0.85f), Offset(size.width * (0.2f + i * 0.05f), size.height * 0.94f), Size(size.width * 0.03f, size.height * 0.06f))
-                }
-                // Cartouche : étiquette avec la jaquette, encoche en haut, rainures sur les côtés.
-                Box(Modifier.align(Alignment.TopCenter).padding(top = 10.dp).width(w - 28.dp).height(h - 70.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF1E2228))) {
-                    Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 13.sp, maxLines = 4)
-                    url?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
-                }
-                texture?.let { AsyncImage(java.io.File(it), null, modifier = Modifier.fillMaxSize().alpha(0.9f), imageLoader = svgLoader(), contentScale = ContentScale.FillBounds) }
-                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp).width(w - 60.dp).height(36.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2F36)))
-            } else {
+            if (true) {
                 Box(Modifier.fillMaxSize()) {
                     Text(game.title, Modifier.align(Alignment.Center).padding(12.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp, maxLines = 5)
                     url?.let { AsyncImage(it, game.title, Modifier.fillMaxSize().padding(start = 12.dp), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
@@ -439,11 +436,10 @@ private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
 
 /** Animation d'insertion : le support descend (ou glisse) dans la console dessinée, un éclair marque le contact, puis le jeu se lance. */
 @Composable
-private fun InsertAnimation(game: Game, url: String?, onDone: () -> Unit) {
+private fun InsertAnimation(game: Game, media: String, url: String?, onDone: () -> Unit) {
     val p = remember { Animatable(0f) }
     val density = LocalDensity.current
-    LaunchedEffect(Unit) { p.animateTo(1f, tween(950, easing = FastOutSlowInEasing)); onDone() }
-    val media = LibrarySystems.media(game.system)
+    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(1300, easing = FastOutSlowInEasing)) }; onDone() }
     val body = bodyOf(game.system)
     Box(Modifier.fillMaxSize().background(Color(0xF2000000)).pointerInput(Unit) { detectDragGestures { c, _ -> c.consume() } }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
         ConsoleArt(game.system, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.06f * p.value; scaleX = sc; scaleY = sc })
@@ -456,7 +452,7 @@ private fun InsertAnimation(game: Game, url: String?, onDone: () -> Unit) {
                 val sc = 0.9f - 0.3f * p.value; scaleX = sc; scaleY = sc; alpha = 1f - fade
             },
         ) {
-            if (media == "disc") DiscView(url, null, game.title, p.value * 540f, Modifier.size(120.dp)) else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
+            if (media == "disc") DiscView(url, null, game.title, p.value * 540f, Modifier.size(120.dp)) else if (media == "cart") CartridgeView(game.system, game.title, url, null, (cartSpec(game.system).width * 0.7f).dp, 0f, 0.5f) else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
                 Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
                 url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
@@ -469,7 +465,7 @@ private fun InsertAnimation(game: Game, url: String?, onDone: () -> Unit) {
 
 
 /** Couleur du plastique de la cartouche, selon la console. */
-private fun plastic(system: String): Color = when (system) {
+internal fun plastic(system: String): Color = when (system) {
     "gb" -> Color(0xFFA9A9A1); "gbc" -> Color(0xFF7E57C2); "gba" -> Color(0xFF6C63B8); "nes" -> Color(0xFF9A9A9A); "snes" -> Color(0xFFB0B0B0)
     "n64" -> Color(0xFF6B6B6B); "nds", "n3ds" -> Color(0xFF34363B); "switch" -> Color(0xFF3F4046); "megadrive", "mastersystem", "gamegear" -> Color(0xFF26282C)
     "pcengine" -> Color(0xFFD7D2C4); "arcade" -> Color(0xFF8D6E3F); else -> Color(0xFF8E9AA6)
@@ -489,7 +485,7 @@ private fun DrawScope.drawDisc(spin: Float) {
 
 /** Chargeur d'images qui sait lire les .svg (assets perso). */
 @Composable
-private fun svgLoader(): coil.ImageLoader {
+internal fun svgLoader(): coil.ImageLoader {
     val ctx = LocalContext.current
     return remember { coil.ImageLoader.Builder(ctx).components { add(coil.decode.SvgDecoder.Factory()) }.build() }
 }
@@ -523,7 +519,7 @@ private fun DiscView(url: String?, texture: String?, title: String, spin: Float,
 @Composable
 private fun SystemPills(systems: List<String>, current: String, onPick: (String) -> Unit) {
     val state = rememberLazyListState()
-    LaunchedEffect(current) { systems.indexOf(current).takeIf { it >= 0 }?.let { state.animateScrollToItem(it) } }
+    LaunchedEffect(current) { systems.indexOf(current).takeIf { it >= 0 }?.let { state.animateScrollToItem((it - 1).coerceAtLeast(0)) } }
     LazyRow(state = state, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(systems, key = { _, s -> s }) { _, s ->
             val on = s == current
