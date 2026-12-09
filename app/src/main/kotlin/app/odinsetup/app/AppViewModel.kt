@@ -87,6 +87,7 @@ data class AppUi(
     val confirm: ConfirmButton = ConfirmButton.SOUTH,
     val shader: ShaderChoice = ShaderChoice.NONE,
     val menuTheme: MenuTheme = MenuTheme.OZONE,
+    val glassStyle: Boolean = false,
     val retroUpscale: RetroUpscale = RetroUpscale.FHD,
     val integerScale: Boolean = false,
     val widescreen3d: Boolean = true,
@@ -241,7 +242,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(
         AppUi(
             info = DeviceInfo.fromBuild(app), controlMode = prefs.controlMode, aspect = prefs.aspect, confirm = prefs.confirm,
-            shader = prefs.shader, menuTheme = prefs.menuTheme, manualProfileId = prefs.manualProfileId,
+            shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
         ),
@@ -452,6 +453,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val others = s.emulators.filter { it.group == group }.map { it.id }.toSet()
         s.copy(selectedEmus = (s.selectedEmus - others) + listOfNotNull(id))
     }
+    fun setGlassStyle(v: Boolean) { prefs.glassStyle = v; _ui.update { it.copy(glassStyle = v) } }
     fun setMenuTheme(v: MenuTheme) { prefs.menuTheme = v; _ui.update { it.copy(menuTheme = v) } }
     fun setDryRun(v: Boolean) = _ui.update { it.copy(dryRun = v) }
     fun setAllowDebloat(v: Boolean) { prefs.allowDebloat = v; _ui.update { it.copy(allowDebloat = v) } }
@@ -1107,15 +1109,30 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val out = File(getApplication<Application>().filesDir, "custom_assets").apply { deleteRecursively(); mkdirs() }
         val names = runCatching { shizuku.exec("ls -1 ${app.odinsetup.booster.Cmd.quote(dir)} 2>/dev/null").output.lines().map { it.trim() } }.getOrDefault(emptyList())
         val result = linkedMapOf<String, String>()
-        for (n in names.take(80)) {
+        // Les .webp animés passent en dernier : ils remplacent un logo fixe de la même console.
+        for (n in names.sortedBy { if (it.substringAfterLast('.', "").lowercase() == "webp") 1 else 0 }.take(120)) {
             val ext = n.substringAfterLast('.', "").lowercase()
-            if (ext !in setOf("svg", "png", "jpg", "jpeg", "webp") || !Regex("[A-Za-z0-9 _.()-]+").matches(n)) continue
+            if (ext !in setOf("svg", "png", "jpg", "jpeg", "webp") || !Regex("[A-Za-z0-9 _.()%+-]+").matches(n)) continue
             val path = "$dir/$n"
             val size = shizuku.exec("stat -c %s ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim().toLongOrNull() ?: continue
             if (size > 5_000_000) continue
             val b64 = shizuku.exec("base64 -w0 ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim()
             val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: continue
-            val f = File(out, n.lowercase().replace(' ', '_')); runCatching { f.writeBytes(bytes) }.onSuccess { result[n.substringBeforeLast('.').lowercase().replace(' ', '_')] = f.absolutePath }
+            val base = n.substringBeforeLast('.').lowercase()
+            // Pack « Icons webP » : « gb 24fps_12 frames… » → « gb » ; alias de console (ps1 → psx, 3ds → n3ds…).
+            val key0 = base.substringBefore(" 24fps").replace(' ', '_')
+            val key = packAliases[key0] ?: key0
+            val f = File(out, "${key}.$ext"); runCatching { f.writeBytes(bytes) }.onSuccess { result[key] = f.absolutePath }
+        }
+        // Overlays de supports (pack « retro-media-overlay », CC BY-NC-SA, à copier soi-même dans OdinSetup/Assets/overlays) : un par console, chargés à la demande.
+        val ovDir = "$dir/overlays"
+        val ovNames = runCatching { shizuku.exec("ls -1 ${app.odinsetup.booster.Cmd.quote(ovDir)} 2>/dev/null").output.lines().map { it.trim() }.toSet() }.getOrDefault(emptySet())
+        for ((system, ov) in OverlayTable.all) {
+            if (ov.file !in ovNames) continue
+            val path = "$ovDir/${ov.file}"
+            val b64 = shizuku.exec("base64 -w0 ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim()
+            val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: continue
+            val f = File(out, "overlay_${system}.png"); runCatching { f.writeBytes(bytes) }.onSuccess { result["overlay:$system"] = f.absolutePath }
         }
         return result
     }
