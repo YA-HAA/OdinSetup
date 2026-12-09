@@ -40,6 +40,19 @@ private fun SwitchRow(label: String, note: String?, value: Boolean, onChange: (B
     }
 }
 
+/** Une ligne de choix exclusifs : le choix actif est plein, les autres sont contourés. */
+@Composable
+private fun ChoiceRow(label: String, options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyMedium)
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            for ((key, text) in options) {
+                if (key == selected) Button({ onPick(key) }) { Text(text) } else OutlinedButton({ onPick(key) }) { Text(text) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Field(label: String, initial: String, onSave: (String) -> Unit) {
     var v by remember { mutableStateOf(initial) }
@@ -101,6 +114,15 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 OutlinedTextField(packUrl, { packUrl = it }, Modifier.fillMaxWidth(), label = { Text("Lien du pack (.zip GitHub)") }, singleLine = true)
                 OutlinedButton({ vm.downloadIconPack(packUrl) }, enabled = !ui.iconPackBusy && packUrl.isNotBlank()) { Text(if (ui.iconPackBusy) "En cours…" else "Télécharger les logos de consoles") }
                 ui.iconPackMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Ma Bibliothèque", style = MaterialTheme.typography.titleMedium)
+                ChoiceRow("Style des supports", listOf("supports" to "Supports", "glass" to "Verre"), if (ui.glassStyle) "glass" else "supports") { vm.setGlassStyle(it == "glass") }
+                ChoiceRow("Vue de l'étagère", listOf("carousel" to "Carrousel", "grid" to "Grille", "list" to "Liste"), ui.frontView, vm::setFrontView)
+                ChoiceRow("Fond flottant", listOf("none" to "Aucun", "buttons" to "Boutons", "logo" to "Logo", "mix" to "Mélange"), ui.frontBg, vm::setFrontBg)
+                Text("Boutons : ronds, croix, triangles et carrés de la manette de la console. Logo : le logo de la console (OdinSetup/Assets), très pâle. Sans logo, la console n'a que les boutons.", style = MaterialTheme.typography.bodySmall)
             }
         }
         item { DiagnosticCard(vm, ui) }
