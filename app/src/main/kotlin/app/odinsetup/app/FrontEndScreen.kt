@@ -439,26 +439,30 @@ private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
 private fun InsertAnimation(game: Game, media: String, url: String?, onDone: () -> Unit) {
     val p = remember { Animatable(0f) }
     val density = LocalDensity.current
-    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(1300, easing = FastOutSlowInEasing)) }; onDone() }
-    val body = bodyOf(game.system)
+    val isDisc = media == "disc"
+    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(if (isDisc) 2600 else 1700, easing = FastOutSlowInEasing)) }; onDone() }
     Box(Modifier.fillMaxSize().background(Color(0xF2000000)).pointerInput(Unit) { detectDragGestures { c, _ -> c.consume() } }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
-        ConsoleArt(game.system, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.06f * p.value; scaleX = sc; scaleY = sc })
-        val fromDp = if (body == Body.DISC_BOX) 220.dp else 260.dp
-        val from = with(density) { fromDp.toPx() }
-        val fade = ((p.value - 0.78f) / 0.22f).coerceIn(0f, 1f)
+        // Le support est dessiné AVANT la console : il descend derrière le dessus de la console, donc il y entre vraiment.
+        val from = with(density) { 230.dp.toPx() }
         Box(
             Modifier.graphicsLayer {
-                if (body == Body.DISC_BOX) translationX = from * (1f - p.value) else translationY = -from * (1f - p.value) - 20f * p.value
-                val sc = 0.9f - 0.3f * p.value; scaleX = sc; scaleY = sc; alpha = 1f - fade
+                cameraDistance = 14f * density.density
+                translationY = -from * (1f - p.value)
+                // Le disque s'incline à plat en entrant dans la fente, la cartouche reste droite.
+                rotationX = if (isDisc) 62f * p.value else 0f
+                val sc = 1f - 0.12f * p.value; scaleX = sc; scaleY = sc
             },
         ) {
-            if (media == "disc") DiscView(url, null, game.title, p.value * 540f, Modifier.size(120.dp)) else if (media == "cart") CartridgeView(game.system, game.title, url, null, (cartSpec(game.system).width * 0.7f).dp, 0f, 0.5f) else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
+            if (isDisc) DiscView(url, null, game.title, p.value * 150f, Modifier.size(130.dp))
+            else if (media == "cart") CartridgeView(game.system, game.title, url, null, (cartSpec(game.system).width * 0.7f).dp, 0f, 0.5f)
+            else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
                 Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
                 url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
         }
+        ConsoleArt(game.system, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.04f * p.value; scaleX = sc; scaleY = sc })
         // Éclair au contact.
-        Box(Modifier.fillMaxSize().alpha(if (p.value > 0.78f) (1f - abs(p.value - 0.86f) / 0.14f).coerceIn(0f, 0.55f) else 0f).background(tint(game.system)))
+        Box(Modifier.fillMaxSize().alpha(if (p.value > 0.85f) (1f - abs(p.value - 0.92f) / 0.08f).coerceIn(0f, 0.5f) else 0f).background(tint(game.system)))
         Text("Insertion…", Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp), color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
     }
 }
