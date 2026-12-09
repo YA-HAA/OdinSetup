@@ -75,7 +75,7 @@ internal fun FloatingBackground(system: String, mode: String, logo: String?, acc
             val a = sin(PI * x).toFloat().coerceIn(0f, 1f)
             AsyncImage(
                 java.io.File(logo), null,
-                Modifier.size(220.dp).graphicsLayer { translationX = x * (w.toPx() + 440.dp.toPx()) - 330.dp.toPx(); translationY = y * h.toPx() - 110.dp.toPx(); alpha = 0.10f * a },
+                modifier = Modifier.size(220.dp).graphicsLayer { translationX = x * (w.toPx() + 440.dp.toPx()) - 330.dp.toPx(); translationY = y * h.toPx() - 110.dp.toPx(); alpha = 0.10f * a },
                 imageLoader = svgLoader(), contentScale = ContentScale.Fit,
             )
         }

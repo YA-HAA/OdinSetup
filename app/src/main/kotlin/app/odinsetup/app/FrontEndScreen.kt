@@ -142,7 +142,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                     Text(ui.libraryMsg ?: if (ui.libraryBusy) "Recherche des jeux…" else "Aucun jeu trouvé.", color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
                 }
             } else Crossfade(system, Modifier.fillMaxSize(), animationSpec = tween(300), label = "vue") { sys ->
-                if (sys == null) ConsoleRibbon(systems, bySystem, ui.customAssets) { system = it; selectedGame = null }
+                if (sys == null) ConsoleRibbon(systems, bySystem, ui.customAssets) { vm.noteFrontEnd("ouvre la console $it"); system = it; selectedGame = null }
                 else Column(Modifier.fillMaxSize()) {
                     SystemPills(systems, sys) { system = it; selectedGame = null }
                     Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }, onLaunch = { inserting = it }) { selectedGame = it }
@@ -250,7 +250,7 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
         when (e.key) {
             Key.DirectionRight -> { scope.launch { state.animateScrollToItem((centered + 1).coerceAtMost(games.lastIndex)) }; true }
             Key.DirectionLeft -> { scope.launch { state.animateScrollToItem((centered - 1).coerceAtLeast(0)) }; true }
-            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { games.getOrNull(centered)?.let { onLaunch(it) }; true }
+            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { games.getOrNull(centered)?.let { vm.noteFrontEnd("lance ${it.system} · bouton A"); onLaunch(it) }; true }
             else -> false
         }
     }) {
@@ -265,8 +265,8 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
                     val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
                     val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
                     SupportFor(g, ui, vm, dist, selected = index == centered, onTap = {
-                        if (index == centered) onLaunch(g) else scope.launch { state.animateScrollToItem(index) }
-                    }, onInsert = { onLaunch(g) })
+                        if (index == centered) { vm.noteFrontEnd("lance ${g.system} · toucher"); onLaunch(g) } else scope.launch { state.animateScrollToItem(index) }
+                    }, onInsert = { vm.noteFrontEnd("lance ${g.system} · glissement (support ${LibrarySystems.media(g.system)})"); onLaunch(g) })
                 }
             }
             val g = games.getOrNull(centered)

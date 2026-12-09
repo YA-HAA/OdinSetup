@@ -89,7 +89,7 @@ internal fun OverlayView(
 internal fun ScanView(file: String, disc: Boolean, width: Dp, spin: Float, modifier: Modifier = Modifier) {
     AsyncImage(
         java.io.File(file), null,
-        modifier.size(width).graphicsLayer { rotationZ = if (disc) spin else 0f },
+        modifier = modifier.size(width).graphicsLayer { rotationZ = if (disc) spin else 0f },
         imageLoader = svgLoader(), contentScale = ContentScale.Fit,
     )
 }

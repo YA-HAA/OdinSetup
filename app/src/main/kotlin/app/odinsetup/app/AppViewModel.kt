@@ -1446,6 +1446,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Petit journal du mode console (consoles ouvertes, gestes de lancement) : pas de noms de jeux, repris par le diagnostic. */
+    fun noteFrontEnd(line: String) {
+        runCatching {
+            val f = File(getApplication<Application>().filesDir, "frontend.log")
+            val old = if (f.exists()) f.readLines().takeLast(40) else emptyList()
+            f.writeText((old + "${java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.FRANCE).format(java.util.Date())} $line").joinToString("\n"))
+        }
+    }
+
     fun coverFailed(error: String) { coverErrors++; lastCoverError = error.take(160) }
 
     /** Ouvre le jeu dans son émulateur ; si le lancement direct échoue, ouvre au moins l'émulateur. */
@@ -1751,6 +1760,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                     val upd = shizuku.exec("cat /data/local/tmp/odinsetup-update.log 2>/dev/null").output.trim()
                     if (upd.isNotEmpty()) { appendLine("--- Dernière mise à jour de l'appli ---"); appendLine(upd.take(2000)) }
+                    appendLine("--- Mode console (front-end 2.5D) ---")
+                    appendLine("Mode : " + (if (prefs.frontEnd) "console" else "liste"))
+                    val parSysteme = s.library.groupBy { it.system }
+                    appendLine("Consoles affichées : ${parSysteme.size} · jeux : ${s.library.size}")
+                    parSysteme.entries.sortedBy { it.key }.forEach { (k, v) ->
+                        appendLine("  $k : ${v.size} jeu(x), support ${app.odinsetup.library.LibrarySystems.media(k)}, jaquettes ${v.count { g -> s.covers[g.path] != null || s.coverUrls[g.path] != null }}/${v.size}")
+                    }
+                    val fe = File(ctx.filesDir, "frontend.log")
+                    if (fe.exists()) { appendLine("Dernières actions :"); appendLine(runCatching { fe.readText().takeLast(1500) }.getOrDefault("")) }
                     val launch = File(ctx.filesDir, "last_launch.log")
                     if (launch.exists()) {
                         appendLine("--- Dernier lancement depuis Ma Bibliothèque ---")
