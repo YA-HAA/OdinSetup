@@ -255,7 +255,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                     val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
                     val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
                     val media = mediaFor(g, ui)
-                    Support(g, media, ui.covers[g.path], ui.coverUrls[g.path], ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })], ui.customAssets[g.system + "_disque"], dist, selected = index == centered, onTap = {
+                    Support(g, media, ui.glassStyle, ui.customAssets["overlay:${g.system}"], ui.covers[g.path], ui.coverUrls[g.path], ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })], ui.customAssets[g.system + "_disque"], dist, selected = index == centered, onTap = {
                         if (index == centered) onLaunch(g) else scope.launch { state.animateScrollToItem(index) }
                     }, onInsert = { onLaunch(g) }, onCoverError = vm::coverFailed)
                 }
@@ -275,6 +275,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                     app.odinsetup.library.PeanutsBadge.Emulator -> Text("🔵 Émulateur (Eden / Sudachi)", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                     null -> {}
                 }
+                TextButton({ vm.setGlassStyle(!ui.glassStyle) }) { Text(if (ui.glassStyle) "Style : verre (toucher pour les supports)" else "Style : supports (toucher pour le verre)", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
                 if (ui.romChecks.isNotEmpty()) TextButton({ vm.openRomReport(true) }, enabled = !ui.libraryBusy) { Text("Analyser les ROMs", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
                 if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
                 if (ui.covers.isNotEmpty()) TextButton(onRename, enabled = !ui.libraryBusy) { Text("Renommer d'après les jaquettes", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
@@ -292,7 +293,7 @@ private fun mediaFor(g: Game, ui: AppUi): String {
 /** Un support physique : cartouche, boîtier ou boîtier + disque qui tourne. */
 @Composable
 private fun Support(
-    game: Game, media: String, cover: String?, coverUrl: String?, texture: String?, discTexture: String?, dist: Float, selected: Boolean,
+    game: Game, media: String, glass: Boolean, overlayFile: String?, cover: String?, coverUrl: String?, texture: String?, discTexture: String?, dist: Float, selected: Boolean,
     onTap: () -> Unit, onInsert: () -> Unit, onCoverError: (String) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -314,6 +315,10 @@ private fun Support(
     val haloAlpha by androidx.compose.animation.core.animateFloatAsState(if (selected) 0.6f else 0f, tween(400), label = "halo")
     val spinClock by rememberClock(2600)
     val spin = spinClock * 360f
+    val shineClock by rememberClock(4200)
+    val ov = overlayFile?.let { OverlayTable.all[game.system] }
+    // Mode d'affichage : verre (si choisi), overlay (si le pack est installé), sinon support dessiné selon la console.
+    val mode = when { glass -> if (media == "disc" || ov?.disc == true) "gbubble" else "gtile"; ov != null -> "overlay"; else -> media }
     Box(
         Modifier.width(250.dp).height(320.dp)
             .graphicsLayer {
@@ -342,15 +347,20 @@ private fun Support(
     ) {
         // Halo lumineux aux couleurs de la jaquette sélectionnée.
         if (haloAlpha > 0f) Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(halo.copy(alpha = haloAlpha), Color.Transparent))))
-        if (media == "disc") DiscView(
+        if (mode == "gbubble") GlassBubble(url, game.title, 230.dp, near, if (selected) shineClock else 0.5f, Modifier.align(Alignment.Center), onCoverError)
+        if (mode == "gtile") GlassTile(url, game.title, 210.dp, tiltY.value, near, if (selected) shineClock else 0.5f, Modifier.align(Alignment.Center), onCoverError)
+        if (mode == "overlay" && ov != null && overlayFile != null) OverlayView(
+            ov, overlayFile, url, game.title, if (ov.disc) 240.dp else (if (ov.ratio > 1f) 170.dp else 220.dp), if (selected) spin else 0f, tiltY.value, near, Modifier.align(Alignment.Center), onCoverError,
+        )
+        if (mode == "disc") DiscView(
             url, discTexture, game.title, if (selected) spin else 0f,
             Modifier.size(h - 20.dp).align(Alignment.Center).shadow((3f + 17f * near).dp, androidx.compose.foundation.shape.CircleShape, clip = false),
         )
-        if (media == "cart") CartridgeView(
+        if (mode == "cart") CartridgeView(
             game.system, game.title, url, texture, cartSpec(game.system).width.dp, tiltY.value, near,
             Modifier.align(Alignment.Center), onCoverError,
         )
-        if (media == "box") Box(
+        if (mode == "box") Box(
             Modifier.width(w).height(h).align(Alignment.Center)
                 .shadow((3f + 17f * near).dp, RoundedCornerShape(6.dp), clip = false)
                 .clip(RoundedCornerShape(6.dp))
@@ -491,7 +501,7 @@ private fun DrawScope.drawDisc(spin: Float) {
 @Composable
 internal fun svgLoader(): coil.ImageLoader {
     val ctx = LocalContext.current
-    return remember { coil.ImageLoader.Builder(ctx).components { add(coil.decode.SvgDecoder.Factory()) }.build() }
+    return remember { coil.ImageLoader.Builder(ctx).components { add(coil.decode.SvgDecoder.Factory()); add(coil.decode.ImageDecoderDecoder.Factory()) }.build() }
 }
 
 

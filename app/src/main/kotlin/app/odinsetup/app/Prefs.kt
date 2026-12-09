@@ -46,6 +46,10 @@ class Prefs(context: Context) {
         }
     }
 
+    /** Style de « Ma Bibliothèque » : supports réels (cartouches/disques) ou verre. */
+    var glassStyle: Boolean
+        get() = p.getBoolean("front_glass", false)
+        set(v) { p.edit().putBoolean("front_glass", v).apply() }
     var menuTheme: MenuTheme
         get() = enum("menu_theme", if (isPhone) MenuTheme.GLUI else MenuTheme.OZONE)
         set(v) { p.edit().putString("menu_theme", v.name).apply() }
