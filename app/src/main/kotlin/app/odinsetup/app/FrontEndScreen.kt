@@ -524,7 +524,7 @@ private fun DiscView(url: String?, texture: String?, title: String, spin: Float,
 private fun SystemPills(systems: List<String>, current: String, onPick: (String) -> Unit) {
     val state = rememberLazyListState()
     LaunchedEffect(current) { systems.indexOf(current).takeIf { it >= 0 }?.let { state.animateScrollToItem(it) } }
-    LazyRow(state = state, Modifier.fillMaxWidth().padding(vertical = 4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyRow(state = state, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         itemsIndexed(systems, key = { _, s -> s }) { _, s ->
             val on = s == current
             Text(
