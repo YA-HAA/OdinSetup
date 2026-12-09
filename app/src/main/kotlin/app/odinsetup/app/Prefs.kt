@@ -50,6 +50,14 @@ class Prefs(context: Context) {
     var glassStyle: Boolean
         get() = p.getBoolean("front_glass", false)
         set(v) { p.edit().putBoolean("front_glass", v).apply() }
+    /** Vue de l'étagère : « carousel », « grid » ou « list ». */
+    var frontView: String
+        get() = p.getString("front_view", "carousel") ?: "carousel"
+        set(v) { p.edit().putString("front_view", v).apply() }
+    /** Fond d'ambiance : « none », « buttons », « logo » ou « mix ». */
+    var frontBg: String
+        get() = p.getString("front_bg", "mix") ?: "mix"
+        set(v) { p.edit().putString("front_bg", v).apply() }
     var menuTheme: MenuTheme
         get() = enum("menu_theme", if (isPhone) MenuTheme.GLUI else MenuTheme.OZONE)
         set(v) { p.edit().putString("menu_theme", v.name).apply() }

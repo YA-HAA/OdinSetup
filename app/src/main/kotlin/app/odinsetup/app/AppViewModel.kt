@@ -88,6 +88,8 @@ data class AppUi(
     val shader: ShaderChoice = ShaderChoice.NONE,
     val menuTheme: MenuTheme = MenuTheme.OZONE,
     val glassStyle: Boolean = false,
+    val frontView: String = "carousel",
+    val frontBg: String = "mix",
     val retroUpscale: RetroUpscale = RetroUpscale.FHD,
     val integerScale: Boolean = false,
     val widescreen3d: Boolean = true,
@@ -242,7 +244,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val _ui = MutableStateFlow(
         AppUi(
             info = DeviceInfo.fromBuild(app), controlMode = prefs.controlMode, aspect = prefs.aspect, confirm = prefs.confirm,
-            shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, manualProfileId = prefs.manualProfileId,
+            shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, frontView = prefs.frontView, frontBg = prefs.frontBg, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
         ),
@@ -453,6 +455,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val others = s.emulators.filter { it.group == group }.map { it.id }.toSet()
         s.copy(selectedEmus = (s.selectedEmus - others) + listOfNotNull(id))
     }
+    fun setFrontView(v: String) { prefs.frontView = v; _ui.update { it.copy(frontView = v) } }
+    fun setFrontBg(v: String) { prefs.frontBg = v; _ui.update { it.copy(frontBg = v) } }
     fun setGlassStyle(v: Boolean) { prefs.glassStyle = v; _ui.update { it.copy(glassStyle = v) } }
     fun setMenuTheme(v: MenuTheme) { prefs.menuTheme = v; _ui.update { it.copy(menuTheme = v) } }
     fun setDryRun(v: Boolean) = _ui.update { it.copy(dryRun = v) }

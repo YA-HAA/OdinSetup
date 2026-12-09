@@ -30,6 +30,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -114,10 +118,16 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
 
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
         .onPreviewKeyEvent { e ->
-            if (e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && system != null) { system = null; true } else false
+            if (e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && system != null) { system = null; true }
+            else if (e.type == KeyEventType.KeyDown && system != null && systems.size > 1 && (e.key == Key.ButtonL1 || e.key == Key.ButtonL2 || e.key == Key.ButtonR1 || e.key == Key.ButtonR2)) {
+                // L1/L2 : console précédente ; R1/R2 : console suivante.
+                val i = systems.indexOf(system).coerceAtLeast(0); val n = systems.size
+                system = systems[if (e.key == Key.ButtonL1 || e.key == Key.ButtonL2) (i - 1 + n) % n else (i + 1) % n]; selectedGame = null; true
+            } else false
         }) {
         RomReportDialogs(ui, vm)
         Backdrop(ui, vm, system, selectedGame, bySystem)
+        system?.let { FloatingBackground(it, ui.frontBg, ui.customAssets[it], tint(it)) }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (system != null) TextButton({ system = null }) { Text("◀ Consoles", color = Color.White) }
@@ -223,7 +233,7 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
 /** Étagère : supports posés côte à côte, le support centré est mis en avant, incliné par le doigt, et s'« insère » en glissant vers le bas. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel, onRename: () -> Unit, onLaunch: (Game) -> Unit, onSelect: (Game?) -> Unit) {
+private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRename: () -> Unit, onLaunch: (Game) -> Unit, onSelect: (Game?) -> Unit) {
     val state = rememberLazyListState()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -254,10 +264,9 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                 itemsIndexed(games, key = { _, g -> g.path }) { index, g ->
                     val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
                     val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
-                    val media = mediaFor(g, ui)
-                    Support(g, media, ui.glassStyle, ui.customAssets["overlay:${g.system}"], ui.covers[g.path], ui.coverUrls[g.path], ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })], ui.customAssets[g.system + "_disque"], dist, selected = index == centered, onTap = {
+                    SupportFor(g, ui, vm, dist, selected = index == centered, onTap = {
                         if (index == centered) onLaunch(g) else scope.launch { state.animateScrollToItem(index) }
-                    }, onInsert = { onLaunch(g) }, onCoverError = vm::coverFailed)
+                    }, onInsert = { onLaunch(g) })
                 }
             }
             val g = games.getOrNull(centered)
@@ -275,11 +284,121 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
                     app.odinsetup.library.PeanutsBadge.Emulator -> Text("🔵 Émulateur (Eden / Sudachi)", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                     null -> {}
                 }
-                TextButton({ vm.setGlassStyle(!ui.glassStyle) }) { Text(if (ui.glassStyle) "Style : verre (toucher pour les supports)" else "Style : supports (toucher pour le verre)", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
                 if (ui.romChecks.isNotEmpty()) TextButton({ vm.openRomReport(true) }, enabled = !ui.libraryBusy) { Text("Analyser les ROMs", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
                 if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
                 if (ui.covers.isNotEmpty()) TextButton(onRename, enabled = !ui.libraryBusy) { Text("Renommer d'après les jaquettes", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
             }
+        }
+    }
+}
+
+/** Étagère : choisit la vue (carrousel, grille ou liste) et ajoute la barre d'actions en bas. */
+@Composable
+private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel, onRename: () -> Unit, onLaunch: (Game) -> Unit, onSelect: (Game?) -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            when (ui.frontView) {
+                "grid" -> { LaunchedEffect(system) { onSelect(null) }; GridShelf(games, ui, vm, onLaunch) }
+                "list" -> ListShelf(games, ui, vm, onLaunch, onSelect)
+                else -> CarouselShelf(games, ui, vm, onRename, onLaunch, onSelect)
+            }
+        }
+        ShelfBar(games, ui, vm, onLaunch)
+    }
+}
+
+/** Barre du bas : jeu au hasard, changement de vue et de style, rappel des boutons L2/R2. */
+@Composable
+private fun ShelfBar(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: (Game) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ games.randomOrNull()?.let(onLaunch) }) { Text("🎲 Aléatoire", color = Color.White, fontSize = 13.sp) }
+            TextButton({ vm.setFrontView(when (ui.frontView) { "carousel" -> "grid"; "grid" -> "list"; else -> "carousel" }) }) {
+                Text("Vue : " + when (ui.frontView) { "grid" -> "Grille"; "list" -> "Liste"; else -> "Carrousel" }, color = Color.White, fontSize = 13.sp)
+            }
+            TextButton({ vm.setGlassStyle(!ui.glassStyle) }) { Text("Style : " + if (ui.glassStyle) "Verre" else "Supports", color = Color.White, fontSize = 13.sp) }
+        }
+        Text("L2 / R2 : changer de console · B : retour", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
+    }
+}
+
+/** Arguments communs d'un support dessiné pour un jeu (textures perso, overlay, style). */
+@Composable
+private fun SupportFor(g: Game, ui: AppUi, vm: AppViewModel, dist: Float, selected: Boolean, onTap: () -> Unit, onInsert: () -> Unit) {
+    Support(
+        g, mediaFor(g, ui), ui.glassStyle, ui.customAssets["overlay:${g.system}"], ui.covers[g.path], ui.coverUrls[g.path],
+        ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })],
+        ui.customAssets[g.system + "_disque"], dist, selected, onTap, onInsert, vm::coverFailed,
+    )
+}
+
+/** Petit support (vue grille) : même rendu que l'étagère, en réduit et sans animation. */
+@Composable
+private fun MiniSupport(g: Game, ui: AppUi, vm: AppViewModel, onTap: () -> Unit) {
+    val media = mediaFor(g, ui)
+    val overlayFile = ui.customAssets["overlay:${g.system}"]
+    val ov = overlayFile?.let { OverlayTable.all[g.system] }
+    val url = ui.coverUrls[g.path] ?: LibrarySystems.coverUrl(g, ui.covers[g.path])
+    Column(
+        Modifier.padding(4.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
+            when {
+                ui.glassStyle -> if (media == "disc" || ov?.disc == true) GlassBubble(url, g.title, 104.dp, 0.5f, 0.5f, Modifier, vm::coverFailed) else GlassTile(url, g.title, 100.dp, 0f, 0.5f, 0.5f, Modifier, vm::coverFailed)
+                ov != null && overlayFile != null -> OverlayView(ov, overlayFile, url, g.title, if (ov.disc) 104.dp else if (ov.ratio > 1f) 78.dp else 104.dp, 0f, 0f, 0.5f, Modifier, vm::coverFailed)
+                media == "disc" -> DiscView(url, null, g.title, 0f, Modifier.size(104.dp))
+                media == "cart" -> CartridgeView(g.system, g.title, url, null, (cartSpec(g.system).width * 0.5f).dp, 0f, 0.5f, Modifier, vm::coverFailed)
+                else -> Box(Modifier.width(80.dp).height(104.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF242932))) {
+                    url?.let { AsyncImage(it, g.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> vm.coverFailed(e.result.throwable.toString()) }) }
+                }
+            }
+        }
+        Text(g.title, color = Color.White, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp).width(112.dp))
+    }
+}
+
+/** Vue grille : tous les jeux de la console d'un coup ; toucher un jeu l'insère et le lance. */
+@Composable
+private fun GridShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: (Game) -> Unit) {
+    LazyVerticalGrid(GridCells.Adaptive(120.dp), Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp)) {
+        gridItems(games, key = { it.path }) { g -> MiniSupport(g, ui, vm) { onLaunch(g) } }
+    }
+}
+
+/** Vue liste : titres à gauche, support du jeu sélectionné en grand à droite (comme RetroHrai!). */
+@Composable
+private fun ListShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: (Game) -> Unit, onSelect: (Game?) -> Unit) {
+    var sel by remember(games) { mutableStateOf(0) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val g = games.getOrNull(sel)
+    LaunchedEffect(sel, games) { onSelect(games.getOrNull(sel)) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    Row(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (e.key) {
+            Key.DirectionDown -> { sel = (sel + 1).coerceAtMost(games.lastIndex); scope.launch { listState.animateScrollToItem((sel - 2).coerceAtLeast(0)) }; true }
+            Key.DirectionUp -> { sel = (sel - 1).coerceAtLeast(0); scope.launch { listState.animateScrollToItem((sel - 2).coerceAtLeast(0)) }; true }
+            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { g?.let(onLaunch); true }
+            else -> false
+        }
+    }) {
+        LazyColumn(Modifier.weight(0.5f).fillMaxSize(), state = listState, contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp, horizontal = 8.dp)) {
+            itemsIndexed(games, key = { _, x -> x.path }) { i, x ->
+                val on = i == sel
+                Text(
+                    x.title, color = if (on) Color.Black else Color.White, fontSize = 15.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(10.dp))
+                        .background(if (on) Color(0xFFE9B97B) else Color.Transparent)
+                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { if (on) onLaunch(x) else sel = i }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                )
+            }
+        }
+        Box(Modifier.weight(0.5f).fillMaxSize(), contentAlignment = Alignment.Center) {
+            if (g != null) SupportFor(g, ui, vm, 0f, true, onTap = { onLaunch(g) }, onInsert = { onLaunch(g) })
         }
     }
 }
