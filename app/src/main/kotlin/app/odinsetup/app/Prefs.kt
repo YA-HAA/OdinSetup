@@ -58,6 +58,10 @@ class Prefs(context: Context) {
     var frontBg: String
         get() = p.getString("front_bg", "mix") ?: "mix"
         set(v) { p.edit().putString("front_bg", v).apply() }
+    /** Dossier (relatif au stockage) des images de supports scannées (Skraper, ES-DE…). */
+    var supportsDir: String
+        get() = p.getString("supports_dir", "OdinSetup/Supports") ?: "OdinSetup/Supports"
+        set(v) { p.edit().putString("supports_dir", v).apply() }
     var menuTheme: MenuTheme
         get() = enum("menu_theme", if (isPhone) MenuTheme.GLUI else MenuTheme.OZONE)
         set(v) { p.edit().putString("menu_theme", v.name).apply() }

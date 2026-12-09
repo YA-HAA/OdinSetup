@@ -83,3 +83,13 @@ internal fun OverlayView(
         }
     }
 }
+
+/** Image de support scannée (Skraper / ScreenScraper « support-2D ») : le vrai disque ou la vraie cartouche, avec sa jaquette imprimée. Un disque tourne avec [spin]. */
+@Composable
+internal fun ScanView(file: String, disc: Boolean, width: Dp, spin: Float, modifier: Modifier = Modifier) {
+    AsyncImage(
+        java.io.File(file), null,
+        modifier.size(width).graphicsLayer { rotationZ = if (disc) spin else 0f },
+        imageLoader = svgLoader(), contentScale = ContentScale.Fit,
+    )
+}

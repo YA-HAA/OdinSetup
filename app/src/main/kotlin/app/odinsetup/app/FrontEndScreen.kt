@@ -242,7 +242,7 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
         val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
         info.visibleItemsInfo.minByOrNull { abs((it.offset + it.size / 2f) - mid) }?.index ?: 0
     } }
-    LaunchedEffect(centered, games) { onSelect(games.getOrNull(centered)) }
+    LaunchedEffect(centered, games) { onSelect(games.getOrNull(centered)); vm.loadSupports(games.subList((centered - 3).coerceAtLeast(0), (centered + 4).coerceAtMost(games.size))) }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     BoxWithConstraints(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
@@ -326,7 +326,7 @@ private fun ShelfBar(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: (
 @Composable
 private fun SupportFor(g: Game, ui: AppUi, vm: AppViewModel, dist: Float, selected: Boolean, onTap: () -> Unit, onInsert: () -> Unit) {
     Support(
-        g, mediaFor(g, ui), ui.glassStyle, ui.customAssets["overlay:${g.system}"], ui.covers[g.path], ui.coverUrls[g.path],
+        g, mediaFor(g, ui), ui.glassStyle, ui.supportImages[g.path], ui.customAssets["overlay:${g.system}"], ui.covers[g.path], ui.coverUrls[g.path],
         ui.customAssets[g.system + (when (LibrarySystems.media(g.system)) { "disc" -> "_boitier"; "box" -> "_boitier"; else -> "_cartouche" })],
         ui.customAssets[g.system + "_disque"], dist, selected, onTap, onInsert, vm::coverFailed,
     )
@@ -338,6 +338,8 @@ private fun MiniSupport(g: Game, ui: AppUi, vm: AppViewModel, onTap: () -> Unit)
     val media = mediaFor(g, ui)
     val overlayFile = ui.customAssets["overlay:${g.system}"]
     val ov = overlayFile?.let { OverlayTable.all[g.system] }
+    val scan = ui.supportImages[g.path]
+    LaunchedEffect(g.path) { vm.loadSupports(listOf(g)) }
     val url = ui.coverUrls[g.path] ?: LibrarySystems.coverUrl(g, ui.covers[g.path])
     Column(
         Modifier.padding(4.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap),
@@ -346,6 +348,7 @@ private fun MiniSupport(g: Game, ui: AppUi, vm: AppViewModel, onTap: () -> Unit)
         Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
             when {
                 ui.glassStyle -> if (media == "disc" || ov?.disc == true) GlassBubble(url, g.title, 104.dp, 0.5f, 0.5f, Modifier, vm::coverFailed) else GlassTile(url, g.title, 100.dp, 0f, 0.5f, 0.5f, Modifier, vm::coverFailed)
+                scan != null -> ScanView(scan, media == "disc" || ov?.disc == true, 104.dp, 0f, Modifier)
                 ov != null && overlayFile != null -> OverlayView(ov, overlayFile, url, g.title, if (ov.disc) 104.dp else if (ov.ratio > 1f) 78.dp else 104.dp, 0f, 0f, 0.5f, Modifier, vm::coverFailed)
                 media == "disc" -> DiscView(url, null, g.title, 0f, Modifier.size(104.dp))
                 media == "cart" -> CartridgeView(g.system, g.title, url, null, (cartSpec(g.system).width * 0.5f).dp, 0f, 0.5f, Modifier, vm::coverFailed)
@@ -373,7 +376,7 @@ private fun ListShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: 
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val g = games.getOrNull(sel)
-    LaunchedEffect(sel, games) { onSelect(games.getOrNull(sel)) }
+    LaunchedEffect(sel, games) { onSelect(games.getOrNull(sel)); games.getOrNull(sel)?.let { vm.loadSupports(listOf(it)) } }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     Row(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
@@ -412,7 +415,7 @@ private fun mediaFor(g: Game, ui: AppUi): String {
 /** Un support physique : cartouche, boîtier ou boîtier + disque qui tourne. */
 @Composable
 private fun Support(
-    game: Game, media: String, glass: Boolean, overlayFile: String?, cover: String?, coverUrl: String?, texture: String?, discTexture: String?, dist: Float, selected: Boolean,
+    game: Game, media: String, glass: Boolean, scanFile: String?, overlayFile: String?, cover: String?, coverUrl: String?, texture: String?, discTexture: String?, dist: Float, selected: Boolean,
     onTap: () -> Unit, onInsert: () -> Unit, onCoverError: (String) -> Unit,
 ) {
     val density = LocalDensity.current
@@ -437,7 +440,7 @@ private fun Support(
     val shineClock by rememberClock(4200)
     val ov = overlayFile?.let { OverlayTable.all[game.system] }
     // Mode d'affichage : verre (si choisi), overlay (si le pack est installé), sinon support dessiné selon la console.
-    val mode = when { glass -> if (media == "disc" || ov?.disc == true) "gbubble" else "gtile"; ov != null -> "overlay"; else -> media }
+    val mode = when { glass -> if (media == "disc" || ov?.disc == true) "gbubble" else "gtile"; scanFile != null -> "scan"; ov != null -> "overlay"; else -> media }
     Box(
         Modifier.width(250.dp).height(320.dp)
             .graphicsLayer {
@@ -468,6 +471,7 @@ private fun Support(
         if (haloAlpha > 0f) Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(halo.copy(alpha = haloAlpha), Color.Transparent))))
         if (mode == "gbubble") GlassBubble(url, game.title, 230.dp, near, if (selected) shineClock else 0.5f, Modifier.align(Alignment.Center), onCoverError)
         if (mode == "gtile") GlassTile(url, game.title, 210.dp, tiltY.value, near, if (selected) shineClock else 0.5f, Modifier.align(Alignment.Center), onCoverError)
+        if (mode == "scan" && scanFile != null) ScanView(scanFile, media == "disc" || ov?.disc == true, 240.dp, if (selected) spin else 0f, Modifier.align(Alignment.Center))
         if (mode == "overlay" && ov != null && overlayFile != null) OverlayView(
             ov, overlayFile, url, game.title, if (ov.disc) 240.dp else (if (ov.ratio > 1f) 170.dp else 220.dp), if (selected) spin else 0f, tiltY.value, near, Modifier.align(Alignment.Center), onCoverError,
         )
