@@ -104,7 +104,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
     fun fileFor(g: Game): File? = dir.listFiles()?.firstOrNull { it.nameWithoutExtension == key(g) }
     private fun misses(): MutableSet<String> = if (missFile.exists()) missFile.readLines().toMutableSet() else mutableSetOf()
 
-    data class Report(val downloaded: Int, val notFound: Int, val stopped: String?, val done: Int, val total: Int)
+    data class Report(val downloaded: Int, val notFound: Int, val stopped: String?, val done: Int, val total: Int, val missBySystem: Map<String, Int> = emptyMap())
 
     /**
      * Passe les jeux en revue (un seul appel à la fois, avec une pause : ScreenScraper limite les débits).
@@ -113,24 +113,33 @@ class SupportDownloader(private val http: Http, private val dir: File) {
     suspend fun run(
         login: ScreenScraperLogin, games: List<Game>, have: (Game) -> Boolean,
         onProgress: (Int, Int) -> Unit, onFile: (Game, File) -> Unit,
+        altName: (Game) -> String? = { null },
     ): Report {
         dir.mkdirs()
         val missing = misses()
         val todo = games.filter { ScreenScraper.systemIds.containsKey(it.system) && !have(it) && key(it) !in missing && fileFor(it) == null }
         var ok = 0; var nf = 0; var stop: String? = null; var n = 0
+        val missBySystem = sortedMapOf<String, Int>()
         for (g in todo) {
             onProgress(n, todo.size)
             val sys = ScreenScraper.systemIds.getValue(g.system)
-            val r = runCatching { http.get(ScreenScraper.requestUrl(login, sys, g.fileName), useToken = false) }
+            suspend fun ask(name: String) = runCatching { http.get(ScreenScraper.requestUrl(login, sys, name), useToken = false) }
                 .map { ScreenScraper.interpret(it.code, it.body, g.fileName) }
                 .getOrElse { SupportResult.Stop("pas de connexion à ScreenScraper") }
+            var r = ask(g.fileName)
+            // Nom de fichier inconnu (version française, nom perso…) : second essai avec le nom officiel reconnu pour la jaquette.
+            val alt = altName(g)?.takeIf { it.isNotBlank() && !it.equals(g.baseName, ignoreCase = true) }
+            if (r is SupportResult.NotFound && alt != null) {
+                kotlinx.coroutines.delay(1200)
+                r = ask(alt + "." + g.fileName.substringAfterLast('.', "zip"))
+            }
             when (r) {
                 is SupportResult.Stop -> { stop = r.reason; break }
-                is SupportResult.NotFound -> { missing.add(key(g)); nf++ }
+                is SupportResult.NotFound -> { missing.add(key(g)); nf++; missBySystem.merge(g.system, 1, Int::plus) }
                 is SupportResult.Image -> {
                     val url = ScreenScraper.mediaUrl(r.url, login)
                     val bytes = url?.let { runCatching { http.getBytes(it) }.getOrNull() }
-                    if (bytes == null || bytes.isEmpty()) { nf++ }
+                    if (bytes == null || bytes.isEmpty()) { nf++; missBySystem.merge(g.system, 1, Int::plus) }
                     else {
                         val f = File(dir, "${key(g)}.${r.extension.filter { it.isLetterOrDigit() }.ifBlank { "png" }}")
                         f.writeBytes(bytes); ok++; onFile(g, f)
@@ -142,7 +151,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         }
         runCatching { missFile.writeText(missing.joinToString("\n")) }
         onProgress(n, todo.size)
-        return Report(ok, nf, stop, n, todo.size)
+        return Report(ok, nf, stop, n, todo.size, missBySystem)
     }
 
     fun forgetMisses() { runCatching { missFile.delete() } }
