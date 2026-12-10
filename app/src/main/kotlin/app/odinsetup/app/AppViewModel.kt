@@ -93,6 +93,8 @@ data class AppUi(
     val supportsDir: String = "OdinSetup/Supports",
     val supportImages: Map<String, String> = emptyMap(),
     val supportsMsg: String? = null,
+    val ssBusy: Boolean = false,
+    val ssMsg: String? = null,
     val frontBg: String = "mix",
     val retroUpscale: RetroUpscale = RetroUpscale.FHD,
     val integerScale: Boolean = false,
@@ -1383,6 +1385,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val supportLock = kotlinx.coroutines.sync.Mutex()
     private val supportMissing = HashSet<String>()
 
+    val ssDevId get() = prefs.ssDevId
+    val ssDevPass get() = prefs.ssDevPass
+    val ssUser get() = prefs.ssUser
+    val ssPass get() = prefs.ssPass
+    fun setSsDevId(v: String) { prefs.ssDevId = v }
+    fun setSsDevPass(v: String) { prefs.ssDevPass = v }
+    fun setSsUser(v: String) { prefs.ssUser = v }
+    fun setSsPass(v: String) { prefs.ssPass = v }
+    private val supportDl by lazy { app.odinsetup.library.SupportDownloader(http, File(getApplication<Application>().filesDir, "supports_ss")) }
+
+    /** Télécharge les images de supports (vrais disques/cartouches) de ScreenScraper pour les jeux qui n'en ont pas, puis les affiche. */
+    fun downloadSupports(retryMissing: Boolean = false) {
+        if (_ui.value.ssBusy) return
+        val login = app.odinsetup.library.ScreenScraperLogin(prefs.ssDevId, prefs.ssDevPass, prefs.ssUser, prefs.ssPass)
+        if (!login.ready) { _ui.update { it.copy(ssMsg = "Renseigne d'abord l'identifiant et le mot de passe développeur ScreenScraper.") }; return }
+        viewModelScope.launch {
+            _ui.update { it.copy(ssBusy = true, ssMsg = "Recherche des supports…") }
+            if (retryMissing) supportDl.forgetMisses()
+            val games = _ui.value.library
+            val report = supportDl.run(login, games, have = { it.path in _ui.value.supportImages },
+                onProgress = { n, t -> _ui.update { s -> s.copy(ssMsg = "Téléchargement des supports : $n / $t") } },
+                onFile = { g, f -> _ui.update { s -> s.copy(supportImages = s.supportImages + (g.path to f.absolutePath)) } })
+            val msg = buildString {
+                append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
+                report.stopped?.let { append(" Arrêt : $it (${report.done}/${report.total} traités).") }
+            }
+            _ui.update { it.copy(ssBusy = false, ssMsg = msg) }
+            noteFrontEnd("supports ScreenScraper : $msg")
+        }
+    }
+
     fun setSupportsDir(v: String) { prefs.supportsDir = v; _ui.update { it.copy(supportsDir = v) } }
 
     /** Index « nom de ROM → images de supports » : seuls les dossiers dont un segment parle de support / physicalmedia / cartouche / disque comptent (pas les jaquettes ni les captures). */
@@ -1425,6 +1458,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = File(getApplication<Application>().filesDir, "supports").apply { mkdirs() }
                 for (g in games) {
                     if (g.path in _ui.value.supportImages || g.path in supportMissing) continue
+                    supportDl.fileFor(g)?.let { f -> _ui.update { it.copy(supportImages = it.supportImages + (g.path to f.absolutePath)) }; continue }
                     val stem = g.path.substringAfterLast('/').substringBeforeLast('.').lowercase()
                     val cands = idx[stem].orEmpty()
                     val folder = g.dir.substringAfterLast('/').lowercase()

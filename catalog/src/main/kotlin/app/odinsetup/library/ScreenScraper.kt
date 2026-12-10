@@ -1,0 +1,149 @@
+package app.odinsetup.library
+
+import app.odinsetup.catalog.Http
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.io.File
+import java.net.URLEncoder
+
+/** Identifiants ScreenScraper : ceux de développeur (demandés une fois sur le forum de ScreenScraper) et, en option, le compte de l'utilisateur (plus de quota). */
+data class ScreenScraperLogin(val devId: String, val devPassword: String, val user: String = "", val password: String = "") {
+    val ready: Boolean get() = devId.isNotBlank() && devPassword.isNotBlank()
+}
+
+/** Résultat d'une demande : une image, « pas de support pour ce jeu », ou une raison de s'arrêter (quota, API fermée, identifiants refusés). */
+sealed class SupportResult {
+    data class Image(val url: String, val extension: String) : SupportResult()
+    object NotFound : SupportResult()
+    data class Stop(val reason: String) : SupportResult()
+}
+
+/** Images « support-2D » (vrai disque ou vraie cartouche scannée) de ScreenScraper, téléchargées une fois puis lues hors ligne. */
+object ScreenScraper {
+    private const val API = "https://api.screenscraper.fr/api2/jeuInfos.php"
+    const val SOFTNAME = "OdinSetup"
+
+    /** Numéros de systèmes ScreenScraper ; une console absente de cette liste est ignorée. */
+    val systemIds: Map<String, Int> = mapOf(
+        "megadrive" to 1, "mastersystem" to 2, "nes" to 3, "snes" to 4, "gb" to 9, "gbc" to 10, "gba" to 12,
+        "gc" to 13, "n64" to 14, "nds" to 15, "wii" to 16, "n3ds" to 17, "wiiu" to 18, "gamegear" to 21,
+        "saturn" to 22, "dreamcast" to 23, "pcengine" to 31, "psx" to 57, "ps2" to 58, "psp" to 61,
+        "arcade" to 75, "switch" to 225,
+    )
+
+    /** Ordre de préférence des régions : celle du fichier d'abord, puis France, Europe, Monde, USA, Japon. */
+    private val regionOrder = listOf("fr", "eu", "wor", "us", "ss", "jp")
+    private val tagRegions = mapOf(
+        "france" to "fr", "europe" to "eu", "world" to "wor", "usa" to "us", "japan" to "jp",
+        "fr" to "fr", "eu" to "eu", "us" to "us", "jp" to "jp",
+    )
+
+    fun requestUrl(login: ScreenScraperLogin, systemId: Int, romName: String): String {
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        val sb = StringBuilder(API)
+        sb.append("?devid=").append(enc(login.devId)).append("&devpassword=").append(enc(login.devPassword))
+        sb.append("&softname=").append(SOFTNAME).append("&output=json")
+        if (login.user.isNotBlank() && login.password.isNotBlank())
+            sb.append("&ssid=").append(enc(login.user)).append("&sspassword=").append(enc(login.password))
+        sb.append("&systemeid=").append(systemId).append("&romtype=rom&romnom=").append(enc(romName))
+        return sb.toString()
+    }
+
+    /** Choisit le meilleur « support-2D » d'une réponse jeuInfos (JSON), ou null s'il n'y en a pas. */
+    fun pickSupport(json: String, fileName: String): SupportResult.Image? {
+        val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
+        val medias = runCatching { root["response"]!!.jsonObject["jeu"]!!.jsonObject["medias"]!!.jsonArray }.getOrNull() ?: return null
+        val wanted = CoverMatcher.tagsOf(fileName).mapNotNull { tagRegions[it] }
+        val order = wanted + regionOrder.filter { it !in wanted }
+        var best: SupportResult.Image? = null; var bestRank = Int.MAX_VALUE
+        for (m in medias) {
+            val o = m as? JsonObject ?: continue
+            if (o["type"]?.jsonPrimitive?.content != "support-2D") continue
+            val url = o["url"]?.jsonPrimitive?.content ?: continue
+            val region = o["region"]?.jsonPrimitive?.content ?: "ss"
+            val rank = order.indexOf(region).let { if (it < 0) order.size else it }
+            if (rank < bestRank) { bestRank = rank; best = SupportResult.Image(url, (o["format"]?.jsonPrimitive?.content ?: "png").lowercase()) }
+        }
+        return best
+    }
+
+    /** Interprète le code HTTP et le corps d'une réponse : quota dépassé, API fermée, identifiants refusés, jeu inconnu. */
+    fun interpret(code: Int, body: String, fileName: String): SupportResult = when {
+        code == 200 -> pickSupport(body, fileName) ?: SupportResult.NotFound
+        code == 404 -> SupportResult.NotFound
+        code == 401 -> SupportResult.Stop("API fermée par ScreenScraper pour le moment (réessaie plus tard)")
+        code == 403 -> SupportResult.Stop("identifiants développeur refusés par ScreenScraper")
+        code == 429 || code == 430 || code == 431 -> SupportResult.Stop("quota ScreenScraper atteint pour aujourd'hui (reprise demain, ou ajoute ton compte ScreenScraper)")
+        code in 500..599 -> SupportResult.Stop("ScreenScraper est surchargé (code $code) ; réessaie plus tard")
+        else -> SupportResult.NotFound
+    }
+
+    /** Ajoute les identifiants à l'URL d'une image si elle n'en porte pas, et refuse tout hôte qui n'est pas ScreenScraper. */
+    fun mediaUrl(url: String, login: ScreenScraperLogin): String? {
+        val full = if (url.startsWith("http://")) "https://" + url.removePrefix("http://") else url
+        val host = runCatching { java.net.URI(full).host.orEmpty().lowercase() }.getOrDefault("")
+        if (host != "screenscraper.fr" && !host.endsWith(".screenscraper.fr")) return null
+        if ("devid=" in full) return full
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        val extra = buildString {
+            append("&devid=").append(enc(login.devId)).append("&devpassword=").append(enc(login.devPassword)).append("&softname=").append(SOFTNAME)
+            if (login.user.isNotBlank() && login.password.isNotBlank()) append("&ssid=").append(enc(login.user)).append("&sspassword=").append(enc(login.password))
+        }
+        return full + (if ('?' in full) "" else "?") + extra
+    }
+}
+
+/** Télécharge les supports de ScreenScraper dans [dir] (un fichier par jeu) ; les jeux sans support sont notés pour ne pas être redemandés. */
+class SupportDownloader(private val http: Http, private val dir: File) {
+    private val missFile = File(dir, "missing.txt")
+
+    private fun key(g: Game) = g.path.hashCode().toString(16)
+    fun fileFor(g: Game): File? = dir.listFiles()?.firstOrNull { it.nameWithoutExtension == key(g) }
+    private fun misses(): MutableSet<String> = if (missFile.exists()) missFile.readLines().toMutableSet() else mutableSetOf()
+
+    data class Report(val downloaded: Int, val notFound: Int, val stopped: String?, val done: Int, val total: Int)
+
+    /**
+     * Passe les jeux en revue (un seul appel à la fois, avec une pause : ScreenScraper limite les débits).
+     * [onProgress] reçoit (jeux traités, total) ; [onFile] reçoit chaque image dès qu'elle est enregistrée.
+     */
+    suspend fun run(
+        login: ScreenScraperLogin, games: List<Game>, have: (Game) -> Boolean,
+        onProgress: (Int, Int) -> Unit, onFile: (Game, File) -> Unit,
+    ): Report {
+        dir.mkdirs()
+        val missing = misses()
+        val todo = games.filter { ScreenScraper.systemIds.containsKey(it.system) && !have(it) && key(it) !in missing && fileFor(it) == null }
+        var ok = 0; var nf = 0; var stop: String? = null; var n = 0
+        for (g in todo) {
+            onProgress(n, todo.size)
+            val sys = ScreenScraper.systemIds.getValue(g.system)
+            val r = runCatching { http.get(ScreenScraper.requestUrl(login, sys, g.fileName), useToken = false) }
+                .map { ScreenScraper.interpret(it.code, it.body, g.fileName) }
+                .getOrElse { SupportResult.Stop("pas de connexion à ScreenScraper") }
+            when (r) {
+                is SupportResult.Stop -> { stop = r.reason; break }
+                is SupportResult.NotFound -> { missing.add(key(g)); nf++ }
+                is SupportResult.Image -> {
+                    val url = ScreenScraper.mediaUrl(r.url, login)
+                    val bytes = url?.let { runCatching { http.getBytes(it) }.getOrNull() }
+                    if (bytes == null || bytes.isEmpty()) { nf++ }
+                    else {
+                        val f = File(dir, "${key(g)}.${r.extension.filter { it.isLetterOrDigit() }.ifBlank { "png" }}")
+                        f.writeBytes(bytes); ok++; onFile(g, f)
+                    }
+                }
+            }
+            n++
+            kotlinx.coroutines.delay(1200)
+        }
+        runCatching { missFile.writeText(missing.joinToString("\n")) }
+        onProgress(n, todo.size)
+        return Report(ok, nf, stop, n, todo.size)
+    }
+
+    fun forgetMisses() { runCatching { missFile.delete() } }
+}

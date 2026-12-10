@@ -205,4 +205,28 @@ game (
         val idx = app.odinsetup.library.CoverMatcher.index(listOf("'99_ The Last War (bootleg)", "'99_ The Last War (Kyugo)"))
         assertEquals("'99_ The Last War (Kyugo)", app.odinsetup.library.CoverMatcher.match(app.odinsetup.library.ArcadeNames.asThumbnailName(title), idx))
     }
+
+    private val ssJson = """{"response":{"jeu":{"medias":[
+        {"type":"box-2D","region":"eu","url":"https://www.screenscraper.fr/image.php?media=box-2D","format":"png"},
+        {"type":"support-2D","region":"us","url":"https://www.screenscraper.fr/image.php?media=support-2D&region=us","format":"png"},
+        {"type":"support-2D","region":"eu","url":"https://www.screenscraper.fr/image.php?media=support-2D&region=eu","format":"png"},
+        {"type":"support-2D","region":"wor","url":"https://www.screenscraper.fr/image.php?media=support-2D&region=wor","format":"png"}]}}}"""
+
+    @Test fun screenScraperPicksRegionOfTheFile() {
+        val eu = app.odinsetup.library.ScreenScraper.pickSupport(ssJson, "Zelda (Europe).rvz")!!
+        assertTrue(eu.url.endsWith("region=eu"))
+        val us = app.odinsetup.library.ScreenScraper.pickSupport(ssJson, "Zelda (USA).rvz")!!
+        assertTrue(us.url.endsWith("region=us"))
+        val none = app.odinsetup.library.ScreenScraper.pickSupport("""{"response":{"jeu":{"medias":[]}}}""", "x.gba")
+        assertEquals(null, none)
+    }
+
+    @Test fun screenScraperCodesAndUrls() {
+        val login = app.odinsetup.library.ScreenScraperLogin("dev", "pw")
+        assertTrue(app.odinsetup.library.ScreenScraper.interpret(430, "", "x.gba") is app.odinsetup.library.SupportResult.Stop)
+        assertTrue(app.odinsetup.library.ScreenScraper.interpret(404, "", "x.gba") is app.odinsetup.library.SupportResult.NotFound)
+        assertEquals(null, app.odinsetup.library.ScreenScraper.mediaUrl("https://evil.example.com/a.png", login))
+        assertTrue(app.odinsetup.library.ScreenScraper.mediaUrl("https://www.screenscraper.fr/image.php?x=1", login)!!.contains("devid=dev"))
+        assertTrue(app.odinsetup.library.ScreenScraper.requestUrl(login, 13, "Zelda & Co.rvz").contains("romnom=Zelda+%26+Co.rvz"))
+    }
 }
