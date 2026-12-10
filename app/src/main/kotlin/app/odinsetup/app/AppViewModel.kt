@@ -94,6 +94,7 @@ data class AppUi(
     val frontView: String = "carousel",
     val supportsDir: String = "OdinSetup/Supports",
     val supportImages: Map<String, String> = emptyMap(),
+    val consolePhotos: Map<String, String> = emptyMap(),
     val supportsMsg: String? = null,
     val ssBusy: Boolean = false,
     val ssMsg: String? = null,
@@ -1350,7 +1351,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val games = runCatching { app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan() }.getOrNull() ?: return
         _ui.update { it.copy(library = games, canUndoRename = renamer.canUndo(), libraryMsg = msg) }
         // Supports déjà téléchargés : affichés tout de suite, même hors ligne et sans attendre le reste.
-        runCatching { supportDl.purgeInvalid(); val saved = supportDl.saved(games); _ui.update { it.copy(supportImages = it.supportImages + saved) } }
+        runCatching { supportDl.purgeInvalid(); val saved = supportDl.saved(games); _ui.update { it.copy(supportImages = it.supportImages + saved, consolePhotos = supportDl.consolePhotos()) } }
         loadCovers(games)
     }
 
@@ -1415,9 +1416,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 onProgress = { n, t -> _ui.update { s -> s.copy(ssMsg = "Téléchargement des supports : $n / $t") } },
                 onFile = { g, f -> _ui.update { s -> s.copy(supportImages = s.supportImages + (g.path to f.absolutePath)) } },
                 altName = { _ui.value.covers[it.path] }, hashOf = { hashes[it.path] })
+            // Photos des consoles (une fois par console), seulement si ScreenScraper n'a pas demandé d'arrêter.
+            val consoles = if (report.stopped == null) {
+                _ui.update { it.copy(ssMsg = "Téléchargement des photos de consoles…") }
+                runCatching { supportDl.downloadConsoles(login, games.map { it.system }.toSet()) }.getOrDefault("consoles : erreur")
+            } else null
+            _ui.update { it.copy(consolePhotos = supportDl.consolePhotos()) }
             val msg = buildString {
                 append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
                 if (report.missBySystem.isNotEmpty()) append(" Sans support par console : " + report.missBySystem.entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
+                consoles?.let { append(" Photos de $it.") }
                 if (bad > 0) append(" $bad fichier(s) invalide(s) supprimé(s) et redemandé(s).")
                 report.stopped?.let { append(" Arrêt : $it (${report.done}/${report.total} traités).") }
             }
@@ -1817,9 +1825,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     parSysteme.entries.sortedBy { it.key }.forEach { (k, v) ->
                         appendLine("  $k : ${v.size} jeu(x), support ${app.odinsetup.library.LibrarySystems.media(k)}, jaquettes ${v.count { g -> s.covers[g.path] != null || s.coverUrls[g.path] != null }}/${v.size}")
                     }
-                    val ssFiles = File(ctx.filesDir, "supports_ss").listFiles()?.filter { it.extension != "txt" }.orEmpty()
+                    val ssFiles = File(ctx.filesDir, "supports_ss").listFiles()?.filter { it.extension != "txt" && !it.name.startsWith("console_") }.orEmpty()
                     appendLine("Supports ScreenScraper : ${ssFiles.size} fichier(s) sur l'appareil (${ssFiles.sumOf { it.length() } / 1024} Ko, plus petit ${ssFiles.minOfOrNull { it.length() } ?: 0} octets), ${s.supportImages.size} affiché(s)")
                     parSysteme.entries.sortedBy { it.key }.forEach { (k, v) -> appendLine("  $k : supports affichés ${v.count { g -> s.supportImages[g.path] != null }}/${v.size}") }
+                    val ssCons = File(ctx.filesDir, "supports_ss/consoles.txt")
+                    if (ssCons.exists()) { appendLine("Photos de consoles (dernier téléchargement) :"); appendLine(runCatching { ssCons.readText().take(2500) }.getOrDefault("")) }
+                    appendLine("Photos de consoles affichées : ${s.consolePhotos.keys.sorted().joinToString(",").ifEmpty { "aucune" }}")
                     val ssTrace = File(ctx.filesDir, "supports_ss/trace.txt")
                     if (ssTrace.exists()) { appendLine("Jeux sans support au dernier passage (étapes, sans nom de jeu) :"); appendLine(runCatching { ssTrace.readText().take(3000) }.getOrDefault("")) }
                     val fe = File(ctx.filesDir, "frontend.log")

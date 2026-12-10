@@ -249,4 +249,14 @@ game (
         assertTrue(hit.url.endsWith("smo"))
         assertEquals(null, app.odinsetup.library.ScreenScraper.pickFromSearch(json, "Zelda Breath of the Wild", "z.nsp"))
     }
+
+    @Test fun screenScraperPicksConsolePhoto() {
+        val json = """{"response":{"systemes":[
+          {"id":9,"medias":[{"type":"wheel","region":"wor","url":"https://www.screenscraper.fr/s?wheel","format":"png"},{"type":"photo","region":"us","url":"https://www.screenscraper.fr/s?us","format":"png"},{"type":"photo","region":"eu","url":"https://www.screenscraper.fr/s?eu","format":"png"}]},
+          {"id":12,"medias":[{"type":"video","url":"https://www.screenscraper.fr/s?v","format":"mp4"}]}]}}"""
+        val picks = app.odinsetup.library.ScreenScraper.pickConsoleImages(json, setOf(9, 12))
+        assertTrue(picks[9]!!.first!!.url.endsWith("eu"))
+        assertEquals(null, picks[12]!!.first)
+        assertEquals(listOf("video"), picks[12]!!.second)
+    }
 }

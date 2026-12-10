@@ -142,7 +142,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                     Text(ui.libraryMsg ?: if (ui.libraryBusy) "Recherche des jeux…" else "Aucun jeu trouvé.", color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
                 }
             } else Crossfade(system, Modifier.fillMaxSize(), animationSpec = tween(300), label = "vue") { sys ->
-                if (sys == null) ConsoleRibbon(systems, bySystem, ui.customAssets) { vm.noteFrontEnd("ouvre la console $it"); system = it; selectedGame = null }
+                if (sys == null) ConsoleRibbon(systems, bySystem, ui.consolePhotos + ui.customAssets) { vm.noteFrontEnd("ouvre la console $it"); system = it; selectedGame = null }
                 else Column(Modifier.fillMaxSize()) {
                     SystemPills(systems, sys) { system = it; selectedGame = null }
                     Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }, onLaunch = { inserting = it }) { selectedGame = it }
@@ -150,7 +150,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
             }
         }
         inserting?.let { g ->
-            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path]) { vm.launchGame(g); inserting = null }
+            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system]) { vm.launchGame(g); inserting = null }
         }
     }
 }
@@ -569,7 +569,7 @@ private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
 
 /** Animation d'insertion : le support descend (ou glisse) dans la console dessinée, un éclair marque le contact, puis le jeu se lance. */
 @Composable
-private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, onDone: () -> Unit) {
+private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, consolePhoto: String?, onDone: () -> Unit) {
     val p = remember { Animatable(0f) }
     val density = LocalDensity.current
     val isDisc = media == "disc"
@@ -595,7 +595,9 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
                 url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             }
         }
-        ConsoleArt(game.system, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.04f * p.value; scaleX = sc; scaleY = sc })
+        // Vraie photo de la console si elle a été téléchargée ; sinon le dessin. Le support passe derrière elle.
+        if (consolePhoto != null) AsyncImage(java.io.File(consolePhoto), null, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.04f * p.value; scaleX = sc; scaleY = sc; translationY = 60f * density.density }, contentScale = ContentScale.Fit)
+        else ConsoleArt(game.system, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.04f * p.value; scaleX = sc; scaleY = sc })
         // Éclair au contact.
         Box(Modifier.fillMaxSize().alpha(if (p.value > 0.85f) (1f - abs(p.value - 0.92f) / 0.08f).coerceIn(0f, 0.5f) else 0f).background(tint(game.system)))
         Text("Insertion…", Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp), color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
