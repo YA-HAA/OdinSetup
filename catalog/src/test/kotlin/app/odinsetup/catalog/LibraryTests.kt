@@ -259,4 +259,13 @@ game (
         assertEquals(null, picks[12]!!.first)
         assertEquals(listOf("video"), picks[12]!!.second)
     }
+
+    @Test fun diagnosticHidesGameNames() {
+        val scrub = { x: String -> app.odinsetup.autosetup.DiagnosticUploader.scrubGameNames(x) }
+        assertEquals("-d 'content://x/tree/primary%3ARoms/document/primary%3ARoms%2Fgba%2Fjeu.gba'",
+            scrub("-d 'content://x/tree/primary%3ARoms/document/primary%3ARoms%2Fgba%2FPokemon%20-%20Rouge%20Feu%20(France).gba'"))
+        assertEquals("/storage/emulated/0/Roms/switch/jeu.nsp ok", scrub("/storage/emulated/0/Roms/switch/Mon Jeu [0100].nsp ok"))
+        assertEquals("switch .nsp : nom", scrub("switch .nsp : nom"))
+        assertEquals("libmain.so et config.ini", scrub("libmain.so et config.ini"))
+    }
 }

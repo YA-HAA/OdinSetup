@@ -40,6 +40,12 @@ class DiagnosticUploader(private val client: OkHttpClient, private val token: St
             return out
         }
 
+        private val romExt = "nsp|xci|nsz|xcz|gb|gbc|gba|nds|3ds|cia|n64|z64|v64|nes|sfc|smc|md|gen|smd|sms|gg|pce|iso|rvz|gcm|wbfs|wua|chd|cue|bin|gdi|cdi|m3u|pbp|cso|zip|7z|elf"
+        /** Le dépôt est public : remplace les noms de fichiers de jeux (chemins, URI content://) par « jeu.ext » avant l'envoi. */
+        fun scrubGameNames(s: String): String =
+            Regex("(?i)((?:/|%2F|:)\\s?)([^/\\n'\"%]|%(?!2F)[0-9A-F]{2})+?\\.($romExt)(?=$|[\\s'\")&?#,;])")
+                .replace(s) { m -> m.groupValues[1] + "jeu." + m.groupValues[3].lowercase() }
+
         private fun fence(s: String) = "```\n" + s.replace("```", "'''") + "\n```"
     }
 
@@ -54,7 +60,7 @@ class DiagnosticUploader(private val client: OkHttpClient, private val token: St
     suspend fun send(title: String, note: String, report: String): Result = withContext(Dispatchers.IO) {
         if (token.isBlank()) return@withContext Result.Failed("Aucun jeton GitHub : colle-le dans Réglages (droit « Issues : lecture et écriture » sur le dépôt).")
         try {
-            val parts = chunks(report)
+            val parts = chunks(scrubGameNames(report))
             val head = (if (note.isNotBlank()) "Note : ${note.trim()}\n\n" else "") + fence(parts.firstOrNull().orEmpty())
             val (code, body) = post("issues", buildJsonObject { put("title", title.take(200)); put("body", head) }.toString())
             when (code) {
