@@ -1817,9 +1817,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     parSysteme.entries.sortedBy { it.key }.forEach { (k, v) ->
                         appendLine("  $k : ${v.size} jeu(x), support ${app.odinsetup.library.LibrarySystems.media(k)}, jaquettes ${v.count { g -> s.covers[g.path] != null || s.coverUrls[g.path] != null }}/${v.size}")
                     }
-                    val ssFiles = File(ctx.filesDir, "supports_ss").listFiles()?.filter { it.name != "missing.txt" }.orEmpty()
+                    val ssFiles = File(ctx.filesDir, "supports_ss").listFiles()?.filter { it.extension != "txt" }.orEmpty()
                     appendLine("Supports ScreenScraper : ${ssFiles.size} fichier(s) sur l'appareil (${ssFiles.sumOf { it.length() } / 1024} Ko, plus petit ${ssFiles.minOfOrNull { it.length() } ?: 0} octets), ${s.supportImages.size} affiché(s)")
                     parSysteme.entries.sortedBy { it.key }.forEach { (k, v) -> appendLine("  $k : supports affichés ${v.count { g -> s.supportImages[g.path] != null }}/${v.size}") }
+                    val ssTrace = File(ctx.filesDir, "supports_ss/trace.txt")
+                    if (ssTrace.exists()) { appendLine("Jeux sans support au dernier passage (étapes, sans nom de jeu) :"); appendLine(runCatching { ssTrace.readText().take(3000) }.getOrDefault("")) }
                     val fe = File(ctx.filesDir, "frontend.log")
                     if (fe.exists()) { appendLine("Dernières actions :"); appendLine(runCatching { fe.readText().takeLast(1500) }.getOrDefault("")) }
                     val launch = File(ctx.filesDir, "last_launch.log")
