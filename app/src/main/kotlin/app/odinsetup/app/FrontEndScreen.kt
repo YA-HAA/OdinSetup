@@ -150,7 +150,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
             }
         }
         inserting?.let { g ->
-            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path])) { vm.launchGame(g); inserting = null }
+            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path]) { vm.launchGame(g); inserting = null }
         }
     }
 }
@@ -569,7 +569,7 @@ private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
 
 /** Animation d'insertion : le support descend (ou glisse) dans la console dessinée, un éclair marque le contact, puis le jeu se lance. */
 @Composable
-private fun InsertAnimation(game: Game, media: String, url: String?, onDone: () -> Unit) {
+private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, onDone: () -> Unit) {
     val p = remember { Animatable(0f) }
     val density = LocalDensity.current
     val isDisc = media == "disc"
@@ -586,7 +586,9 @@ private fun InsertAnimation(game: Game, media: String, url: String?, onDone: () 
                 val sc = 1f - 0.12f * p.value; scaleX = sc; scaleY = sc
             },
         ) {
-            if (isDisc) DiscView(url, null, game.title, p.value * 150f, Modifier.size(130.dp))
+            // Vrai support scanné s'il existe : le même que sur l'étagère, pas le dessin.
+            if (scanFile != null) ScanView(scanFile, isDisc, if (isDisc) 150.dp else 140.dp, p.value * 150f)
+            else if (isDisc) DiscView(url, null, game.title, p.value * 150f, Modifier.size(130.dp))
             else if (media == "cart") CartridgeView(game.system, game.title, url, null, (cartSpec(game.system).width * 0.7f).dp, 0f, 0.5f)
             else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
                 Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
