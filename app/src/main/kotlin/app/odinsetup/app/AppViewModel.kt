@@ -1349,6 +1349,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val msg = _ui.value.libraryMsg
         val games = runCatching { app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan() }.getOrNull() ?: return
         _ui.update { it.copy(library = games, canUndoRename = renamer.canUndo(), libraryMsg = msg) }
+        // Supports déjà téléchargés : affichés tout de suite, même hors ligne et sans attendre le reste.
+        runCatching { supportDl.purgeInvalid(); val saved = supportDl.saved(games); _ui.update { it.copy(supportImages = it.supportImages + saved) } }
         loadCovers(games)
     }
 
@@ -1405,14 +1407,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _ui.update { it.copy(ssBusy = true, ssMsg = "Recherche des supports…") }
             if (retryMissing) supportDl.forgetMisses()
+            val bad = supportDl.purgeInvalid()
             val games = _ui.value.library
+            val hashes = runCatching { identifier.knownHashes() }.getOrDefault(emptyMap())
+            _ui.update { it.copy(supportImages = it.supportImages.filterValues { f -> File(f).exists() } + supportDl.saved(games)) }
             val report = supportDl.run(login, games, have = { it.path in _ui.value.supportImages },
                 onProgress = { n, t -> _ui.update { s -> s.copy(ssMsg = "Téléchargement des supports : $n / $t") } },
                 onFile = { g, f -> _ui.update { s -> s.copy(supportImages = s.supportImages + (g.path to f.absolutePath)) } },
-                altName = { _ui.value.covers[it.path] })
+                altName = { _ui.value.covers[it.path] }, hashOf = { hashes[it.path] })
             val msg = buildString {
                 append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
                 if (report.missBySystem.isNotEmpty()) append(" Sans support par console : " + report.missBySystem.entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
+                if (bad > 0) append(" $bad fichier(s) invalide(s) supprimé(s) et redemandé(s).")
                 report.stopped?.let { append(" Arrêt : $it (${report.done}/${report.total} traités).") }
             }
             _ui.update { it.copy(ssBusy = false, ssMsg = msg) }
@@ -1447,6 +1453,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(supportImages = emptyMap(), supportsMsg = "Recherche des images…") }
                 if (_ui.value.shizuku != ShizukuShell.State.READY) { _ui.update { it.copy(supportsMsg = "Shizuku n'est pas prêt.") }; return@withLock }
                 val idx = buildSupportIndex(); supportIndex = idx
+                _ui.update { it.copy(supportImages = it.supportImages + supportDl.saved(it.library)) }
                 _ui.update { it.copy(supportsMsg = "${idx.values.sumOf { v -> v.size }} image(s) de support trouvée(s) dans « ${prefs.supportsDir} » et ES-DE/downloaded_media.") }
             }
         }
@@ -1454,7 +1461,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Copie dans l'appli les images de supports des jeux demandés (à la demande, quelques-uns à la fois). */
     fun loadSupports(games: List<app.odinsetup.library.Game>) {
-        if (games.isEmpty() || _ui.value.shizuku != ShizukuShell.State.READY) return
+        if (games.isEmpty()) return
+        // Images téléchargées depuis ScreenScraper : dans les fichiers de l'appli, pas besoin de Shizuku ni du dossier Supports.
+        val saved = supportDl.saved(games.filter { it.path !in _ui.value.supportImages })
+        if (saved.isNotEmpty()) _ui.update { it.copy(supportImages = it.supportImages + saved) }
+        if (_ui.value.shizuku != ShizukuShell.State.READY) return
         viewModelScope.launch {
             supportLock.withLock {
                 val idx = supportIndex ?: buildSupportIndex().also { supportIndex = it }
@@ -1806,6 +1817,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     parSysteme.entries.sortedBy { it.key }.forEach { (k, v) ->
                         appendLine("  $k : ${v.size} jeu(x), support ${app.odinsetup.library.LibrarySystems.media(k)}, jaquettes ${v.count { g -> s.covers[g.path] != null || s.coverUrls[g.path] != null }}/${v.size}")
                     }
+                    val ssFiles = File(ctx.filesDir, "supports_ss").listFiles()?.filter { it.name != "missing.txt" }.orEmpty()
+                    appendLine("Supports ScreenScraper : ${ssFiles.size} fichier(s) sur l'appareil (${ssFiles.sumOf { it.length() } / 1024} Ko, plus petit ${ssFiles.minOfOrNull { it.length() } ?: 0} octets), ${s.supportImages.size} affiché(s)")
+                    parSysteme.entries.sortedBy { it.key }.forEach { (k, v) -> appendLine("  $k : supports affichés ${v.count { g -> s.supportImages[g.path] != null }}/${v.size}") }
                     val fe = File(ctx.filesDir, "frontend.log")
                     if (fe.exists()) { appendLine("Dernières actions :"); appendLine(runCatching { fe.readText().takeLast(1500) }.getOrDefault("")) }
                     val launch = File(ctx.filesDir, "last_launch.log")

@@ -41,7 +41,16 @@ object ScreenScraper {
         "fr" to "fr", "eu" to "eu", "us" to "us", "jp" to "jp",
     )
 
-    fun requestUrl(login: ScreenScraperLogin, systemId: Int, romName: String): String {
+    /** Vrai si les octets sont bien une image (PNG, JPEG, GIF, WebP) : ScreenScraper répond parfois un texte (« NOMEDIA ») avec un code 200. */
+    fun isImage(b: ByteArray): Boolean {
+        if (b.size < 200) return false
+        fun at(i: Int) = b[i].toInt() and 0xFF
+        return (at(0) == 0x89 && at(1) == 0x50 && at(2) == 0x4E && at(3) == 0x47) || (at(0) == 0xFF && at(1) == 0xD8) ||
+            (at(0) == 0x47 && at(1) == 0x49 && at(2) == 0x46) || (at(0) == 0x52 && at(1) == 0x49 && at(2) == 0x46 && at(3) == 0x46)
+    }
+
+    /** [hash] : MD5 (32 caractères) ou CRC (8 caractères) du contenu ; ScreenScraper reconnaît alors le jeu même si le fichier est mal nommé. */
+    fun requestUrl(login: ScreenScraperLogin, systemId: Int, romName: String, hash: String? = null, size: Long? = null): String {
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
         val sb = StringBuilder(API)
         sb.append("?devid=").append(enc(login.devId)).append("&devpassword=").append(enc(login.devPassword))
@@ -49,6 +58,8 @@ object ScreenScraper {
         if (login.user.isNotBlank() && login.password.isNotBlank())
             sb.append("&ssid=").append(enc(login.user)).append("&sspassword=").append(enc(login.password))
         sb.append("&systemeid=").append(systemId).append("&romtype=rom&romnom=").append(enc(romName))
+        when (hash?.length) { 32 -> sb.append("&md5=").append(hash.lowercase()); 8 -> sb.append("&crc=").append(hash.uppercase()) }
+        if (hash?.length == 32 && size != null) sb.append("&romtaille=").append(size)
         return sb.toString()
     }
 
@@ -101,7 +112,24 @@ class SupportDownloader(private val http: Http, private val dir: File) {
     private val missFile = File(dir, "missing.txt")
 
     private fun key(g: Game) = g.path.hashCode().toString(16)
-    fun fileFor(g: Game): File? = dir.listFiles()?.firstOrNull { it.nameWithoutExtension == key(g) }
+    fun fileFor(g: Game): File? = dir.listFiles()?.firstOrNull { it.nameWithoutExtension == key(g) && it.name != "missing.txt" }
+
+    /** Supprime les fichiers enregistrés qui ne sont pas de vraies images (réponse texte de ScreenScraper) ; renvoie leur nombre. */
+    fun purgeInvalid(): Int {
+        var n = 0
+        dir.listFiles()?.forEach { f ->
+            if (f.name == "missing.txt") return@forEach
+            val head = runCatching { f.inputStream().use { it.readNBytes(256) } }.getOrDefault(ByteArray(0))
+            if (!ScreenScraper.isImage(head)) { f.delete(); n++ }
+        }
+        return n
+    }
+
+    /** Images présentes sur l'appareil pour ces jeux (lecture hors ligne, sans Shizuku). */
+    fun saved(games: List<Game>): Map<String, String> {
+        val files = dir.listFiles()?.filter { it.name != "missing.txt" }?.associateBy { it.nameWithoutExtension } ?: return emptyMap()
+        return games.mapNotNull { g -> files[key(g)]?.let { g.path to it.absolutePath } }.toMap()
+    }
     private fun misses(): MutableSet<String> = if (missFile.exists()) missFile.readLines().toMutableSet() else mutableSetOf()
 
     data class Report(val downloaded: Int, val notFound: Int, val stopped: String?, val done: Int, val total: Int, val missBySystem: Map<String, Int> = emptyMap())
@@ -114,6 +142,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         login: ScreenScraperLogin, games: List<Game>, have: (Game) -> Boolean,
         onProgress: (Int, Int) -> Unit, onFile: (Game, File) -> Unit,
         altName: (Game) -> String? = { null },
+        hashOf: (Game) -> Pair<Long, List<String>>? = { null },
     ): Report {
         dir.mkdirs()
         val missing = misses()
@@ -123,10 +152,14 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         for (g in todo) {
             onProgress(n, todo.size)
             val sys = ScreenScraper.systemIds.getValue(g.system)
-            suspend fun ask(name: String) = runCatching { http.get(ScreenScraper.requestUrl(login, sys, name), useToken = false) }
+            suspend fun ask(name: String, hash: String? = null, size: Long? = null) = runCatching { http.get(ScreenScraper.requestUrl(login, sys, name, hash, size), useToken = false) }
                 .map { ScreenScraper.interpret(it.code, it.body, g.fileName) }
                 .getOrElse { SupportResult.Stop("pas de connexion à ScreenScraper") }
-            var r = ask(g.fileName)
+            // 1. Par le contenu du fichier (empreinte) : le nom de la ROM ne compte pas. 2. Par le nom du fichier. 3. Par le nom officiel.
+            val h = hashOf(g)
+            val hash = h?.second?.firstOrNull { it.length == 32 || it.length == 8 }
+            var r = ask(g.fileName, hash, h?.first)
+            if (r is SupportResult.NotFound && hash != null) { kotlinx.coroutines.delay(1200); r = ask(g.fileName) }
             // Nom de fichier inconnu (version française, nom perso…) : second essai avec le nom officiel reconnu pour la jaquette.
             val alt = altName(g)?.takeIf { it.isNotBlank() && !it.equals(g.baseName, ignoreCase = true) }
             if (r is SupportResult.NotFound && alt != null) {
@@ -139,7 +172,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
                 is SupportResult.Image -> {
                     val url = ScreenScraper.mediaUrl(r.url, login)
                     val bytes = url?.let { runCatching { http.getBytes(it) }.getOrNull() }
-                    if (bytes == null || bytes.isEmpty()) { nf++; missBySystem.merge(g.system, 1, Int::plus) }
+                    if (bytes == null || !ScreenScraper.isImage(bytes)) { nf++; missBySystem.merge(g.system, 1, Int::plus) }
                     else {
                         val f = File(dir, "${key(g)}.${r.extension.filter { it.isLetterOrDigit() }.ifBlank { "png" }}")
                         f.writeBytes(bytes); ok++; onFile(g, f)
