@@ -98,6 +98,25 @@ object ScreenScraper {
         return if (bestSim >= 0.6) best?.let { pickMedia(it, fileName) } else null
     }
 
+    /** Pour le diagnostic : ce que contient une réponse (jeu trouvé ou non, types d'images présents), sans nom de jeu. */
+    fun describe(code: Int, body: String, title: String? = null): String {
+        if (code != 200) return "code $code " + body.take(60).replace('\n', ' ')
+        val root = runCatching { Json.parseToJsonElement(body).jsonObject }.getOrNull() ?: return "200 mais réponse illisible : " + body.take(60).replace('\n', ' ')
+        val resp = root["response"] as? JsonObject ?: return "200 sans « response »"
+        fun types(o: JsonObject) = runCatching { o["medias"]!!.jsonArray.mapNotNull { (it as? JsonObject)?.get("type")?.jsonPrimitive?.content }.distinct() }.getOrDefault(emptyList())
+        (resp["jeu"] as? JsonObject)?.let { j -> val t = types(j); return "jeu trouvé, ${t.size} type(s) d'image, support : " + t.filter { "support" in it }.ifEmpty { listOf("aucun") }.joinToString("/") }
+        val jeux = runCatching { resp["jeux"]!!.jsonArray }.getOrNull() ?: return "200 sans jeu"
+        val objs = jeux.mapNotNull { it as? JsonObject }.filter { it.isNotEmpty() }
+        val w = title?.let { CoverMatcher.words(it).toSet() }.orEmpty()
+        var best = 0.0; var bestTypes = emptyList<String>()
+        for (o in objs) {
+            val names = runCatching { o["noms"]!!.jsonArray.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.content } }.getOrDefault(emptyList())
+            val sim = names.maxOfOrNull { n -> val cw = CoverMatcher.words(n).toSet(); val i = w.count { it in cw }; if (cw.isEmpty() || w.isEmpty()) 0.0 else i.toDouble() / (w.size + cw.size - i) } ?: 0.0
+            if (sim >= best) { best = sim; bestTypes = types(o) }
+        }
+        return "${objs.size} résultat(s), meilleure ressemblance ${(best * 100).toInt()} %, support du meilleur : " + bestTypes.filter { "support" in it }.ifEmpty { listOf("aucun") }.joinToString("/") + " (${bestTypes.size} type(s) d'image)"
+    }
+
     /** Choisit le meilleur « support-2D » d'une réponse jeuInfos (JSON), ou null s'il n'y en a pas. */
     fun pickSupport(json: String, fileName: String): SupportResult.Image? {
         val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
@@ -151,13 +170,13 @@ class SupportDownloader(private val http: Http, private val dir: File) {
     private val missFile = File(dir, "missing.txt")
 
     private fun key(g: Game) = g.path.hashCode().toString(16)
-    fun fileFor(g: Game): File? = dir.listFiles()?.firstOrNull { it.nameWithoutExtension == key(g) && it.name != "missing.txt" }
+    fun fileFor(g: Game): File? = dir.listFiles()?.firstOrNull { it.nameWithoutExtension == key(g) && it.extension != "txt" }
 
     /** Supprime les fichiers enregistrés qui ne sont pas de vraies images (réponse texte de ScreenScraper) ; renvoie leur nombre. */
     fun purgeInvalid(): Int {
         var n = 0
         dir.listFiles()?.forEach { f ->
-            if (f.name == "missing.txt") return@forEach
+            if (f.extension == "txt") return@forEach
             val head = runCatching { f.inputStream().use { it.readNBytes(256) } }.getOrDefault(ByteArray(0))
             if (!ScreenScraper.isImage(head)) { f.delete(); n++ }
         }
@@ -166,7 +185,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
 
     /** Images présentes sur l'appareil pour ces jeux (lecture hors ligne, sans Shizuku). */
     fun saved(games: List<Game>): Map<String, String> {
-        val files = dir.listFiles()?.filter { it.name != "missing.txt" }?.associateBy { it.nameWithoutExtension } ?: return emptyMap()
+        val files = dir.listFiles()?.filter { it.extension != "txt" }?.associateBy { it.nameWithoutExtension } ?: return emptyMap()
         return games.mapNotNull { g -> files[key(g)]?.let { g.path to it.absolutePath } }.toMap()
     }
     private fun misses(): MutableSet<String> = if (missFile.exists()) missFile.readLines().toMutableSet() else mutableSetOf()
@@ -187,12 +206,14 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         val missing = misses()
         val todo = games.filter { ScreenScraper.systemIds.containsKey(it.system) && !have(it) && key(it) !in missing && fileFor(it) == null }
         var ok = 0; var nf = 0; var stop: String? = null; var n = 0
+        val trace = mutableListOf<String>()
         val missBySystem = sortedMapOf<String, Int>()
         for (g in todo) {
             onProgress(n, todo.size)
             val sys = ScreenScraper.systemIds.getValue(g.system)
+            val steps = mutableListOf<String>()
             suspend fun ask(name: String, hash: String? = null, size: Long? = null) = runCatching { http.get(ScreenScraper.requestUrl(login, sys, name, hash, size), useToken = false) }
-                .map { ScreenScraper.interpret(it.code, it.body, g.fileName) }
+                .map { steps += (if (hash != null) "empreinte" else "nom") + " → " + ScreenScraper.describe(it.code, it.body); ScreenScraper.interpret(it.code, it.body, g.fileName) }
                 .getOrElse { SupportResult.Stop("pas de connexion à ScreenScraper") }
             // 1. Par le contenu du fichier (empreinte) : le nom de la ROM ne compte pas. 2. Par le nom du fichier. 3. Par le nom officiel.
             val h = hashOf(g)
@@ -211,13 +232,14 @@ class SupportDownloader(private val http: Http, private val dir: File) {
                 val title = alt?.let { Game(it, g.system, g.dir).title } ?: g.title
                 r = runCatching { http.get(ScreenScraper.searchUrl(login, sys, title), useToken = false) }
                     .map { resp ->
+                        steps += "titre (${CoverMatcher.words(title).size} mot(s)) → " + ScreenScraper.describe(resp.code, resp.body, title)
                         if (resp.code == 200) ScreenScraper.pickFromSearch(resp.body, title, g.fileName) ?: SupportResult.NotFound
                         else ScreenScraper.interpret(resp.code, "", g.fileName)
                     }.getOrElse { SupportResult.Stop("pas de connexion à ScreenScraper") }
             }
             when (r) {
                 is SupportResult.Stop -> { stop = r.reason; break }
-                is SupportResult.NotFound -> { missing.add(key(g)); nf++; missBySystem.merge(g.system, 1, Int::plus) }
+                is SupportResult.NotFound -> { missing.add(key(g)); nf++; missBySystem.merge(g.system, 1, Int::plus); trace += "${g.system} .${g.fileName.substringAfterLast('.')} : " + steps.joinToString(" | ") }
                 is SupportResult.Image -> {
                     val url = ScreenScraper.mediaUrl(r.url, login)
                     val bytes = url?.let { runCatching { http.getBytes(it) }.getOrNull() }
@@ -232,6 +254,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             kotlinx.coroutines.delay(1200)
         }
         runCatching { missFile.writeText(missing.joinToString("\n")) }
+        runCatching { File(dir, "trace.txt").writeText(trace.joinToString("\n")) }
         onProgress(n, todo.size)
         return Report(ok, nf, stop, n, todo.size, missBySystem)
     }
