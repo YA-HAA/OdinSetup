@@ -1460,7 +1460,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = File(getApplication<Application>().filesDir, "supports").apply { mkdirs() }
                 for (g in games) {
                     if (g.path in _ui.value.supportImages || g.path in supportMissing) continue
-                    supportDl.fileFor(g)?.let { f -> _ui.update { it.copy(supportImages = it.supportImages + (g.path to f.absolutePath)) }; continue }
+                    val saved = supportDl.fileFor(g)
+                    if (saved != null) { _ui.update { it.copy(supportImages = it.supportImages + (g.path to saved.absolutePath)) }; continue }
                     val stem = g.path.substringAfterLast('/').substringBeforeLast('.').lowercase()
                     val cands = idx[stem].orEmpty()
                     val folder = g.dir.substringAfterLast('/').lowercase()
