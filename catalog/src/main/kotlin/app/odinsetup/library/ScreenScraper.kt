@@ -63,10 +63,49 @@ object ScreenScraper {
         return sb.toString()
     }
 
+    private const val SEARCH = "https://api.screenscraper.fr/api2/jeuRecherche.php"
+
+    /** Recherche par titre (jeux dont ni l'empreinte ni le nom de fichier ne sont connus : Switch, disques renommés…). */
+    fun searchUrl(login: ScreenScraperLogin, systemId: Int, title: String): String {
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        val sb = StringBuilder(SEARCH)
+        sb.append("?devid=").append(enc(login.devId)).append("&devpassword=").append(enc(login.devPassword))
+        sb.append("&softname=").append(SOFTNAME).append("&output=json")
+        if (login.user.isNotBlank() && login.password.isNotBlank())
+            sb.append("&ssid=").append(enc(login.user)).append("&sspassword=").append(enc(login.password))
+        sb.append("&systemeid=").append(systemId).append("&recherche=").append(enc(title))
+        return sb.toString()
+    }
+
+    /** Dans une réponse jeuRecherche, prend le jeu dont un des noms ressemble le plus au titre, puis son meilleur support. */
+    fun pickFromSearch(json: String, title: String, fileName: String): SupportResult.Image? {
+        val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
+        val jeux = runCatching { root["response"]!!.jsonObject["jeux"]!!.jsonArray }.getOrNull() ?: return null
+        val w = CoverMatcher.words(title).toSet()
+        if (w.isEmpty()) return null
+        var best: kotlinx.serialization.json.JsonArray? = null; var bestSim = 0.0
+        for (j in jeux) {
+            val o = j as? JsonObject ?: continue
+            val medias = runCatching { o["medias"]!!.jsonArray }.getOrNull() ?: continue
+            val names = runCatching { o["noms"]!!.jsonArray.mapNotNull { (it as? JsonObject)?.get("text")?.jsonPrimitive?.content } }.getOrDefault(emptyList())
+            val sim = names.maxOfOrNull { n ->
+                val cw = CoverMatcher.words(n).toSet()
+                val inter = w.count { it in cw }
+                if (cw.isEmpty()) 0.0 else inter.toDouble() / (w.size + cw.size - inter)
+            } ?: 0.0
+            if (sim > bestSim && pickMedia(medias, fileName) != null) { bestSim = sim; best = medias }
+        }
+        return if (bestSim >= 0.6) best?.let { pickMedia(it, fileName) } else null
+    }
+
     /** Choisit le meilleur « support-2D » d'une réponse jeuInfos (JSON), ou null s'il n'y en a pas. */
     fun pickSupport(json: String, fileName: String): SupportResult.Image? {
         val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
         val medias = runCatching { root["response"]!!.jsonObject["jeu"]!!.jsonObject["medias"]!!.jsonArray }.getOrNull() ?: return null
+        return pickMedia(medias, fileName)
+    }
+
+    private fun pickMedia(medias: kotlinx.serialization.json.JsonArray, fileName: String): SupportResult.Image? {
         val wanted = CoverMatcher.tagsOf(fileName).mapNotNull { tagRegions[it] }
         val order = wanted + regionOrder.filter { it !in wanted }
         var best: SupportResult.Image? = null; var bestRank = Int.MAX_VALUE
@@ -165,6 +204,16 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             if (r is SupportResult.NotFound && alt != null) {
                 kotlinx.coroutines.delay(1200)
                 r = ask(alt + "." + g.fileName.substringAfterLast('.', "zip"))
+            }
+            // Dernier recours : recherche par titre (sans les mentions entre parenthèses ou crochets).
+            if (r is SupportResult.NotFound) {
+                kotlinx.coroutines.delay(1200)
+                val title = alt?.let { Game(it, g.system, g.dir).title } ?: g.title
+                r = runCatching { http.get(ScreenScraper.searchUrl(login, sys, title), useToken = false) }
+                    .map { resp ->
+                        if (resp.code == 200) ScreenScraper.pickFromSearch(resp.body, title, g.fileName) ?: SupportResult.NotFound
+                        else ScreenScraper.interpret(resp.code, "", g.fileName)
+                    }.getOrElse { SupportResult.Stop("pas de connexion à ScreenScraper") }
             }
             when (r) {
                 is SupportResult.Stop -> { stop = r.reason; break }

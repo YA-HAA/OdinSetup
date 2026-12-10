@@ -239,4 +239,14 @@ game (
         val png = ByteArray(300); png[0] = 0x89.toByte(); png[1] = 0x50; png[2] = 0x4E; png[3] = 0x47
         assertTrue(app.odinsetup.library.ScreenScraper.isImage(png))
     }
+
+    @Test fun screenScraperSearchPicksClosestTitle() {
+        val json = """{"response":{"jeux":[
+          {"noms":[{"region":"wor","text":"Mario Kart 8 Deluxe"}],"medias":[{"type":"support-2D","region":"eu","url":"https://www.screenscraper.fr/a?mk","format":"png"}]},
+          {"noms":[{"region":"wor","text":"Super Mario Odyssey"}],"medias":[{"type":"support-2D","region":"eu","url":"https://www.screenscraper.fr/a?smo","format":"png"}]},
+          {}]}}"""
+        val hit = app.odinsetup.library.ScreenScraper.pickFromSearch(json, "Super Mario Odyssey", "Super Mario Odyssey [0100000000010000][v0].nsp")!!
+        assertTrue(hit.url.endsWith("smo"))
+        assertEquals(null, app.odinsetup.library.ScreenScraper.pickFromSearch(json, "Zelda Breath of the Wild", "z.nsp"))
+    }
 }
