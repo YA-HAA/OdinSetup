@@ -114,6 +114,9 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
         private set
     private val cacheFile = File(dir, "contentid3.tsv")
 
+    /** Empreintes déjà calculées d'un fichier (MD5 de la ROM, ou CRC des fichiers d'un zip) et sa taille : servent à reconnaître le jeu quel que soit son nom. */
+    fun knownHashes(): Map<String, Pair<Long, List<String>>> = loadCache().mapValues { it.value.first.size to it.value.second }
+
     private suspend fun table(system: String): DatTable? {
         tables[system]?.let { return it }
         val dat = dats[system] ?: return null

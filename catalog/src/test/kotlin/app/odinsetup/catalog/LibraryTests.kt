@@ -229,4 +229,14 @@ game (
         assertTrue(app.odinsetup.library.ScreenScraper.mediaUrl("https://www.screenscraper.fr/image.php?x=1", login)!!.contains("devid=dev"))
         assertTrue(app.odinsetup.library.ScreenScraper.requestUrl(login, 13, "Zelda & Co.rvz").contains("romnom=Zelda+%26+Co.rvz"))
     }
+
+    @Test fun screenScraperHashAndImageCheck() {
+        val login = app.odinsetup.library.ScreenScraperLogin("dev", "pw")
+        val md5 = app.odinsetup.library.ScreenScraper.requestUrl(login, 9, "x.gb", "ABCDEF0123456789ABCDEF0123456789", 1048576)
+        assertTrue(md5.contains("&md5=abcdef0123456789abcdef0123456789") && md5.contains("&romtaille=1048576"))
+        assertTrue(app.odinsetup.library.ScreenScraper.requestUrl(login, 9, "x.zip", "1a2b3c4d").contains("&crc=1A2B3C4D"))
+        assertTrue(!app.odinsetup.library.ScreenScraper.isImage("NOMEDIA".toByteArray()))
+        val png = ByteArray(300); png[0] = 0x89.toByte(); png[1] = 0x50; png[2] = 0x4E; png[3] = 0x47
+        assertTrue(app.odinsetup.library.ScreenScraper.isImage(png))
+    }
 }
