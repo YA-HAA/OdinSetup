@@ -98,6 +98,46 @@ object ScreenScraper {
         return if (bestSim >= 0.6) best?.let { pickMedia(it, fileName) } else null
     }
 
+    private const val SYSTEMS = "https://api.screenscraper.fr/api2/systemesListe.php"
+    /** Types d'images de console acceptés, du meilleur au moins bon (photo détourée d'abord). */
+    val consoleTypes = listOf("photo", "illustration", "BoitierConsole3D", "wheel")
+
+    fun systemsUrl(login: ScreenScraperLogin): String {
+        fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
+        val sb = StringBuilder(SYSTEMS)
+        sb.append("?devid=").append(enc(login.devId)).append("&devpassword=").append(enc(login.devPassword))
+        sb.append("&softname=").append(SOFTNAME).append("&output=json")
+        if (login.user.isNotBlank() && login.password.isNotBlank())
+            sb.append("&ssid=").append(enc(login.user)).append("&sspassword=").append(enc(login.password))
+        return sb.toString()
+    }
+
+    /** numéro de système → (image choisie, types d'images disponibles) d'après la liste des systèmes. */
+    fun pickConsoleImages(json: String, wanted: Set<Int>): Map<Int, Pair<SupportResult.Image?, List<String>>> {
+        val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return emptyMap()
+        val systems = runCatching { root["response"]!!.jsonObject["systemes"]!!.jsonArray }.getOrNull() ?: return emptyMap()
+        val out = HashMap<Int, Pair<SupportResult.Image?, List<String>>>()
+        for (e in systems) {
+            val o = e as? JsonObject ?: continue
+            val id = o["id"]?.jsonPrimitive?.content?.toIntOrNull() ?: continue
+            if (id !in wanted) continue
+            val medias = runCatching { o["medias"]!!.jsonArray.mapNotNull { it as? JsonObject } }.getOrDefault(emptyList())
+            val types = medias.mapNotNull { it["type"]?.jsonPrimitive?.content }.distinct()
+            var best: SupportResult.Image? = null; var bestRank = Int.MAX_VALUE
+            for (m in medias) {
+                val t = m["type"]?.jsonPrimitive?.content ?: continue
+                val url = m["url"]?.jsonPrimitive?.content ?: continue
+                val region = m["region"]?.jsonPrimitive?.content ?: "ss"
+                val tr = consoleTypes.indexOf(t); if (tr < 0) continue
+                val rr = regionOrder.indexOf(region).let { if (it < 0) regionOrder.size else it }
+                val rank = tr * 10 + rr
+                if (rank < bestRank) { bestRank = rank; best = SupportResult.Image(url, (m["format"]?.jsonPrimitive?.content ?: "png").lowercase()) }
+            }
+            out[id] = best to types
+        }
+        return out
+    }
+
     /** Pour le diagnostic : ce que contient une réponse (jeu trouvé ou non, types d'images présents), sans nom de jeu. */
     fun describe(code: Int, body: String, title: String? = null): String {
         if (code != 200) return "code $code " + body.take(60).replace('\n', ' ')
@@ -257,6 +297,36 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         runCatching { File(dir, "trace.txt").writeText(trace.joinToString("\n")) }
         onProgress(n, todo.size)
         return Report(ok, nf, stop, n, todo.size, missBySystem)
+    }
+
+    /** Photos de consoles déjà sur l'appareil : console → fichier. */
+    fun consolePhotos(): Map<String, String> =
+        dir.listFiles()?.filter { it.name.startsWith("console_") && it.extension != "txt" }?.associate { it.nameWithoutExtension.removePrefix("console_") to it.absolutePath }.orEmpty()
+
+    /** Télécharge la photo des consoles demandées qui manquent (une seule demande de liste, puis une image par console). Renvoie un compte rendu pour le diagnostic. */
+    suspend fun downloadConsoles(login: ScreenScraperLogin, systems: Set<String>): String {
+        dir.mkdirs()
+        val have = consolePhotos().keys
+        val todo = systems.filter { it !in have && ScreenScraper.systemIds.containsKey(it) }
+        if (todo.isEmpty()) return "consoles : rien à télécharger"
+        val resp = runCatching { http.get(ScreenScraper.systemsUrl(login), useToken = false) }.getOrNull() ?: return "consoles : pas de connexion"
+        if (resp.code != 200) return "consoles : code ${resp.code} " + resp.body.take(60).replace('\n', ' ')
+        val picks = ScreenScraper.pickConsoleImages(resp.body, todo.map { ScreenScraper.systemIds.getValue(it) }.toSet())
+        val lines = mutableListOf<String>()
+        var ok = 0
+        for (sys in todo) {
+            val (img, types) = picks[ScreenScraper.systemIds.getValue(sys)] ?: (null to emptyList())
+            if (img == null) { lines += "$sys : aucune image utilisable (types : ${types.joinToString(",").ifEmpty { "système absent de la liste" }})"; continue }
+            val url = ScreenScraper.mediaUrl(img.url, login)
+            val bytes = url?.let { runCatching { http.getBytes(it, 8_000_000) }.getOrNull() }
+            if (bytes == null || !ScreenScraper.isImage(bytes)) { lines += "$sys : image refusée ou illisible (${bytes?.size ?: 0} octets)"; continue }
+            File(dir, "console_$sys.${img.extension.filter { it.isLetterOrDigit() }.ifBlank { "png" }}").writeBytes(bytes); ok++
+            lines += "$sys : ok (${bytes.size / 1024} Ko, types : ${types.joinToString(",")})"
+            kotlinx.coroutines.delay(1200)
+        }
+        val report = "consoles : $ok/${todo.size} photo(s)\n" + lines.joinToString("\n")
+        runCatching { File(dir, "consoles.txt").writeText(report) }
+        return "consoles : $ok/${todo.size} photo(s)"
     }
 
     fun forgetMisses() { runCatching { missFile.delete() } }
