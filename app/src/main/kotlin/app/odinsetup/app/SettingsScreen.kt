@@ -132,6 +132,14 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 Field("Dossier des images de supports (dans le stockage)", ui.supportsDir) { vm.setSupportsDir(it) }
                 OutlinedButton({ vm.refreshSupports() }) { Text("Chercher les images de supports") }
                 ui.supportsMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                Text("Ou télécharge-les directement ici depuis ScreenScraper : une image par jeu de ta bibliothèque, enregistrée sur l'appareil (aucun PC nécessaire). Il faut les identifiants développeur que ScreenScraper donne sur demande (forum screenscraper.fr, section développeurs) ; ton compte ScreenScraper est facultatif et augmente le quota quotidien.", style = MaterialTheme.typography.bodySmall)
+                Field("Identifiant développeur ScreenScraper", vm.ssDevId) { vm.setSsDevId(it) }
+                Field("Mot de passe développeur ScreenScraper", vm.ssDevPass) { vm.setSsDevPass(it) }
+                Field("Ton compte ScreenScraper (facultatif)", vm.ssUser) { vm.setSsUser(it) }
+                Field("Mot de passe du compte (facultatif)", vm.ssPass) { vm.setSsPass(it) }
+                OutlinedButton({ vm.downloadSupports() }, enabled = !ui.ssBusy) { Text(if (ui.ssBusy) "Téléchargement en cours…" else "Télécharger les supports") }
+                OutlinedButton({ vm.downloadSupports(retryMissing = true) }, enabled = !ui.ssBusy) { Text("Réessayer les jeux sans support") }
+                ui.ssMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }
         item { DiagnosticCard(vm, ui) }

@@ -100,6 +100,19 @@ class Prefs(context: Context) {
     var steamGridKey: String
         get() = p.getString("steamgrid_key", "").orEmpty()
         set(v) { p.edit().putString("steamgrid_key", v.trim()).apply() }
+    /** Identifiants ScreenScraper : développeur (devid / devpassword) et compte de l'utilisateur (facultatif, plus de quota). */
+    var ssDevId: String
+        get() = p.getString("ss_dev_id", "").orEmpty()
+        set(v) { p.edit().putString("ss_dev_id", v.trim()).apply() }
+    var ssDevPass: String
+        get() = p.getString("ss_dev_pass", "").orEmpty()
+        set(v) { p.edit().putString("ss_dev_pass", v.trim()).apply() }
+    var ssUser: String
+        get() = p.getString("ss_user", "").orEmpty()
+        set(v) { p.edit().putString("ss_user", v.trim()).apply() }
+    var ssPass: String
+        get() = p.getString("ss_pass", "").orEmpty()
+        set(v) { p.edit().putString("ss_pass", v.trim()).apply() }
     /** Étapes manuelles que l'utilisateur a cochées lui-même (celles que l'appli ne sait pas vérifier). */
     var manualDone: Set<String>
         get() = p.getStringSet("manual_done", emptySet()).orEmpty().toSet()

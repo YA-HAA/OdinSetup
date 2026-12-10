@@ -33,6 +33,19 @@ class Http(
             }
         }
 
+    /** Télécharge un fichier binaire (image) ; null si le code n'est pas 200 ou si le fichier dépasse [maxBytes]. */
+    suspend fun getBytes(url: String, maxBytes: Long = 5_000_000): ByteArray? = withContext(Dispatchers.IO) {
+        require(url.startsWith("https://")) { "HTTPS obligatoire : $url" }
+        val rb = Request.Builder().url(url).header("User-Agent", USER_AGENT)
+        client.newCall(rb.build()).execute().use { r ->
+            if (r.code != 200) return@use null
+            val len = r.body?.contentLength() ?: -1L
+            if (len > maxBytes) return@use null
+            val bytes = r.body?.bytes() ?: return@use null
+            if (bytes.size > maxBytes) null else bytes
+        }
+    }
+
     companion object {
         const val USER_AGENT = "OdinSetup/1.0"
 
