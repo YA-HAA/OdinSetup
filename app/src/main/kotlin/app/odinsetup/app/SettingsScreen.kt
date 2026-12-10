@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -137,8 +138,13 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 Field("Mot de passe développeur ScreenScraper", vm.ssDevPass) { vm.setSsDevPass(it) }
                 Field("Ton compte ScreenScraper (facultatif)", vm.ssUser) { vm.setSsUser(it) }
                 Field("Mot de passe du compte (facultatif)", vm.ssPass) { vm.setSsPass(it) }
-                OutlinedButton({ vm.downloadSupports() }, enabled = !ui.ssBusy) { Text(if (ui.ssBusy) "Téléchargement en cours…" else "Télécharger les supports") }
+                LaunchedEffect(Unit) { vm.refreshImagesCache() }
+                SwitchRow("Vrais disques et cartouches", null, ui.dlSupports, vm::setDlSupports)
+                SwitchRow("Photos des consoles", null, ui.dlConsoles, vm::setDlConsoles)
+                OutlinedButton({ vm.downloadSupports() }, enabled = !ui.ssBusy) { Text(if (ui.ssBusy) "Téléchargement en cours…" else "Récupérer les images manquantes") }
                 OutlinedButton({ vm.downloadSupports(retryMissing = true) }, enabled = !ui.ssBusy) { Text("Réessayer les jeux sans support") }
+                OutlinedButton({ vm.redownloadAllImages() }, enabled = !ui.ssBusy) { Text("Tout retélécharger") }
+                Text("Place utilisée par les images téléchargées : " + if (ui.imagesCacheKo >= 1024) "%.1f Mo".format(ui.imagesCacheKo / 1024f) else "${ui.imagesCacheKo} Ko", style = MaterialTheme.typography.bodySmall)
                 ui.ssMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
             }
         }

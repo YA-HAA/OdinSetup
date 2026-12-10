@@ -97,6 +97,10 @@ data class AppUi(
     val consolePhotos: Map<String, String> = emptyMap(),
     val supportsMsg: String? = null,
     val ssBusy: Boolean = false,
+    val libraryWelcomed: Boolean = true,
+    val dlSupports: Boolean = true,
+    val dlConsoles: Boolean = true,
+    val imagesCacheKo: Long = 0,
     val ssMsg: String? = null,
     val frontBg: String = "mix",
     val retroUpscale: RetroUpscale = RetroUpscale.FHD,
@@ -1390,6 +1394,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val supportLock = kotlinx.coroutines.sync.Mutex()
     private val supportMissing = HashSet<String>()
 
+    fun setDlSupports(v: Boolean) { prefs.dlSupports = v; _ui.update { it.copy(dlSupports = v) } }
+    fun setDlConsoles(v: Boolean) { prefs.dlConsoles = v; _ui.update { it.copy(dlConsoles = v) } }
+    fun finishWelcome() { prefs.libraryWelcomed = true; _ui.update { it.copy(libraryWelcomed = true) } }
+    private fun imagesDir() = File(getApplication<Application>().filesDir, "supports_ss")
+    fun refreshImagesCache() {
+        val ko = (imagesDir().listFiles()?.sumOf { it.length() } ?: 0L) / 1024
+        _ui.update { it.copy(imagesCacheKo = ko, libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles) }
+    }
+    /** Efface les supports et photos téléchargés puis les retélécharge tous. */
+    fun redownloadAllImages() {
+        if (_ui.value.ssBusy) return
+        runCatching { imagesDir().listFiles()?.forEach { it.delete() } }
+        _ui.update { it.copy(supportImages = emptyMap(), consolePhotos = emptyMap(), imagesCacheKo = 0) }
+        supportMissing.clear()
+        downloadSupports()
+    }
+
     val ssDevId get() = prefs.ssDevId
     val ssDevPass get() = prefs.ssDevPass
     val ssUser get() = prefs.ssUser
@@ -1412,12 +1433,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val games = _ui.value.library
             val hashes = runCatching { identifier.knownHashes() }.getOrDefault(emptyMap())
             _ui.update { it.copy(supportImages = it.supportImages.filterValues { f -> File(f).exists() } + supportDl.saved(games)) }
-            val report = supportDl.run(login, games, have = { it.path in _ui.value.supportImages },
+            val report = supportDl.run(login, if (prefs.dlSupports) games else emptyList(), have = { it.path in _ui.value.supportImages },
                 onProgress = { n, t -> _ui.update { s -> s.copy(ssMsg = "Téléchargement des supports : $n / $t") } },
                 onFile = { g, f -> _ui.update { s -> s.copy(supportImages = s.supportImages + (g.path to f.absolutePath)) } },
                 altName = { _ui.value.covers[it.path] }, hashOf = { hashes[it.path] })
             // Photos des consoles (une fois par console), seulement si ScreenScraper n'a pas demandé d'arrêter.
-            val consoles = if (report.stopped == null) {
+            val consoles = if (report.stopped == null && prefs.dlConsoles) {
                 _ui.update { it.copy(ssMsg = "Téléchargement des photos de consoles…") }
                 runCatching { supportDl.downloadConsoles(login, games.map { it.system }.toSet()) }.getOrDefault("consoles : erreur")
             } else null
@@ -1430,6 +1451,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 report.stopped?.let { append(" Arrêt : $it (${report.done}/${report.total} traités).") }
             }
             _ui.update { it.copy(ssBusy = false, ssMsg = msg) }
+            refreshImagesCache()
             noteFrontEnd("supports ScreenScraper : $msg")
         }
     }
