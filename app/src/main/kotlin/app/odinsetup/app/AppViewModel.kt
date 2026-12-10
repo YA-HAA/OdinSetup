@@ -9,6 +9,8 @@ import app.odinsetup.library.PeanutsCompat
 import app.odinsetup.library.PeanutsCompatRepository
 import app.odinsetup.library.RomRenamer
 import app.odinsetup.library.SteamGridCovers
+import app.odinsetup.library.SupportDownloader
+import app.odinsetup.library.ScreenScraperLogin
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -1393,12 +1395,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setSsDevPass(v: String) { prefs.ssDevPass = v }
     fun setSsUser(v: String) { prefs.ssUser = v }
     fun setSsPass(v: String) { prefs.ssPass = v }
-    private val supportDl by lazy { app.odinsetup.library.SupportDownloader(http, File(getApplication<Application>().filesDir, "supports_ss")) }
+    private val supportDl by lazy { SupportDownloader(http, File(getApplication<Application>().filesDir, "supports_ss")) }
 
     /** Télécharge les images de supports (vrais disques/cartouches) de ScreenScraper pour les jeux qui n'en ont pas, puis les affiche. */
     fun downloadSupports(retryMissing: Boolean = false) {
         if (_ui.value.ssBusy) return
-        val login = app.odinsetup.library.ScreenScraperLogin(prefs.ssDevId, prefs.ssDevPass, prefs.ssUser, prefs.ssPass)
+        val login = ScreenScraperLogin(prefs.ssDevId, prefs.ssDevPass, prefs.ssUser, prefs.ssPass)
         if (!login.ready) { _ui.update { it.copy(ssMsg = "Renseigne d'abord l'identifiant et le mot de passe développeur ScreenScraper.") }; return }
         viewModelScope.launch {
             _ui.update { it.copy(ssBusy = true, ssMsg = "Recherche des supports…") }
