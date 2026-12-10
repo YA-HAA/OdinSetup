@@ -1408,9 +1408,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val games = _ui.value.library
             val report = supportDl.run(login, games, have = { it.path in _ui.value.supportImages },
                 onProgress = { n, t -> _ui.update { s -> s.copy(ssMsg = "Téléchargement des supports : $n / $t") } },
-                onFile = { g, f -> _ui.update { s -> s.copy(supportImages = s.supportImages + (g.path to f.absolutePath)) } })
+                onFile = { g, f -> _ui.update { s -> s.copy(supportImages = s.supportImages + (g.path to f.absolutePath)) } },
+                altName = { _ui.value.covers[it.path] })
             val msg = buildString {
                 append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
+                if (report.missBySystem.isNotEmpty()) append(" Sans support par console : " + report.missBySystem.entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
                 report.stopped?.let { append(" Arrêt : $it (${report.done}/${report.total} traités).") }
             }
             _ui.update { it.copy(ssBusy = false, ssMsg = msg) }
