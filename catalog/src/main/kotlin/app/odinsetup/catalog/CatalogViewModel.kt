@@ -162,7 +162,13 @@ class CatalogViewModel(app: Application) : AndroidViewModel(app) {
                             patch(id) { it.copy(installedVersion = versionOf(it.entry), step = null) }
                         }
                         InstallResult.Cancelled -> { patch(id) { it.copy(error = "Installation annulée.", step = null) }; RecentErrors.add("${item.entry.name} : installation annulée") }
-                        is InstallResult.Failure -> { patch(id) { it.copy(error = r.message, step = null) }; RecentErrors.add("${item.entry.name} : ${r.message}") }
+                        is InstallResult.Failure -> {
+                            // HyperOS / MIUI : message clair sur l'option à activer, au lieu du code d'erreur brut.
+                            val msg = if (app.odinsetup.autosetup.FallbackApkInstaller.isUserRestricted(r.message))
+                                "Xiaomi a bloqué l'installation. Active « Installer via USB » et « Débogage USB (paramètres de sécurité) » dans Options pour les développeurs, puis réessaie."
+                            else r.message
+                            patch(id) { it.copy(error = msg, step = null) }; RecentErrors.add("${item.entry.name} : ${r.message}")
+                        }
                     }
                     apk.delete()
                 } catch (e: kotlinx.coroutines.CancellationException) {

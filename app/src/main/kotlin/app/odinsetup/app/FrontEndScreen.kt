@@ -37,7 +37,9 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -107,7 +109,7 @@ private fun tint(system: String): Color = when (system) {
 @Composable
 fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
     val ui by vm.ui.collectAsState()
-    LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary(); vm.refreshManualSteps() }
+    LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary(); vm.refreshManualSteps(); vm.refreshImagesCache() }
     var system by remember { mutableStateOf<String?>(null) }
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var inserting by remember { mutableStateOf<Game?>(null) }
@@ -149,6 +151,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                 }
             }
         }
+        if (!ui.libraryWelcomed && ui.library.isNotEmpty() && !ui.libraryBusy) WelcomeOverlay(ui, vm, bySystem)
         inserting?.let { g ->
             InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system]) { vm.launchGame(g); inserting = null }
         }
@@ -669,6 +672,32 @@ private fun SystemPills(systems: List<String>, current: String, onPick: (String)
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) tint(s).copy(alpha = 0.95f).compositeOver(Color.White) else Color.White.copy(alpha = 0.14f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPick(s) }.padding(horizontal = 12.dp, vertical = 6.dp),
             )
+        }
+    }
+}
+
+/** Premier lancement de la bibliothèque : nombre de jeux par console, puis choix des images (télécharger, mon dossier, passer). Gros texte plein écran. */
+@Composable
+private fun WelcomeOverlay(ui: AppUi, vm: AppViewModel, bySystem: Map<String, List<Game>>) {
+    var step by remember { mutableStateOf(0) }
+    Box(Modifier.fillMaxSize().background(Color(0xF5000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
+        Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (ui.ssBusy || step == 1) {
+                Text(if (ui.ssBusy) "Téléchargement des images" else "Images téléchargées", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
+                Text(ui.ssMsg ?: "…", color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center)
+                if (!ui.ssBusy) Button({ vm.finishWelcome() }) { Text("C'est parti", fontSize = 18.sp) }
+                return@Column
+            }
+            Text("${ui.library.size} jeux trouvés", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
+            Text(bySystem.entries.sortedByDescending { it.value.size }.joinToString("  ·  ") { "${RomSystems.label(it.key)} ${it.value.size}" },
+                color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp, textAlign = TextAlign.Center)
+            Text("Images des vrais disques, cartouches et consoles :", color = Color.White, fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
+            val ready = vm.ssDevId.isNotBlank() && vm.ssDevPass.isNotBlank()
+            Button({ step = 1; vm.downloadSupports() }, enabled = ready) { Text("Télécharger les images", fontSize = 18.sp) }
+            if (!ready) Text("Il faut d'abord tes identifiants ScreenScraper (Réglages > Images de supports).", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, textAlign = TextAlign.Center)
+            OutlinedButton({ vm.refreshSupports(); vm.finishWelcome() }) { Text("Utiliser mon dossier d'images", color = Color.White, fontSize = 16.sp) }
+            Text("(OdinSetup/Supports ou ES-DE/downloaded_media)", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
+            TextButton({ vm.finishWelcome() }) { Text("Passer", color = Color.White, fontSize = 16.sp) }
         }
     }
 }

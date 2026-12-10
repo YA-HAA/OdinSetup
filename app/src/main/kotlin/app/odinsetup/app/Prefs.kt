@@ -100,6 +100,17 @@ class Prefs(context: Context) {
     var steamGridKey: String
         get() = p.getString("steamgrid_key", "").orEmpty()
         set(v) { p.edit().putString("steamgrid_key", v.trim()).apply() }
+    /** Écran d'accueil de la bibliothèque déjà vu (nombre de jeux trouvés, choix des images). */
+    var libraryWelcomed: Boolean
+        get() = p.getBoolean("library_welcomed", false)
+        set(v) { p.edit().putBoolean("library_welcomed", v).apply() }
+    /** Types d'images à télécharger depuis ScreenScraper. */
+    var dlSupports: Boolean
+        get() = p.getBoolean("dl_supports", true)
+        set(v) { p.edit().putBoolean("dl_supports", v).apply() }
+    var dlConsoles: Boolean
+        get() = p.getBoolean("dl_consoles", true)
+        set(v) { p.edit().putBoolean("dl_consoles", v).apply() }
     /** Identifiants ScreenScraper : développeur (devid / devpassword) et compte de l'utilisateur (facultatif, plus de quota). */
     var ssDevId: String
         get() = p.getString("ss_dev_id", "").orEmpty()
