@@ -279,6 +279,16 @@ class RomRenamer(private val shell: PrivilegedShell, private val logFile: File) 
 
     fun canUndo() = logFile.exists() && logFile.length() > 0
 
+    /** Fichiers renommés au dernier renommage (ancien nom → nouveau nom), d'après le journal ; vide s'il n'y en a pas. */
+    fun lastMoves(): List<Rename> = runCatching { logFile.readLines() }.getOrDefault(emptyList()).mapNotNull { l ->
+        val parts = l.split('\t')
+        when {
+            parts.size == 3 && parts[0] == "M" -> Rename(parts[2], parts[1])
+            parts.size == 2 -> Rename(parts[1], parts[0])
+            else -> null
+        }
+    }
+
     /** Remet les anciens noms (et l'ancien contenu des feuilles) du dernier renommage. Renvoie le nombre de fichiers remis. */
     suspend fun undo(): Int {
         val lines = runCatching { logFile.readLines() }.getOrDefault(emptyList())
