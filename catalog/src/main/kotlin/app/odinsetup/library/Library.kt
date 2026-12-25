@@ -85,18 +85,24 @@ object LibrarySystems {
 class LibraryScanner(private val shell: PrivilegedShell, private val romsRoot: String) {
     suspend fun scan(): List<Game> {
         if (!Cmd.validPath(romsRoot)) return emptyList()
-        val out = shell.exec("find ${Cmd.quote(romsRoot)} -mindepth 2 -maxdepth 4 -type f 2>/dev/null | head -n 20000").output
-        val games = LibrarySystems.pick(out.lines(), romsRoot)
-        // Jeux Switch « dossier extrait » (exefs/ ou fichier main à l'intérieur) : un dossier = un jeu.
-        val root = romsRoot.trimEnd('/')
-        // Un dossier de console Switch/Wii U contenant au moins un fichier (à n'importe quelle profondeur ≤ 3) = un jeu extrait.
-        val ex = shell.exec("find ${Cmd.quote(root)} -mindepth 3 -maxdepth 4 -type f 2>/dev/null | head -n 5000").output
-        val extracted = ex.lines().map { it.trim() }.filter { it.startsWith("$root/") && RomOrganizer.ext(it) !in setOf("nsp", "xci") }.mapNotNull { p ->
-            val parts = p.removePrefix("$root/").split('/')
-            if (parts.size < 3 || RomOrganizer.folderKey(parts[0]) != "switch" || parts[1].substringAfterLast('.', "").lowercase() in setOf("nsp", "xci", "nsz", "xcz")) null
-            else Game("$root/${parts[0]}/${parts[1]}", "switch", "$root/${parts[0]}")
-        }.distinctBy { it.path }
-        return (games + extracted).distinctBy { it.path }.sortedWith(compareBy({ it.system }, { it.title.lowercase() }))
+        // Un seul parcours du dossier de jeux ; si la liste est trop longue pour passer d'un coup, elle est lue par pages.
+        val lines = ShellLines.of(shell, "find ${Cmd.quote(romsRoot)} -mindepth 2 -maxdepth 4 -type f 2>/dev/null", 60000)
+        return fromListing(lines, romsRoot)
+    }
+
+    companion object {
+        /** Jeux d'une liste de fichiers (ceux du dossier de jeux, jusqu'à 4 niveaux). */
+        fun fromListing(lines: List<String>, romsRoot: String): List<Game> {
+            val games = LibrarySystems.pick(lines, romsRoot)
+            val root = romsRoot.trimEnd('/')
+            // Jeu Switch « dossier extrait » : un sous-dossier de la console Switch qui contient au moins un fichier (exefs/, main…) = un jeu.
+            val extracted = lines.asSequence().map { it.trim() }.filter { it.startsWith("$root/") && RomOrganizer.ext(it) !in setOf("nsp", "xci") }.mapNotNull { p ->
+                val parts = p.removePrefix("$root/").split('/')
+                if (parts.size < 3 || RomOrganizer.folderKey(parts[0]) != "switch" || parts[1].substringAfterLast('.', "").lowercase() in setOf("nsp", "xci", "nsz", "xcz")) null
+                else Game("$root/${parts[0]}/${parts[1]}", "switch", "$root/${parts[0]}")
+            }.distinctBy { it.path }.toList()
+            return (games + extracted).distinctBy { it.path }.sortedWith(compareBy({ it.system }, { it.title.lowercase() }))
+        }
     }
 }
 

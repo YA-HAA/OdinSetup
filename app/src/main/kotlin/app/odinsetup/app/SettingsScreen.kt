@@ -54,10 +54,16 @@ private fun ChoiceRow(label: String, options: List<Pair<String, String>>, select
     }
 }
 
+/** Champ de texte enregistré à chaque frappe. [secret] : mot de passe ou clé, masqué tant qu'on n'appuie pas sur « Voir ». */
 @Composable
-private fun Field(label: String, initial: String, onSave: (String) -> Unit) {
+private fun Field(label: String, initial: String, secret: Boolean = false, onSave: (String) -> Unit) {
     var v by remember { mutableStateOf(initial) }
-    OutlinedTextField(v, { v = it; onSave(it) }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth())
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        v, { v = it; onSave(it) }, label = { Text(label) }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+        visualTransformation = if (secret && !visible) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+        trailingIcon = if (secret && v.isNotEmpty()) ({ androidx.compose.material3.TextButton({ visible = !visible }) { Text(if (visible) "Masquer" else "Voir") } }) else null,
+    )
 }
 
 /** Pavé numérique : sert à noter le code d'association à 6 chiffres affiché par Android, puis à le copier. */
@@ -128,24 +134,47 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
         }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Images de supports scannées (disques, cartouches)", style = MaterialTheme.typography.titleMedium)
-                Text("Sur ton PC, télécharge avec Skraper les images « Support 2D » (support-2D de ScreenScraper) et copie-les sur l'appareil dans OdinSetup/Supports/<console>/ (une image par jeu, au même nom que la ROM, dans un dossier dont le nom contient « support » ou « physicalmedia »). Le dossier ES-DE/downloaded_media est lu aussi. Elles remplacent le dessin du support pour les jeux trouvés.", style = MaterialTheme.typography.bodySmall)
-                Field("Dossier des images de supports (dans le stockage)", ui.supportsDir) { vm.setSupportsDir(it) }
-                OutlinedButton({ vm.refreshSupports() }) { Text("Chercher les images de supports") }
-                ui.supportsMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                Text("Ou télécharge-les directement ici depuis ScreenScraper : une image par jeu de ta bibliothèque, enregistrée sur l'appareil (aucun PC nécessaire). Il faut les identifiants développeur que ScreenScraper donne sur demande (forum screenscraper.fr, section développeurs) ; ton compte ScreenScraper est facultatif et augmente le quota quotidien.", style = MaterialTheme.typography.bodySmall)
-                Field("Identifiant développeur ScreenScraper", vm.ssDevId) { vm.setSsDevId(it) }
-                Field("Mot de passe développeur ScreenScraper", vm.ssDevPass) { vm.setSsDevPass(it) }
-                Field("Ton compte ScreenScraper (facultatif)", vm.ssUser) { vm.setSsUser(it) }
-                Field("Mot de passe du compte (facultatif)", vm.ssPass) { vm.setSsPass(it) }
+                Text("Images, vidéos et musique de la bibliothèque", style = MaterialTheme.typography.titleMedium)
+                Text("Téléchargées depuis ScreenScraper, une fois par jeu, puis gardées sur l'appareil (aucun PC nécessaire). Le jeu est reconnu par le contenu de son fichier : son nom ne compte pas.", style = MaterialTheme.typography.bodySmall)
                 LaunchedEffect(Unit) { vm.refreshImagesCache() }
-                SwitchRow("Vrais disques et cartouches", null, ui.dlSupports, vm::setDlSupports)
+                SwitchRow("Vrais disques et cartouches", "Arcade : le bandeau lumineux de la borne.", ui.dlSupports, vm::setDlSupports)
                 SwitchRow("Photos des consoles", null, ui.dlConsoles, vm::setDlConsoles)
-                OutlinedButton({ vm.downloadSupports() }, enabled = !ui.ssBusy) { Text(if (ui.ssBusy) "Téléchargement en cours…" else "Récupérer les images manquantes") }
-                OutlinedButton({ vm.downloadSupports(retryMissing = true) }, enabled = !ui.ssBusy) { Text("Réessayer les jeux sans support") }
-                OutlinedButton({ vm.redownloadAllImages() }, enabled = !ui.ssBusy) { Text("Tout retélécharger") }
-                Text("Place utilisée par les images téléchargées : " + if (ui.imagesCacheKo >= 1024) "%.1f Mo".format(ui.imagesCacheKo / 1024f) else "${ui.imagesCacheKo} Ko", style = MaterialTheme.typography.bodySmall)
-                ui.ssMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                SwitchRow("Vidéos d'aperçu des jeux", "Environ 2 à 5 Mo par jeu. Elles passent en fond quand un jeu reste choisi.", ui.dlVideos, vm::setDlVideos)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button({ vm.downloadSupports() }, enabled = !ui.ssBusy) { Text(if (ui.ssBusy) "Téléchargement en cours…" else "Récupérer ce qui manque") }
+                    if (ui.ssBusy) OutlinedButton({ vm.stopDownload() }) { Text("Arrêter") }
+                }
+                ui.ssMsg?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
+                OutlinedButton({ vm.downloadSupports(retryMissing = true) }, enabled = !ui.ssBusy) { Text("Réessayer les jeux sans image") }
+                OutlinedButton({ vm.redownloadAllImages() }, enabled = !ui.ssBusy) { Text("Tout retélécharger (images)") }
+                if (ui.videos.isNotEmpty()) OutlinedButton({ vm.deleteVideos() }, enabled = !ui.ssBusy) { Text("Supprimer les vidéos (${ui.videos.size})") }
+                Text("Place utilisée : " + if (ui.imagesCacheKo >= 1024) "%.1f Mo".format(ui.imagesCacheKo / 1024f) else "${ui.imagesCacheKo} Ko", style = MaterialTheme.typography.bodySmall)
+                ChoiceRow("Vidéos d'aperçu dans la bibliothèque", listOf("off" to "Aucune", "mute" to "Sans le son", "sound" to "Avec le son"), ui.previewMode, vm::setPreviewMode)
+                SwitchRow(
+                    "Musique d'ambiance par console",
+                    "Dépose tes fichiers audio dans OdinSetup/Musique, nommés d'après la console : gba.mp3, snes.ogg, ps1.mp3… et menu.mp3 pour l'écran des consoles. Aucune musique n'est fournie avec l'appli." +
+                        (if (ui.musicFiles.isNotEmpty()) " Trouvées : ${ui.musicFiles.keys.sorted().joinToString(", ")}." else " Aucune trouvée pour l'instant."),
+                    ui.musicOn, vm::setMusicOn,
+                )
+                Text("Compte ScreenScraper", style = MaterialTheme.typography.titleSmall)
+                Text("Identifiants développeur donnés par ScreenScraper sur demande (forum screenscraper.fr). Ton compte personnel est facultatif : il augmente le quota quotidien.", style = MaterialTheme.typography.bodySmall)
+                Field("Identifiant développeur ScreenScraper", vm.ssDevId) { vm.setSsDevId(it) }
+                Field("Mot de passe développeur ScreenScraper", vm.ssDevPass, secret = true) { vm.setSsDevPass(it) }
+                Field("Ton compte ScreenScraper (facultatif)", vm.ssUser) { vm.setSsUser(it) }
+                Field("Mot de passe du compte (facultatif)", vm.ssPass, secret = true) { vm.setSsPass(it) }
+                Text("Tes propres images", style = MaterialTheme.typography.titleSmall)
+                Text("Si tu as déjà des images de supports (Skraper, ES-DE), copie-les dans le dossier ci-dessous, une par jeu, au même nom que la ROM, dans un sous-dossier dont le nom contient « support » ou « physicalmedia ». Le dossier ES-DE/downloaded_media est lu aussi.", style = MaterialTheme.typography.bodySmall)
+                Field("Dossier des images de supports (dans le stockage)", ui.supportsDir) { vm.setSupportsDir(it) }
+                OutlinedButton({ vm.refreshSupports() }) { Text("Chercher mes images de supports") }
+                ui.supportsMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                SwitchRow(
+                    "Lecture directe des fichiers (rapide)",
+                    "L'appli se donne, par Shizuku, l'accès Android « tous les fichiers » pour lire elle-même tes jeux, images et musiques : la bibliothèque s'ouvre bien plus vite. " +
+                        "Coupé, tout passe par Shizuku, plus lentement. État : " +
+                        (if (ui.directFiles) "active." else if (ui.directFilesWanted) "pas encore active (elle s'active à l'ouverture de la bibliothèque, Shizuku prêt)." else "coupée.") +
+                        " L'autorisation se retire dans Paramètres Android > Applis > Odin Setup.",
+                    ui.directFilesWanted, vm::setDirectFiles,
+                )
             }
         }
         item { DiagnosticCard(vm, ui) }
@@ -153,7 +182,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Crédits et licence", style = MaterialTheme.typography.titleMedium)
                 Text("Odin Setup est publié sous licence GNU GPL v3.0.", style = MaterialTheme.typography.bodySmall)
-                Text("Images de jaquettes : Libretro thumbnails, SteamGridDB, ScreenScraper (chacun garde ses droits). Les dessins de consoles, cartouches et disques sont réalisés dans l'appli. Logos et textures perso : dossier OdinSetup/Assets de ton appareil, sous ta responsabilité.", style = MaterialTheme.typography.bodySmall)
+                Text("Jaquettes : Libretro thumbnails, SteamGridDB. Supports scannés, photos de consoles et vidéos d'aperçu : ScreenScraper (screenscraper.fr). Listes de jeux : libretro-database (No-Intro, Redump). Chacun garde ses droits. Les dessins de consoles, cartouches et disques sont réalisés dans l'appli. Logos, textures et musiques perso : dossiers OdinSetup/Assets et OdinSetup/Musique de ton appareil, sous ta responsabilité.", style = MaterialTheme.typography.bodySmall)
                 Text("Inspirations de style : Cartouche (Hakimba), slot. (Baggio94), RetroHrai!.", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -169,8 +198,8 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 ui.sharedCoresDir, vm::setSharedCoresDir,
             )
         }
-        item { Field("Dépôt de pilotes Turnip (owner/repo)", vm.turnipRepo, vm::setTurnipRepo) }
-        item { Field("Filtre regex sur le nom du .zip (ex. 740|a7)", vm.turnipRegex, vm::setTurnipRegex) }
+        item { Field("Dépôt de pilotes Turnip (owner/repo)", vm.turnipRepo, onSave = vm::setTurnipRepo) }
+        item { Field("Filtre regex sur le nom du .zip (ex. 740|a7)", vm.turnipRegex, onSave = vm::setTurnipRegex) }
         item {
             androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
                 androidx.compose.material3.Text("Mise à jour d'Odin Setup", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
@@ -181,9 +210,9 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 ui.selfUpdateMsg?.let { androidx.compose.material3.Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodySmall) }
             }
         }
-        item { Field("Jeton GitHub (mises à jour de l'appli, envoi du diagnostic, limite de requêtes)", vm.githubToken, vm::setGithubToken) }
-        item { Field("Clé API SteamGridDB (jaquettes Switch et jeux sans jaquette)", vm.steamGridKey, vm::setSteamGridKey) }
-        item { Field("URL Raw des profils d'appareil (optionnel)", vm.profilesUrl, vm::setProfilesUrl) }
+        item { Field("Jeton GitHub (mises à jour de l'appli, envoi du diagnostic, limite de requêtes)", vm.githubToken, secret = true, onSave = vm::setGithubToken) }
+        item { Field("Clé API SteamGridDB (jaquettes Switch et jeux sans jaquette)", vm.steamGridKey, secret = true, onSave = vm::setSteamGridKey) }
+        item { Field("URL Raw des profils d'appareil (optionnel)", vm.profilesUrl, onSave = vm::setProfilesUrl) }
         item { OutlinedButton(vm::refreshProfiles) { Text("Actualiser les profils depuis l'URL") } }
         ui.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }
     }

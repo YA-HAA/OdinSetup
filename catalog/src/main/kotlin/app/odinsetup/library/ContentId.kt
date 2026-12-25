@@ -81,9 +81,10 @@ object ZipDirectory {
 
 /**
  * Reconnaît les jeux par le contenu du fichier (CRC32) et non par son nom : jaquette et nom officiel
- * sont trouvés même si le fichier est mal nommé. Cartouches seulement (les disques demandent un autre procédé).
+ * sont trouvés même si le fichier est mal nommé. Cartouches seulement (les disques : voir DiscIdentifier).
+ * Avec la lecture directe ([files]), l'appli calcule elle-même les empreintes : bien plus rapide qu'une commande par fichier.
  */
-class ContentIdentifier(private val shell: PrivilegedShell, private val http: Http, private val dir: File) {
+class ContentIdentifier(private val shell: PrivilegedShell, private val http: Http, private val dir: File, private val files: FileAccess = FileAccess(shell)) {
     companion object {
         /** Console → liste No-Intro de libretro-database. */
         val dats: Map<String, String> = mapOf(
@@ -95,8 +96,35 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
         )
         private const val BATCH = 5
         private const val MAX_SIZE = 600L * 1024 * 1024
-        /** Les .n64 et .v64 n'ont pas l'ordre d'octets des listes (.z64) : leur CRC ne correspondrait à rien. */
-        private val skipExt = setOf("n64", "v64", "7z")
+        /**
+         * Les .n64 et .v64 n'ont pas l'ordre d'octets des listes (.z64). En lecture directe, l'appli remet les octets dans l'ordre avant de
+         * calculer l'empreinte ; par le shell elle ne sait pas le faire : ces fichiers sont alors laissés de côté.
+         */
+        private val swappedExt = setOf("n64", "v64")
+        private val skipExt = swappedExt + "7z"
+
+        /**
+         * Ordre des octets d'une ROM Nintendo 64 d'après ses 4 premiers octets : « z64 » (celui des listes), « v64 » (octets échangés deux à deux),
+         * « n64 » (mots de 4 octets inversés) ; null s'il n'est pas reconnaissable.
+         */
+        fun n64Order(h: ByteArray): String? {
+            if (h.size < 4) return null
+            val v = (0..3).map { h[it].toInt() and 0xFF }
+            return when (v) {
+                listOf(0x80, 0x37, 0x12, 0x40) -> "z64"
+                listOf(0x37, 0x80, 0x40, 0x12) -> "v64"
+                listOf(0x40, 0x12, 0x37, 0x80) -> "n64"
+                else -> null
+            }
+        }
+
+        /** Remet les [n] premiers octets de [buf] dans l'ordre « z64 ». */
+        fun n64Swap(buf: ByteArray, n: Int, order: String) {
+            when (order) {
+                "v64" -> { var i = 0; while (i + 1 < n) { val t = buf[i]; buf[i] = buf[i + 1]; buf[i + 1] = t; i += 2 } }
+                "n64" -> { var i = 0; while (i + 3 < n) { val a = buf[i]; val b = buf[i + 1]; buf[i] = buf[i + 3]; buf[i + 1] = buf[i + 2]; buf[i + 2] = b; buf[i + 3] = a; i += 4 } }
+            }
+        }
         private val hashToken = Regex("^[0-9a-fA-F]{32}\\b")
 
         /** Même nettoyage que les noms de jaquettes libretro. */
@@ -151,23 +179,48 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
         return out
     }
 
-    private suspend fun statAll(games: List<Game>): Map<String, Pair<Long, Long>> {
-        val out = mutableMapOf<String, Pair<Long, Long>>()
-        for (chunk in games.chunked(60)) {
-            val script = chunk.mapIndexed { i, g -> "echo @@$i; stat -c '%s %Y' ${Cmd.quote(g.path)} 2>/dev/null" }.joinToString("; ")
-            val text = shell.exec(script).output
-            for ((i, block) in splitBlocks(text)) {
-                val t = block.trim().split(' ')
-                if (t.size == 2) out[chunk.getOrNull(i)?.path ?: continue] = (t[0].toLongOrNull() ?: continue) to (t[1].toLongOrNull() ?: continue)
-            }
-        }
-        return out
-    }
+    private suspend fun statAll(games: List<Game>): Map<String, Pair<Long, Long>> = files.stat(games.map { it.path })
 
-    private fun splitBlocks(text: String): List<Pair<Int, String>> {
-        val parts = text.split(Regex("(?m)^@@(\\d+)\\s*$"))
-        val ids = Regex("(?m)^@@(\\d+)\\s*$").findAll(text).map { it.groupValues[1].toInt() }.toList()
-        return ids.mapIndexed { k, id -> id to parts.getOrElse(k + 1) { "" } }
+    /** Nombre de fichiers dont l'empreinte a été calculée par l'appli elle-même au dernier passage (pour le diagnostic). */
+    @Volatile private var directCount = 0
+
+    /**
+     * Empreintes calculées par l'appli (lecture directe du fichier) : mêmes valeurs que par le shell.
+     * null si le fichier n'est pas lisible directement ou si la lecture échoue : on passe alors par le shell.
+     */
+    private suspend fun directHash(g: Game, size: Long, ext: String): List<String>? = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        if (!files.direct(g.path)) return@withContext null
+        try {
+            if (ext == "zip") {
+                for (n in listOf(4096, 65600)) {
+                    val take = minOf(n.toLong(), size).toInt()
+                    val bytes = files.read(g.path, size - take, take) ?: return@withContext null
+                    val crcs = ZipDirectory.crcs(bytes)
+                    if (crcs.isNotEmpty()) return@withContext crcs
+                    if (bytes.size < n) break
+                }
+                // Annuaire introuvable : le shell redonne son avis (et note l'erreur).
+                return@withContext null
+            }
+            // Nintendo 64 : l'ordre des octets se lit dans le fichier (l'extension ment parfois) ; l'empreinte est calculée dans l'ordre des listes.
+            val order = if (g.system != "n64") "z64" else (files.read(g.path, 0, 4)?.let { n64Order(it) } ?: if (ext in swappedExt) ext else "z64")
+            val md = java.security.MessageDigest.getInstance("MD5")
+            File(g.path).inputStream().use { input ->
+                // Copieurs SNES : 512 octets d'en-tête ajoutés devant la ROM, absents des listes.
+                if (g.system == "snes" && size % 1024 == 512L) { var left = 512L; while (left > 0) { val k = input.skip(left); if (k <= 0) throw java.io.IOException("en-tête illisible"); left -= k } }
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    // Tampon rempli en entier avant de remettre les octets dans l'ordre : les échanges se font par groupes de 2 ou 4.
+                    var n = 0
+                    while (n < buf.size) { val k = input.read(buf, n, buf.size - n); if (k < 0) break; n += k }
+                    if (n == 0) break
+                    if (order != "z64") n64Swap(buf, n, order)
+                    md.update(buf, 0, n)
+                    if (n < buf.size) break
+                }
+            }
+            listOf(md.digest().joinToString("") { "%02X".format(it) })
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
     }
 
     /** Dernière erreur rencontrée (pour le diagnostic). */
@@ -180,6 +233,9 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
     private suspend fun hashOne(g: Game, size: Long): List<String> {
         val q = Cmd.quote(g.path)
         val ext = g.path.substringAfterLast('.', "").lowercase()
+        directHash(g, size, ext)?.let { directCount++; return it }
+        // Octets dans le désordre et pas de lecture directe : pas d'empreinte fiable possible.
+        if (ext in swappedExt) return emptyList()
         if (ext == "zip") {
             for (n in listOf(4096, 65600)) {
                 val bytes = ZipDirectory.fromHex(shell.exec("tail -c $n $q 2>/dev/null | od -An -v -tx1").output)
@@ -223,19 +279,28 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
 
     suspend fun identify(games: List<Game>, nameGuess: (Game) -> String? = { null }, onProgress: (Int, Int) -> Unit = { _, _ -> }): Map<String, String> {
         val todo = games.filter {
-            it.system in dats && it.path.substringAfterLast('.', "").lowercase() !in skipExt && Cmd.validPath(it.path)
+            val ext = it.path.substringAfterLast('.', "").lowercase()
+            it.system in dats && Cmd.validPath(it.path) && (ext !in skipExt || (ext in swappedExt && files.direct(it.path)))
         }
         if (todo.isEmpty()) return emptyMap()
+        directCount = 0
         val stats = statAll(todo)
         val saved = loadResults()
         val out = mutableMapOf<String, String>()
         val verdicts = mutableMapOf<String, RomCheck>()
+        // Une seule fois : les ROMs Nintendo 64 restées « inconnues » avant que l'appli sache remettre leurs octets dans l'ordre sont réexaminées.
+        val orderMark = File(dir, "n64-ordre.txt")
+        val recheck = if (orderMark.exists()) emptySet() else {
+            val readable = todo.filter { it.system == "n64" && files.direct(it.path) }
+            if (readable.isNotEmpty()) runCatching { dir.mkdirs(); orderMark.writeText("1") }
+            readable.filter { saved[it.path]?.code == "U" }.map { it.path }.toSet()
+        }
         // 1. Fichiers déjà analysés et inchangés : on reprend le résultat gardé, sans rien recalculer ni charger.
         val pending = mutableListOf<Game>()
         for (g in todo) {
             val st = stats[g.path]
             val r = saved[g.path]
-            if (st != null && r != null && r.size == st.first && r.mtime == st.second) {
+            if (st != null && r != null && r.size == st.first && r.mtime == st.second && g.path !in recheck) {
                 if (r.name.isNotEmpty()) out[g.path] = r.name
                 verdicts[g.path] = when (r.code) { "O" -> RomCheck.Ok; "B" -> RomCheck.Broken(r.reason); else -> RomCheck.Unknown(r.reason) }
             } else if (st != null) pending += g
@@ -248,7 +313,7 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
                 val st = stats[g.path]!!
                 if (st.first > MAX_SIZE) return@filter false
                 val c = cache[g.path]?.first
-                c == null || c.size != st.first || c.mtime != st.second
+                c == null || c.size != st.first || c.mtime != st.second || g.path in recheck
             }
             var done = 0
             onProgress(0, missing.size)
@@ -273,6 +338,8 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
                     val st = stats[g.path]!!
                     val hashes = cache[g.path]?.second.orEmpty()
                     val isZip = g.path.substringAfterLast('.', "").lowercase() == "zip"
+                    // .n64 / .v64 dont la lecture directe a échoué : pas de verdict, on réessaiera.
+                    if (hashes.isEmpty() && g.path.substringAfterLast('.', "").lowercase() in swappedExt) continue
                     val name = table?.let { t -> hashes.firstNotNullOfOrNull { t.byHash[it] } }
                     // Verdicts qu'on ne garde pas (on réessaiera) : fichier non lu, ou liste officielle indisponible.
                     var keep = true
@@ -301,7 +368,7 @@ class ContentIdentifier(private val shell: PrivilegedShell, private val http: Ht
             }
         }
         checks = verdicts
-        summary = "${todo.size} cartouche(s) examinée(s), ${todo.size - pending.size} reprise(s) du cache, ${pending.size} analysée(s), ${out.size} reconnue(s), listes No-Intro : $tablesOk chargée(s) / $tablesKo en échec" +
+        summary = "${todo.size} cartouche(s) examinée(s), ${todo.size - pending.size} reprise(s) du cache, ${pending.size} analysée(s) (dont $directCount en lecture directe), ${out.size} reconnue(s), listes No-Intro : $tablesOk chargée(s) / $tablesKo en échec" +
             (if (lastError.isNotBlank()) " · dernière erreur : $lastError" else "")
         return out
     }

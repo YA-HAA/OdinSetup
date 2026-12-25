@@ -65,7 +65,9 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
 @Composable
 private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     val ui by vm.ui.collectAsState()
-    LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary(); vm.refreshManualSteps() }
+    val resumed by rememberResumed()
+    LaunchedEffect(Unit) { vm.refreshManualSteps() }
+    LaunchedEffect(resumed) { if (resumed && !ui.libraryScanned) vm.scanLibrary() }
     var query by rememberSaveable { mutableStateOf("") }
     var system by rememberSaveable { mutableStateOf<String?>(null) }
     // Les compteurs des consoles suivent la recherche : « GameCube (1) » veut dire 1 résultat pour ce qui est tapé.
@@ -76,7 +78,7 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("🔍 Chercher un jeu") })
-            OutlinedButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy) { Text("Actualiser") }
+            OutlinedButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy && !ui.coversBusy) { Text("Actualiser") }
             OutlinedButton(onFrontEnd) { Text("Mode console") }
         }
         if (ui.library.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -149,7 +151,7 @@ private fun GameCard(game: Game, cover: String?, coverUrl: String?, badge: app.o
         Box(Modifier.fillMaxWidth().aspectRatio(0.75f).background(Color(0xFF20232B)), contentAlignment = Alignment.Center) {
             // Le nom reste dessous : si la jaquette n'existe pas, c'est lui qu'on voit.
             Text(game.title, Modifier.padding(8.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
-            (coverUrl ?: LibrarySystems.coverUrl(game, cover))?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
+            (coverUrl ?: LibrarySystems.coverUrl(game, cover))?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = if (game.system == app.odinsetup.autosetup.RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
         }
         Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(game.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
@@ -181,14 +183,14 @@ fun RomReportDialogs(ui: AppUi, vm: AppViewModel) {
             title = { Text("Analyse des ROMs") },
             text = {
                 LazyColumn {
-                    item { Text("$ok conforme(s) à la liste officielle · ${unknown.size} inconnue(s) · ${broken.size} abîmée(s)", style = MaterialTheme.typography.bodyMedium) }
+                    item { Text("$ok reconnu(s) dans la liste officielle · ${unknown.size} inconnu(s) · ${broken.size} abîmé(s)", style = MaterialTheme.typography.bodyMedium) }
                     if (broken.isNotEmpty()) item { Text("À refaire (fichier abîmé) :", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall) }
                     items(broken.entries.toList()) { (path, c) ->
                         Text(path.substringAfterLast('/') + "\n→ " + (c as app.odinsetup.library.RomCheck.Broken).reason, Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
                     }
                     if (unknown.isNotEmpty()) item { Text("Pas dans la liste officielle (pas forcément abîmées : traductions, hacks…) :", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.titleSmall) }
-                    items(unknown.keys.toList()) { path -> Text(path.substringAfterLast('/'), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall) }
-                    item { Text("Seules les cartouches sont vérifiées (Game Boy, GBA, NES, SNES, N64 .z64, DS, Sega 8/16 bits, PC Engine). Les disques ne le sont pas.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall) }
+                    items(unknown.entries.toList()) { (path, c) -> Text(path.substringAfterLast('/') + ((c as? app.odinsetup.library.RomCheck.Unknown)?.reason?.takeIf { "série" in it || "en-tête" in it }?.let { "\n→ $it" } ?: ""), Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodySmall) }
+                    item { Text("Cartouches (Game Boy, GBA, NES, SNES, N64, DS, Sega 8/16 bits, PC Engine) : contenu comparé à la liste officielle ; les .n64 et .v64 le sont quand la lecture directe des fichiers est active. Disques (GameCube, Wii, PlayStation, PS2, PSP, Saturn, Dreamcast) : numéro de série lu dans le fichier (y compris .rvz, .gcz, .wbfs, .cso et .pbp), taille et pistes vérifiées ; un .chd n'est contrôlé que sur sa taille.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall) }
                 }
             },
             confirmButton = { TextButton({ vm.openRomReport(false) }) { Text("Fermer") } },

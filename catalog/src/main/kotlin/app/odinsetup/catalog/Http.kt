@@ -3,6 +3,7 @@ package app.odinsetup.catalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Cache
+import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -43,6 +44,38 @@ class Http(
             if (len > maxBytes) return@use null
             val bytes = r.body?.bytes() ?: return@use null
             if (bytes.size > maxBytes) null else bytes
+        }
+    }
+
+    /**
+     * Télécharge un gros fichier (vidéo) directement vers [dest], sans le garder en mémoire ni dans le cache.
+     * Faux si le code n'est pas 200, si le fichier dépasse [maxBytes] ou si l'écriture échoue ([dest] est alors effacé).
+     */
+    suspend fun getToFile(url: String, dest: File, maxBytes: Long): Boolean = withContext(Dispatchers.IO) {
+        require(url.startsWith("https://")) { "HTTPS obligatoire : $url" }
+        val rb = Request.Builder().url(url).header("User-Agent", USER_AGENT).cacheControl(CacheControl.Builder().noStore().build())
+        client.newCall(rb.build()).execute().use { r ->
+            val body = r.body
+            if (r.code != 200 || body == null || body.contentLength() > maxBytes) return@use false
+            val ok = try {
+                dest.parentFile?.mkdirs()
+                var total = 0L
+                dest.outputStream().use { out ->
+                    body.byteStream().use { input ->
+                        val buf = ByteArray(65536)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n < 0) break
+                            total += n
+                            if (total > maxBytes) throw java.io.IOException("fichier trop gros")
+                            out.write(buf, 0, n)
+                        }
+                    }
+                }
+                total > 0
+            } catch (e: Exception) { false }
+            if (!ok) dest.delete()
+            ok
         }
     }
 

@@ -4,7 +4,7 @@ Appli Android (Kotlin + Jetpack Compose, thème noir OLED) pour configurer une c
 
 ## Télécharger l'APK
 
-Chaque build de `main` publie une release : https://github.com/YA-HAA/OdinSetup/releases/latest (fichier `OdinSetup.apk`). Dépôt privé : il faut être connecté à GitHub.
+Chaque build de `main` publie une release : https://github.com/YA-HAA/OdinSetup/releases/latest (fichier `OdinSetup.apk`).
 
 ## Compiler avec GitHub Actions
 
@@ -31,6 +31,16 @@ Chaque build de `main` publie une release : https://github.com/YA-HAA/OdinSetup/
 ## Navigation
 
 L1 / R1 changent d'onglet ; le D-pad et A naviguent dans les écrans ; tout fonctionne aussi au tactile.
+
+Dans « Ma Bibliothèque » : ◀ ▶ choisissent une console ou un jeu, A ouvre ou lance, B revient, Y ajoute aux favoris ; une fois dans une console, L1 / R1 passent à la console voisine.
+
+## Ma Bibliothèque
+
+- Les jeux sont reconnus par leur contenu, pas par leur nom de fichier : empreinte pour les cartouches (listes No-Intro), numéro de série lu dans le fichier pour les disques GameCube, Wii, PlayStation, PS2, PSP, Saturn et Dreamcast (listes Redump). Les fichiers vides ou tronqués et les pistes manquantes sont signalés dans « Analyser les ROMs ».
+- Images des vrais disques et cartouches, photos des consoles et vidéos d'aperçu : téléchargées depuis ScreenScraper avec tes identifiants (Réglages), une fois par jeu, puis gardées sur l'appareil. L'appli ne fournit ni jeu, ni BIOS, ni image.
+- Musique d'ambiance : tes propres fichiers audio dans `OdinSetup/Musique`, nommés d'après la console (`gba.mp3`, `snes.ogg`, `ps1.mp3`…) ; `menu.mp3` pour l'écran des consoles. Rien n'est fourni.
+- Favoris (bouton Y) et jeux récents apparaissent comme deux consoles en tête du ruban.
+- Lecture directe des fichiers : pour ouvrir la bibliothèque vite, l'appli se donne par Shizuku l'accès Android « tous les fichiers » (lecture des jeux, images et musiques). Le réglage se coupe dans Réglages ; l'autorisation se retire dans les paramètres Android de l'appli. Sans elle, tout passe par Shizuku, plus lentement.
 
 ## Avant le premier Auto-Setup
 
