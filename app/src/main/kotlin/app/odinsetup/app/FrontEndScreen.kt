@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,7 +34,9 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +46,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -93,8 +97,16 @@ import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 
+/** « Consoles » qui n'en sont pas : jeux favoris et derniers jeux lancés. */
+internal const val SYS_FAVORITES = "favoris"
+internal const val SYS_RECENTS = "recents"
+
+/** Nom affiché d'une console, y compris Favoris et Récents. */
+internal fun sysLabel(key: String?): String = when (key) { SYS_FAVORITES -> "Favoris"; SYS_RECENTS -> "Récents"; else -> RomSystems.label(key) }
+
 /** Couleur d'ambiance de chaque console (fond de sa tuile et halo). */
 private fun tint(system: String): Color = when (system) {
+    SYS_FAVORITES -> Color(0xFFE0A526); SYS_RECENTS -> Color(0xFF26A69A)
     "gb", "gbc" -> Color(0xFF8BAC0F); "gba" -> Color(0xFF5B4FCF); "nes" -> Color(0xFFC62828); "snes" -> Color(0xFF7B1FA2)
     "n64" -> Color(0xFF2E7D32); "nds", "n3ds" -> Color(0xFF0097A7); "gc" -> Color(0xFF512DA8); "wii", "wiiu" -> Color(0xFF29B6F6)
     "switch" -> Color(0xFFE53935); "psx", "ps2", "psp", "psvita" -> Color(0xFF1565C0); "megadrive", "mastersystem", "gamegear", "saturn", "dreamcast" -> Color(0xFF0D47A1)
@@ -109,58 +121,93 @@ private fun tint(system: String): Color = when (system) {
 @Composable
 fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
     val ui by vm.ui.collectAsState()
-    LaunchedEffect(Unit) { if (!ui.libraryScanned) vm.scanLibrary(); vm.refreshManualSteps(); vm.refreshImagesCache() }
+    val resumed by rememberResumed()
+    LaunchedEffect(Unit) { vm.refreshManualSteps(); vm.refreshImagesCache() }
+    // Lecture de la bibliothèque à l'ouverture, et à chaque retour dans l'appli tant qu'elle n'a pas abouti (Shizuku démarré entre-temps).
+    LaunchedEffect(resumed) { if (resumed && !ui.libraryScanned) vm.scanLibrary() }
     var system by remember { mutableStateOf<String?>(null) }
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var inserting by remember { mutableStateOf<Game?>(null) }
-    val bySystem = remember(ui.library) { ui.library.groupBy { it.system } }
-    val systems = remember(bySystem) { bySystem.keys.sortedBy { if (it == RomSystems.PORTS) "" else RomSystems.label(it) } }
+    // Silence juste après un lancement : ni musique ni vidéo pendant que l'émulateur prend la main.
+    var hush by remember { mutableStateOf(false) }
+    LaunchedEffect(hush) { if (hush) { kotlinx.coroutines.delay(8000); hush = false } }
+    val bySystem = remember(ui.library, ui.favorites, ui.recents) {
+        val byPath = ui.library.associateBy { it.path }
+        val extra = LinkedHashMap<String, List<Game>>()
+        ui.recents.mapNotNull { byPath[it] }.takeIf { it.isNotEmpty() }?.let { extra[SYS_RECENTS] = it }
+        ui.library.filter { it.path in ui.favorites }.takeIf { it.isNotEmpty() }?.let { extra[SYS_FAVORITES] = it }
+        extra + ui.library.groupBy { it.system }
+    }
+    // Récents et Favoris d'abord, puis Ports & Natif, puis les consoles par ordre alphabétique.
+    val systems = remember(bySystem) { bySystem.keys.sortedBy { when (it) { SYS_RECENTS -> " 0"; SYS_FAVORITES -> " 1"; RomSystems.PORTS -> " 2"; else -> RomSystems.label(it) } } }
+    // Une console ouverte qui se vide (dernier favori retiré…) : retour au ruban.
+    if (system != null && system !in bySystem) system = null
     val focus = remember { FocusRequester() }
     LaunchedEffect(system) { runCatching { focus.requestFocus() } }
 
+    // Musique d'ambiance : celle de la console ouverte, sinon celle du menu. Coupée pendant un lancement, quand une vidéo a le son, et quand l'appli n'est plus à l'écran.
+    val music = remember { AmbientMusic() }
+    DisposableEffect(Unit) { onDispose { music.release() } }
+    val track = if (ui.musicOn) (ui.musicFiles[system ?: "menu"] ?: ui.musicFiles["menu"]) else null
+    val quiet = inserting != null || hush || !resumed
+    val videoWithSound = ui.previewMode == "sound" && system != null && selectedGame?.let { ui.videos[it.path] } != null
+    LaunchedEffect(track, quiet, videoWithSound) { if (track != null && !quiet && !videoWithSound) music.play(track) else music.pause() }
+
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
         .onPreviewKeyEvent { e ->
+            val shoulder = e.key == Key.ButtonL1 || e.key == Key.ButtonL2 || e.key == Key.ButtonR1 || e.key == Key.ButtonR2
             if (e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && system != null) { system = null; true }
-            else if (e.type == KeyEventType.KeyDown && system != null && systems.size > 1 && (e.key == Key.ButtonL1 || e.key == Key.ButtonL2 || e.key == Key.ButtonR1 || e.key == Key.ButtonR2)) {
-                // L1/L2 : console précédente ; R1/R2 : console suivante.
-                val i = systems.indexOf(system).coerceAtLeast(0); val n = systems.size
-                system = systems[if (e.key == Key.ButtonL1 || e.key == Key.ButtonL2) (i - 1 + n) % n else (i + 1) % n]; selectedGame = null; true
+            else if (shoulder && system != null && systems.size > 1) {
+                // L1/L2 : console précédente ; R1/R2 : console suivante. Le relâchement du bouton est avalé aussi : sinon il changerait d'onglet.
+                if (e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) {
+                    val i = systems.indexOf(system).coerceAtLeast(0); val n = systems.size
+                    system = systems[if (e.key == Key.ButtonL1 || e.key == Key.ButtonL2) (i - 1 + n) % n else (i + 1) % n]; selectedGame = null
+                }
+                true
             } else false
         }) {
         RomReportDialogs(ui, vm)
-        Backdrop(ui, vm, system, selectedGame, bySystem)
+        Backdrop(ui, vm, system, selectedGame, bySystem, playVideo = !quiet)
         system?.let { FloatingBackground(it, ui.frontBg, ui.customAssets[it], tint(it)) }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (system != null) TextButton({ system = null }) { Text("◀ Consoles", color = Color.White) }
-                Text(if (system == null) "Ma Bibliothèque" else RomSystems.label(system), Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
-                TextButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy) { Text(if (ui.libraryBusy) "…" else "Actualiser", color = Color.White) }
+                Text(if (system == null) "Ma Bibliothèque" else sysLabel(system), Modifier.weight(1f), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                TextButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy && !ui.coversBusy) { Text(if (ui.libraryBusy) "…" else "Actualiser", color = Color.White) }
                 TextButton(onList) { Text("Liste", color = Color.White) }
             }
             if (ui.coversBusy) Text(ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…",
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp, textAlign = TextAlign.Center)
+            ui.libraryMsg?.takeIf { ui.library.isNotEmpty() }?.let {
+                Text(it, Modifier.fillMaxWidth().padding(horizontal = 16.dp), color = Color(0xFFFFCC80), fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis)
+            }
             if (ui.library.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(ui.libraryMsg ?: if (ui.libraryBusy) "Recherche des jeux…" else "Aucun jeu trouvé.", color = Color.White, textAlign = TextAlign.Center, modifier = Modifier.padding(32.dp))
                 }
             } else Crossfade(system, Modifier.fillMaxSize(), animationSpec = tween(300), label = "vue") { sys ->
-                if (sys == null) ConsoleRibbon(systems, bySystem, ui.consolePhotos + ui.customAssets) { vm.noteFrontEnd("ouvre la console $it"); system = it; selectedGame = null }
+                if (sys == null) ConsoleRibbon(
+                    systems, bySystem, ui.consolePhotos + ui.customAssets,
+                    portIcons = remember(ui.portIcons) { ui.portIcons.values.take(4) },
+                ) { vm.noteFrontEnd("ouvre la console $it"); system = it; selectedGame = null }
                 else Column(Modifier.fillMaxSize()) {
                     SystemPills(systems, sys) { system = it; selectedGame = null }
-                    Shelf(sys, bySystem[sys].orEmpty().sortedBy { it.title.lowercase() }, ui, vm, onRename = { vm.planRename(); onList() }, onLaunch = { inserting = it }) { selectedGame = it }
+                    // Les récents restent dans l'ordre du plus récent au plus ancien ; partout ailleurs, ordre alphabétique.
+                    val games = bySystem[sys].orEmpty().let { list -> if (sys == SYS_RECENTS) list else list.sortedBy { it.title.lowercase() } }
+                    Shelf(sys, games, ui, vm, onRename = { vm.planRename(); onList() }, onLaunch = { inserting = it }) { selectedGame = it }
                 }
             }
         }
         if (!ui.libraryWelcomed && ui.library.isNotEmpty() && !ui.libraryBusy) WelcomeOverlay(ui, vm, bySystem)
         inserting?.let { g ->
-            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system]) { vm.launchGame(g); inserting = null }
+            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system]) { hush = true; vm.launchGame(g); inserting = null }
         }
     }
 }
 
 /** Fond : jaquettes qui flottent doucement derrière un voile ; sur l'étagère, capture du jeu choisi, floutée et en lent zoom. */
 @Composable
-private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, bySystem: Map<String, List<Game>>) {
+private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, bySystem: Map<String, List<Game>>, playVideo: Boolean = true) {
     val c1 by rememberClock(80000)
     val c2 by rememberClock(28000)
     val drift = 1f - abs(2f * c1 - 1f)
@@ -171,6 +218,13 @@ private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, 
         val url = LibrarySystems.snapUrl(game, ui.covers[game.path]) ?: LibrarySystems.coverUrl(game, ui.covers[game.path])
         Crossfade(url, Modifier.fillMaxSize(), animationSpec = tween(700), label = "snap") { u ->
             if (u != null) AsyncImage(u, null, Modifier.fillMaxSize().blur(28.dp).graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = (drift - 0.5f) * 60f }.alpha(0.55f), contentScale = ContentScale.Crop)
+        }
+        // Vidéo d'aperçu (téléchargée depuis ScreenScraper) : elle remplace le fond dès que le jeu reste choisi un instant.
+        val video = if (playVideo && ui.previewMode != "off") ui.videos[game.path] else null
+        if (video != null) {
+            var show by remember(video) { mutableStateOf(false) }
+            LaunchedEffect(video) { kotlinx.coroutines.delay(900); show = true }
+            if (show) VideoPreview(video, sound = ui.previewMode == "sound", modifier = Modifier.fillMaxSize().alpha(0.85f))
         }
     } else {
         // Jaquettes flottantes : quelques-unes, très floues, qui dérivent lentement.
@@ -192,13 +246,29 @@ private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, 
     Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x66000000), Color(0xCC000000)))))
 }
 
-/** Ruban horizontal des consoles : la tuile centrale grossit, les autres s'écartent en perspective. */
+/** Ruban horizontal des consoles : la tuile centrale grossit, les autres s'écartent en perspective. Manette : ◀ ▶ pour choisir, A pour ouvrir. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game>>, assets: Map<String, String>, onOpen: (String) -> Unit) {
+private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game>>, assets: Map<String, String>, portIcons: List<String>, onOpen: (String) -> Unit) {
     val state = rememberLazyListState()
     val density = LocalDensity.current
-    BoxWithConstraints(Modifier.fillMaxSize()) {
+    val scope = rememberCoroutineScope()
+    val centered by remember(state) { androidx.compose.runtime.derivedStateOf {
+        val info = state.layoutInfo
+        val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
+        info.visibleItemsInfo.minByOrNull { abs((it.offset + it.size / 2f) - mid) }?.index ?: 0
+    } }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    BoxWithConstraints(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
+        if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+        when (e.key) {
+            Key.DirectionRight -> { scope.launch { state.animateScrollToItem((centered + 1).coerceAtMost(systems.lastIndex).coerceAtLeast(0)) }; true }
+            Key.DirectionLeft -> { scope.launch { state.animateScrollToItem((centered - 1).coerceAtLeast(0)) }; true }
+            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { if (e.nativeKeyEvent.repeatCount == 0) systems.getOrNull(centered)?.let(onOpen); true }
+            else -> false
+        }
+    }) {
         val half = with(density) { maxWidth.toPx() / 2f }
         val pad = (maxWidth - 190.dp) / 2
         LazyRow(
@@ -221,9 +291,23 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
                     Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent), start = Offset(dist * 300f, 0f), end = Offset(dist * 300f + 260f, 480f))))
                     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(12.dp)) {
                         val logo = assets[s]
-                        if (logo != null) AsyncImage(java.io.File(logo), RomSystems.label(s), modifier = Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f }, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
-                        else ConsoleArt(s, Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f })
-                        Text(RomSystems.label(s), color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(top = 10.dp))
+                        val art = Modifier.width(150.dp).height(120.dp).graphicsLayer { translationY = -dist * 10f }
+                        when {
+                            logo != null -> AsyncImage(java.io.File(logo), sysLabel(s), modifier = art, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
+                            s == SYS_FAVORITES || s == SYS_RECENTS -> Box(art, contentAlignment = Alignment.Center) { Text(if (s == SYS_FAVORITES) "⭐" else "🕘", fontSize = 72.sp) }
+                            // Ports & Natif : mosaïque des icônes des applis installées.
+                            s == RomSystems.PORTS && portIcons.isNotEmpty() -> Box(art, contentAlignment = Alignment.Center) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    portIcons.chunked(2).forEach { row ->
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            row.forEach { icon -> AsyncImage(java.io.File(icon), null, Modifier.size(if (portIcons.size <= 2) 68.dp else 54.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Fit) }
+                                        }
+                                    }
+                                }
+                            }
+                            else -> ConsoleArt(s, art)
+                        }
+                        Text(sysLabel(s), color = Color.White, fontWeight = FontWeight.Black, fontSize = 20.sp, textAlign = TextAlign.Center, maxLines = 2, modifier = Modifier.padding(top = 10.dp))
                         Text("${bySystem[s]?.size ?: 0} jeu(x)", color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
@@ -245,15 +329,22 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
         val mid = (info.viewportStartOffset + info.viewportEndOffset) / 2f
         info.visibleItemsInfo.minByOrNull { abs((it.offset + it.size / 2f) - mid) }?.index ?: 0
     } }
-    LaunchedEffect(centered, games) { onSelect(games.getOrNull(centered)); vm.loadSupports(games.subList((centered - 3).coerceAtLeast(0), (centered + 4).coerceAtMost(games.size))) }
+    LaunchedEffect(centered, games) {
+        onSelect(games.getOrNull(centered))
+        // La liste peut raccourcir d'un coup (ROMs isolées, favori retiré) : la plage reste toujours valide.
+        val from = (centered - 3).coerceIn(0, games.size)
+        vm.loadSupports(games.subList(from, (centered + 4).coerceIn(from, games.size)))
+    }
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     BoxWithConstraints(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (e.key) {
-            Key.DirectionRight -> { scope.launch { state.animateScrollToItem((centered + 1).coerceAtMost(games.lastIndex)) }; true }
+            Key.DirectionRight -> { scope.launch { state.animateScrollToItem((centered + 1).coerceAtMost(games.lastIndex).coerceAtLeast(0)) }; true }
             Key.DirectionLeft -> { scope.launch { state.animateScrollToItem((centered - 1).coerceAtLeast(0)) }; true }
-            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { games.getOrNull(centered)?.let { vm.noteFrontEnd("lance ${it.system} · bouton A"); onLaunch(it) }; true }
+            // Seul un nouvel appui lance le jeu : A resté enfoncé depuis le ruban des consoles ne compte pas.
+            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { if (e.nativeKeyEvent.repeatCount == 0) games.getOrNull(centered)?.let { vm.noteFrontEnd("lance ${it.system} · bouton A"); onLaunch(it) }; true }
+            Key.ButtonY -> { if (e.nativeKeyEvent.repeatCount == 0) games.getOrNull(centered)?.let(vm::toggleFavorite); true }
             else -> false
         }
     }) {
@@ -274,8 +365,10 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
             }
             val g = games.getOrNull(centered)
             Column(Modifier.padding(bottom = 18.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(g?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
+                val fav = g != null && g.path in ui.favorites
+                Text((if (fav) "★ " else "") + g?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 Text("${centered + 1} / ${games.size} · glisser vers le bas ou A pour insérer", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                if (g != null) TextButton({ vm.toggleFavorite(g) }) { Text(if (fav) "★ Retirer des favoris" else "☆ Ajouter aux favoris (Y)", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp) }
                 when (g?.let { ui.romChecks[it.path] }) {
                     is app.odinsetup.library.RomCheck.Broken -> Text("⚠️ ROM abîmée : voir « Analyser les ROMs » dans la liste", color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                     is app.odinsetup.library.RomCheck.Unknown -> Text("❔ Non reconnue (traduction, hack ou fichier abîmé)", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
@@ -301,7 +394,7 @@ private fun Shelf(system: String, games: List<Game>, ui: AppUi, vm: AppViewModel
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f)) {
             when (ui.frontView) {
-                "grid" -> { LaunchedEffect(system) { onSelect(null) }; GridShelf(games, ui, vm, onLaunch) }
+                "grid" -> { LaunchedEffect(system) { onSelect(null) }; GridShelf(games, ui, vm, onLaunch, onSelect) }
                 "list" -> ListShelf(games, ui, vm, onLaunch, onSelect)
                 else -> CarouselShelf(games, ui, vm, onRename, onLaunch, onSelect)
             }
@@ -321,7 +414,7 @@ private fun ShelfBar(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: (
             }
             TextButton({ vm.setGlassStyle(!ui.glassStyle) }) { Text("Style : " + if (ui.glassStyle) "Verre" else "Supports", color = Color.White, fontSize = 13.sp) }
         }
-        Text("L2 / R2 : changer de console · B : retour", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
+        Text("L1 / R1 : changer de console · Y ou appui long : favori · B : retour", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
     }
 }
 
@@ -335,9 +428,10 @@ private fun SupportFor(g: Game, ui: AppUi, vm: AppViewModel, dist: Float, select
     )
 }
 
-/** Petit support (vue grille) : même rendu que l'étagère, en réduit et sans animation. */
+/** Petit support (vue grille) : même rendu que l'étagère, en réduit et sans animation. Appui long : favori. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MiniSupport(g: Game, ui: AppUi, vm: AppViewModel, onTap: () -> Unit) {
+private fun MiniSupport(g: Game, ui: AppUi, vm: AppViewModel, selected: Boolean = false, onTap: () -> Unit) {
     val media = mediaFor(g, ui)
     val overlayFile = ui.customAssets["overlay:${g.system}"]
     val ov = overlayFile?.let { OverlayTable.all[g.system] }
@@ -345,7 +439,10 @@ private fun MiniSupport(g: Game, ui: AppUi, vm: AppViewModel, onTap: () -> Unit)
     LaunchedEffect(g.path) { vm.loadSupports(listOf(g)) }
     val url = ui.coverUrls[g.path] ?: LibrarySystems.coverUrl(g, ui.covers[g.path])
     Column(
-        Modifier.padding(4.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap),
+        Modifier.padding(2.dp).clip(RoundedCornerShape(12.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.14f) else Color.Transparent)
+            .border(2.dp, if (selected) Color.White.copy(alpha = 0.9f) else Color.Transparent, RoundedCornerShape(12.dp))
+            .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onLongClick = { vm.toggleFavorite(g) }, onClick = onTap).padding(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
@@ -356,23 +453,59 @@ private fun MiniSupport(g: Game, ui: AppUi, vm: AppViewModel, onTap: () -> Unit)
                 media == "disc" -> DiscView(url, null, g.title, 0f, Modifier.size(104.dp))
                 media == "cart" -> CartridgeView(g.system, g.title, url, null, (cartSpec(g.system).width * 0.5f).dp, 0f, 0.5f, Modifier, vm::coverFailed)
                 else -> Box(Modifier.width(80.dp).height(104.dp).clip(RoundedCornerShape(5.dp)).background(Color(0xFF242932))) {
-                    url?.let { AsyncImage(it, g.title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> vm.coverFailed(e.result.throwable.toString()) }) }
+                    url?.let { AsyncImage(it, g.title, Modifier.fillMaxSize(), contentScale = if (g.system == RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop, onError = { e -> vm.coverFailed(e.result.throwable.toString()) }) }
                 }
             }
         }
-        Text(g.title, color = Color.White, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp).width(112.dp))
+        Text((if (g.path in ui.favorites) "★ " else "") + g.title, color = Color.White, fontSize = 11.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp).width(112.dp))
     }
 }
 
-/** Vue grille : tous les jeux de la console d'un coup ; toucher un jeu l'insère et le lance. */
+/** Vue grille : tous les jeux de la console d'un coup ; toucher un jeu l'insère et le lance. Manette : croix pour se déplacer, A pour lancer, Y pour les favoris. */
 @Composable
-private fun GridShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: (Game) -> Unit) {
-    LazyVerticalGrid(GridCells.Adaptive(120.dp), Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp)) {
-        gridItems(games, key = { it.path }) { g -> MiniSupport(g, ui, vm) { onLaunch(g) } }
+private fun GridShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: (Game) -> Unit, onSelect: (Game?) -> Unit) {
+    val grid = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    // Le cadre de sélection n'apparaît qu'à partir du premier appui sur la manette : au doigt, il ne sert à rien.
+    var sel by remember(games) { mutableStateOf(-1) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val cols = ((maxWidth - 16.dp) / 124.dp).toInt().coerceAtLeast(1)
+        fun move(delta: Int) {
+            if (games.isEmpty()) return
+            val next = if (sel < 0) 0 else (sel + delta).coerceIn(0, games.lastIndex)
+            sel = next
+            onSelect(games[next])
+            // On ne fait défiler que si le jeu choisi sort de l'écran.
+            if (grid.layoutInfo.visibleItemsInfo.none { it.index == next }) scope.launch { grid.animateScrollToItem((next - cols).coerceAtLeast(0)) }
+        }
+        LazyVerticalGrid(
+            GridCells.Fixed(cols), Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
+                if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    Key.DirectionRight -> { move(1); true }
+                    Key.DirectionLeft -> { move(-1); true }
+                    Key.DirectionDown -> { move(cols); true }
+                    Key.DirectionUp -> { move(-cols); true }
+                    Key.ButtonA, Key.Enter, Key.DirectionCenter -> {
+                        // Premier appui sans jeu choisi : il choisit le premier ; ensuite A lance le jeu encadré.
+                        if (e.nativeKeyEvent.repeatCount == 0) { if (sel < 0) move(0) else games.getOrNull(sel)?.let { vm.noteFrontEnd("lance ${it.system} · bouton A (grille)"); onLaunch(it) } }
+                        true
+                    }
+                    Key.ButtonY -> { if (e.nativeKeyEvent.repeatCount == 0) games.getOrNull(sel)?.let(vm::toggleFavorite); true }
+                    else -> false
+                }
+            },
+            state = grid, contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp),
+        ) {
+            gridItemsIndexed(games, key = { _, g -> g.path }) { i, g -> MiniSupport(g, ui, vm, selected = i == sel) { onLaunch(g) } }
+        }
     }
 }
 
-/** Vue liste : titres à gauche, support du jeu sélectionné en grand à droite (comme RetroHrai!). */
+/** Vue liste : titres à gauche, support du jeu sélectionné en grand à droite (comme RetroHrai!). Appui long sur un titre : favori. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ListShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: (Game) -> Unit, onSelect: (Game?) -> Unit) {
     var sel by remember(games) { mutableStateOf(0) }
@@ -385,9 +518,10 @@ private fun ListShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: 
     Row(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (e.key) {
-            Key.DirectionDown -> { sel = (sel + 1).coerceAtMost(games.lastIndex); scope.launch { listState.animateScrollToItem((sel - 2).coerceAtLeast(0)) }; true }
+            Key.DirectionDown -> { sel = (sel + 1).coerceAtMost(games.lastIndex).coerceAtLeast(0); scope.launch { listState.animateScrollToItem((sel - 2).coerceAtLeast(0)) }; true }
             Key.DirectionUp -> { sel = (sel - 1).coerceAtLeast(0); scope.launch { listState.animateScrollToItem((sel - 2).coerceAtLeast(0)) }; true }
-            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { g?.let(onLaunch); true }
+            Key.ButtonA, Key.Enter, Key.DirectionCenter -> { if (e.nativeKeyEvent.repeatCount == 0) g?.let(onLaunch); true }
+            Key.ButtonY -> { if (e.nativeKeyEvent.repeatCount == 0) g?.let(vm::toggleFavorite); true }
             else -> false
         }
     }) {
@@ -395,10 +529,10 @@ private fun ListShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: 
             itemsIndexed(games, key = { _, x -> x.path }) { i, x ->
                 val on = i == sel
                 Text(
-                    x.title, color = if (on) Color.Black else Color.White, fontSize = 15.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    (if (x.path in ui.favorites) "★ " else "") + x.title, color = if (on) Color.Black else Color.White, fontSize = 15.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(10.dp))
                         .background(if (on) Color(0xFFE9B97B) else Color.Transparent)
-                        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { if (on) onLaunch(x) else sel = i }
+                        .combinedClickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onLongClick = { vm.toggleFavorite(x) }) { if (on) onLaunch(x) else sel = i }
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 )
             }
@@ -495,7 +629,7 @@ private fun Support(
             if (true) {
                 Box(Modifier.fillMaxSize()) {
                     Text(game.title, Modifier.align(Alignment.Center).padding(12.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 14.sp, maxLines = 5)
-                    url?.let { AsyncImage(it, game.title, Modifier.fillMaxSize().padding(start = 12.dp), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
+                    url?.let { AsyncImage(it, game.title, Modifier.fillMaxSize().padding(start = 12.dp), contentScale = if (game.system == RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
                     Box(Modifier.width(12.dp).fillMaxSize().background(Color(0xCC000000)))   // tranche du boîtier
                 }
             }
@@ -595,7 +729,7 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
             else if (media == "cart") CartridgeView(game.system, game.title, url, null, (cartSpec(game.system).width * 0.7f).dp, 0f, 0.5f)
             else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
                 Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
-                url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
+                url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = if (game.system == RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop) }
             }
         }
         // Vraie photo de la console si elle a été téléchargée ; sinon le dessin. Le support passe derrière elle.
@@ -668,7 +802,7 @@ private fun SystemPills(systems: List<String>, current: String, onPick: (String)
         itemsIndexed(systems, key = { _, s -> s }) { _, s ->
             val on = s == current
             Text(
-                RomSystems.label(s).uppercase(), color = if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                sysLabel(s).uppercase(), color = if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
                 modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) tint(s).copy(alpha = 0.95f).compositeOver(Color.White) else Color.White.copy(alpha = 0.14f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPick(s) }.padding(horizontal = 12.dp, vertical = 6.dp),
             )
@@ -686,15 +820,16 @@ private fun WelcomeOverlay(ui: AppUi, vm: AppViewModel, bySystem: Map<String, Li
                 Text(if (ui.ssBusy) "Téléchargement des images" else "Images téléchargées", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
                 Text(ui.ssMsg ?: "…", color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center)
                 if (!ui.ssBusy) Button({ vm.finishWelcome() }) { Text("C'est parti", fontSize = 18.sp) }
+                else TextButton({ vm.stopDownload() }) { Text("Arrêter (la suite se reprend dans Réglages)", color = Color.White, fontSize = 15.sp) }
                 return@Column
             }
             Text("${ui.library.size} jeux trouvés", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
-            Text(bySystem.entries.sortedByDescending { it.value.size }.joinToString("  ·  ") { "${RomSystems.label(it.key)} ${it.value.size}" },
+            Text(bySystem.entries.filter { it.key != SYS_FAVORITES && it.key != SYS_RECENTS }.sortedByDescending { it.value.size }.joinToString("  ·  ") { "${RomSystems.label(it.key)} ${it.value.size}" },
                 color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp, textAlign = TextAlign.Center)
             Text("Images des vrais disques, cartouches et consoles :", color = Color.White, fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
             val ready = vm.ssDevId.isNotBlank() && vm.ssDevPass.isNotBlank()
             Button({ step = 1; vm.downloadSupports() }, enabled = ready) { Text("Télécharger les images", fontSize = 18.sp) }
-            if (!ready) Text("Il faut d'abord tes identifiants ScreenScraper (Réglages > Images de supports).", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, textAlign = TextAlign.Center)
+            if (!ready) Text("Il faut d'abord tes identifiants ScreenScraper (Réglages > Images, vidéos et musique).", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, textAlign = TextAlign.Center)
             OutlinedButton({ vm.refreshSupports(); vm.finishWelcome() }) { Text("Utiliser mon dossier d'images", color = Color.White, fontSize = 16.sp) }
             Text("(OdinSetup/Supports ou ES-DE/downloaded_media)", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
             TextButton({ vm.finishWelcome() }) { Text("Passer", color = Color.White, fontSize = 16.sp) }
