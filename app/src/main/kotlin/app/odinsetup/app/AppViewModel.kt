@@ -3,6 +3,8 @@ package app.odinsetup.app
 import app.odinsetup.library.ContentIdentifier
 import app.odinsetup.autosetup.RomSystems
 import app.odinsetup.library.CoverRepository
+import app.odinsetup.library.DiscIdentifier
+import app.odinsetup.library.FileAccess
 import app.odinsetup.library.Game
 import app.odinsetup.library.RomQuarantine
 import app.odinsetup.library.PeanutsCompat
@@ -95,6 +97,21 @@ data class AppUi(
     val supportsDir: String = "OdinSetup/Supports",
     val supportImages: Map<String, String> = emptyMap(),
     val consolePhotos: Map<String, String> = emptyMap(),
+    /** Vidéos d'aperçu téléchargées : chemin du jeu → fichier. */
+    val videos: Map<String, String> = emptyMap(),
+    val dlVideos: Boolean = false,
+    val previewMode: String = "mute",
+    val musicOn: Boolean = true,
+    /** Musiques d'ambiance trouvées : console (ou « menu ») → fichier. */
+    val musicFiles: Map<String, String> = emptyMap(),
+    val favorites: Set<String> = emptySet(),
+    val recents: List<String> = emptyList(),
+    /** Icônes des applis de « Ports & Natif » : chemin du jeu → fichier. */
+    val portIcons: Map<String, String> = emptyMap(),
+    /** Vrai quand l'appli lit elle-même les fichiers du stockage (sinon tout passe par Shizuku, plus lentement). */
+    val directFiles: Boolean = false,
+    /** Réglage « Lecture directe des fichiers » (ce que l'utilisateur veut ; [directFiles] dit si Android l'a réellement accordée). */
+    val directFilesWanted: Boolean = true,
     val supportsMsg: String? = null,
     val ssBusy: Boolean = false,
     val libraryWelcomed: Boolean = true,
@@ -260,6 +277,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, frontView = prefs.frontView, supportsDir = prefs.supportsDir, frontBg = prefs.frontBg, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
+            libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos,
+            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents,
+            directFilesWanted = prefs.directFiles,
         ),
     )
     val ui: StateFlow<AppUi> = _ui.asStateFlow()
@@ -1095,6 +1115,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     // --- Ma Bibliothèque ---------------------------------------------------------------------------
     /** Applis natives installées (ports recompilés, Peanuts Native et ses variantes) présentées comme des jeux de la catégorie « Ports & Natif ». */
+    /** Icône d'une appli installée, enregistrée en PNG dans l'appli : elle sert de jaquette aux jeux de « Ports & Natif ». null si elle est illisible. */
+    private fun appIconFile(pkg: String): String? = runCatching {
+        val ctx = getApplication<Application>()
+        val f = File(File(ctx.filesDir, "port_icons").apply { mkdirs() }, "$pkg.png")
+        if (f.exists() && f.length() > 0) return@runCatching f.absolutePath
+        val icon = ctx.packageManager.getApplicationIcon(pkg)
+        val size = 256
+        val bmp = android.graphics.Bitmap.createBitmap(size, size, android.graphics.Bitmap.Config.ARGB_8888)
+        icon.setBounds(0, 0, size, size)
+        icon.draw(android.graphics.Canvas(bmp))
+        f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        bmp.recycle()
+        f.absolutePath
+    }.getOrNull()
+
     private suspend fun portGames(): Pair<List<Game>, Map<String, String>> {
         val out = mutableListOf<Game>(); val pkgs = linkedMapOf<String, String>()
         fun add(label: String, pkg: String) {
@@ -1123,35 +1158,77 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun loadCustomAssets(): Map<String, String> {
         val dir = "${_ui.value.storageBase}/OdinSetup/Assets"
         if (!app.odinsetup.booster.Cmd.validPath(dir)) return emptyMap()
-        val out = File(getApplication<Application>().filesDir, "custom_assets").apply { deleteRecursively(); mkdirs() }
-        val names = runCatching { shizuku.exec("ls -1 ${app.odinsetup.booster.Cmd.quote(dir)} 2>/dev/null").output.lines().map { it.trim() } }.getOrDefault(emptyList())
+        val out = File(getApplication<Application>().filesDir, "custom_assets").apply { mkdirs() }
+        // Ce qui a déjà été copié (fichier d'origine, taille, date) : seuls les fichiers nouveaux ou modifiés sont recopiés, le démarrage est bien plus rapide.
+        val manifest = File(out, "manifest.tsv")
+        val known = HashMap<String, Triple<Long, Long, String>>()
+        runCatching { manifest.readLines().forEach { l -> val p = l.split('\t'); if (p.size == 4) known[p[0]] = Triple(p[1].toLong(), p[2].toLong(), p[3]) } }
+        val keep = HashMap<String, Triple<Long, Long, String>>()
         val result = linkedMapOf<String, String>()
+        suspend fun take(source: String, size: Long, mtime: Long, localName: String): String? {
+            val f = File(out, localName)
+            val old = known[source]
+            if (old != null && old.first == size && old.second == mtime && old.third == localName && f.length() == size) { keep[source] = old; return f.absolutePath }
+            if (!fileAccess.copyTo(source, f, 8_000_000)) return null
+            keep[source] = Triple(size, mtime, localName)
+            return f.absolutePath
+        }
+        val files = runCatching { fileAccess.list(dir) }.getOrDefault(emptyList())
         // Les .webp animés passent en dernier : ils remplacent un logo fixe de la même console.
-        for (n in names.sortedBy { if (it.substringAfterLast('.', "").lowercase() == "webp") 1 else 0 }.take(120)) {
+        for ((n, size, mtime) in files.sortedBy { if (it.first.substringAfterLast('.', "").lowercase() == "webp") 1 else 0 }.take(200)) {
             val ext = n.substringAfterLast('.', "").lowercase()
-            if (ext !in setOf("svg", "png", "jpg", "jpeg", "webp") || !Regex("[A-Za-z0-9 _.()%+-]+").matches(n)) continue
-            val path = "$dir/$n"
-            val size = shizuku.exec("stat -c %s ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim().toLongOrNull() ?: continue
-            if (size > 5_000_000) continue
-            val b64 = shizuku.exec("base64 -w0 ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim()
-            val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: continue
+            if (ext !in setOf("svg", "png", "jpg", "jpeg", "webp") || !Regex("[A-Za-z0-9 _.()%+-]+").matches(n) || size <= 0 || size > 8_000_000) continue
             val base = n.substringBeforeLast('.').lowercase()
             // Pack « Icons webP » : « gb 24fps_12 frames… » → « gb » ; alias de console (ps1 → psx, 3ds → n3ds…).
             val key0 = base.substringBefore(" 24fps").replace(' ', '_')
             val key = packAliases[key0] ?: key0
-            val f = File(out, "${key}.$ext"); runCatching { f.writeBytes(bytes) }.onSuccess { result[key] = f.absolutePath }
+            runCatching { take("$dir/$n", size, mtime, "$key.$ext") }.getOrNull()?.let { result[key] = it }
         }
-        // Overlays de supports (pack « retro-media-overlay », CC BY-NC-SA, à copier soi-même dans OdinSetup/Assets/overlays) : un par console, chargés à la demande.
-        val ovDir = "$dir/overlays"
-        val ovNames = runCatching { shizuku.exec("ls -1 ${app.odinsetup.booster.Cmd.quote(ovDir)} 2>/dev/null").output.lines().map { it.trim() }.toSet() }.getOrDefault(emptySet())
+        // Overlays de supports (pack « retro-media-overlay », CC BY-NC-SA, à copier soi-même dans OdinSetup/Assets/overlays) : un par console.
+        val overlays = runCatching { fileAccess.list("$dir/overlays") }.getOrDefault(emptyList()).associateBy { it.first }
         for ((system, ov) in OverlayTable.all) {
-            if (ov.file !in ovNames) continue
-            val path = "$ovDir/${ov.file}"
-            val b64 = shizuku.exec("base64 -w0 ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output.trim()
-            val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull() ?: continue
-            val f = File(out, "overlay_${system}.png"); runCatching { f.writeBytes(bytes) }.onSuccess { result["overlay:$system"] = f.absolutePath }
+            val f = overlays[ov.file] ?: continue
+            runCatching { take("$dir/overlays/${ov.file}", f.second, f.third, "overlay_$system.png") }.getOrNull()?.let { result["overlay:$system"] = it }
         }
+        // Ménage : copies qui ne correspondent plus à rien dans OdinSetup/Assets.
+        val used = keep.values.map { it.third }.toSet() + manifest.name
+        out.listFiles()?.forEach { if (it.name !in used) it.delete() }
+        runCatching { manifest.writeText(keep.entries.joinToString("\n") { (k, v) -> "$k\t${v.first}\t${v.second}\t${v.third}" }) }
         return result
+    }
+
+    /**
+     * Musiques d'ambiance fournies par l'utilisateur : fichiers audio de OdinSetup/Musique (ou Gaming/Musique), nommés d'après la console
+     * (« gba.mp3 », « ps1.ogg »…) ; « menu » pour l'écran des consoles. Rien n'est fourni avec l'appli.
+     */
+    private suspend fun loadMusic(): Map<String, String> {
+        val s = _ui.value
+        val out = linkedMapOf<String, String>()
+        val local = File(getApplication<Application>().filesDir, "music").apply { mkdirs() }
+        val used = HashSet<String>()
+        for (dir in listOf("${s.storageBase}/OdinSetup/Musique", "${s.gamingRoot}/Musique", "${s.storageBase}/OdinSetup/Music")) {
+            if (!app.odinsetup.booster.Cmd.validPath(dir)) continue
+            for ((n, size, mtime) in runCatching { fileAccess.list(dir) }.getOrDefault(emptyList())) {
+                val ext = n.substringAfterLast('.', "").lowercase()
+                if (ext !in setOf("mp3", "ogg", "m4a", "opus", "flac", "wav", "aac") || size <= 0 || size > 60_000_000) continue
+                val base = n.substringBeforeLast('.').lowercase().filter { it.isLetterOrDigit() }
+                val key = when (base) {
+                    "menu", "accueil", "consoles", "home" -> "menu"
+                    "favoris", "favorites" -> "favoris"
+                    "recents", "recent" -> "recents"
+                    "ports", "natif" -> RomSystems.PORTS
+                    else -> packAliases[base] ?: continue
+                }
+                if (key in out) continue
+                val path = "$dir/$n"
+                if (fileAccess.direct(path)) { out[key] = path; continue }
+                // Pas d'accès direct : copie dans l'appli (une fois ; refaite seulement si le fichier change).
+                val f = File(local, "$key-$size-$mtime.$ext")
+                if (f.length() == size || runCatching { fileAccess.copyTo(path, f, 60_000_000) }.getOrDefault(false)) { out[key] = f.absolutePath; used += f.name }
+            }
+        }
+        local.listFiles()?.forEach { if (it.name !in used) it.delete() }
+        return out
     }
 
     private val packAliases: Map<String, String> = mapOf(
@@ -1230,47 +1307,170 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Nombre de lectures de la bibliothèque en cours (dossier de jeux, puis jaquettes et reconnaissance) : tant qu'il y en a une, on n'en lance pas d'autre. */
+    private var scans = 0
+    private val scanning get() = scans > 0
+
     fun scanLibrary() {
-        if (_ui.value.libraryBusy) return
-        refreshShizuku()
-        if (_ui.value.shizuku != ShizukuShell.State.READY) {
-            _ui.update { it.copy(libraryMsg = "Shizuku n'est pas prêt : la bibliothèque en a besoin pour lire ton dossier de jeux.") }
-            return
-        }
-        _ui.update { it.copy(libraryBusy = true, libraryMsg = null) }
-        supportIndex = null; supportMissing.clear()
+        if (scanning || _ui.value.libraryBusy || _ui.value.coversBusy) return
+        scans++
         viewModelScope.launch {
             try {
-                var games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
-                if (games.isEmpty() && _ui.value.romsRootOverride == null) {
-                    // Le dossier par défaut est vide : on essaie les emplacements habituels et on garde celui qui contient des jeux.
-                    val base = _ui.value.storageBase
-                    val best = listOf("$base/Roms", "$base/ROMs", "$base/roms", "$base/Games/Roms", "$base/Gaming/ROMs")
-                        .distinct().filter { it != _ui.value.romsRoot }
-                        .map { it to app.odinsetup.library.LibraryScanner(shizuku, it).scan() }
-                        .maxByOrNull { it.second.size }
-                    if (best != null && best.second.isNotEmpty()) {
-                        games = best.second
-                        prefs.romsRootOverride = best.first
-                        _ui.update { it.copy(romsRootOverride = best.first) }
-                    }
+                // Dernière bibliothèque connue : affichée tout de suite, avant même la lecture du dossier de jeux (et même si Shizuku n'est pas prêt).
+                if (_ui.value.library.isEmpty()) restoreSnapshot()
+                refreshShizuku()
+                if (_ui.value.shizuku != ShizukuShell.State.READY) {
+                    _ui.update { it.copy(libraryMsg = "Shizuku n'est pas prêt : la bibliothèque en a besoin pour lire ton dossier de jeux" + (if (it.library.isEmpty()) "." else " et pour lancer un jeu.")) }
+                    return@launch
                 }
-                if (games.isNotEmpty()) prefs.startOnLibrary = true
-                val (ports, portPkgs) = portGames()
-                games = games + ports
-                val assets = runCatching { loadCustomAssets() }.getOrDefault(emptyMap())
-                _ui.update { it.copy(portPackages = portPkgs, customAssets = assets) }
-                _ui.update { it.copy(library = games, libraryScanned = true, canUndoRename = renamer.canUndo(), canRestoreRoms = quarantine.canUndo(), libraryMsg = if (games.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null) }
-                // Jaquettes : liste par console téléchargée une fois, puis rapprochement par le titre.
-                loadCovers(games)
-            } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                _ui.update { it.copy(libraryMsg = "Erreur : ${e.message}") }
-            } finally { _ui.update { it.copy(libraryBusy = false) } }
+                scanNow()
+            } finally { scans-- }
+        }
+    }
+
+    private var filesGrantTried = false
+
+    /**
+     * Lecture directe des fichiers : l'appli se donne, par Shizuku, l'accès « tous les fichiers » d'Android. Elle lit alors elle-même jeux, images et
+     * musiques, vite et sans limite de taille. Réglage « Lecture directe des fichiers » coupé : rien n'est demandé et tout passe par Shizuku.
+     */
+    private suspend fun ensureFileAccess() {
+        fun granted() = runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)
+        val wanted = prefs.directFiles
+        fileAccess.allowDirect = wanted
+        if (wanted && !granted() && !filesGrantTried) {
+            filesGrantTried = true
+            val pkg = getApplication<Application>().packageName
+            runCatching { shizuku.exec("appops set --uid $pkg MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; appops set $pkg MANAGE_EXTERNAL_STORAGE allow 2>/dev/null") }
+        }
+        _ui.update { it.copy(directFiles = wanted && granted(), directFilesWanted = wanted) }
+    }
+
+    /** Réglage « Lecture directe des fichiers ». Coupé, l'appli n'utilise plus cet accès ; l'autorisation Android elle-même se retire dans les paramètres du système. */
+    fun setDirectFiles(v: Boolean) {
+        prefs.directFiles = v
+        fileAccess.allowDirect = v
+        if (v) filesGrantTried = false
+        _ui.update { it.copy(directFilesWanted = v, directFiles = v && runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)) }
+        if (v && _ui.value.shizuku == ShizukuShell.State.READY) viewModelScope.launch { runCatching { ensureFileAccess() } }
+    }
+
+    private val snapshotFile get() = File(getApplication<Application>().filesDir, "library_snapshot.json")
+
+    /** Garde la bibliothèque telle qu'elle est affichée (jeux, jaquettes, logos, musiques) pour la remontrer instantanément au prochain démarrage. */
+    private suspend fun saveSnapshot() {
+        val s = _ui.value
+        if (s.library.isEmpty()) return
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val json = kotlinx.serialization.json.buildJsonObject {
+                    put("root", kotlinx.serialization.json.JsonPrimitive(s.romsRoot))
+                    put("games", kotlinx.serialization.json.JsonArray(s.library.map { g ->
+                        kotlinx.serialization.json.JsonObject(mapOf("p" to kotlinx.serialization.json.JsonPrimitive(g.path), "s" to kotlinx.serialization.json.JsonPrimitive(g.system), "d" to kotlinx.serialization.json.JsonPrimitive(g.dir)))
+                    }))
+                    for ((name, map) in listOf("covers" to s.covers, "coverUrls" to s.coverUrls, "ports" to s.portPackages, "portIcons" to s.portIcons, "assets" to s.customAssets, "music" to s.musicFiles))
+                        put(name, kotlinx.serialization.json.JsonObject(map.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }))
+                }
+                // Écriture en deux temps : un arrêt de l'appli au mauvais moment ne laisse pas un fichier à moitié écrit.
+                val tmp = File(snapshotFile.parentFile, snapshotFile.name + ".tmp")
+                tmp.writeText(json.toString())
+                if (!tmp.renameTo(snapshotFile)) { snapshotFile.delete(); tmp.renameTo(snapshotFile) }
+            }
+        }
+    }
+
+    private suspend fun restoreSnapshot() {
+        val root = _ui.value.romsRoot
+        class Snapshot(val games: List<Game>, val maps: Map<String, Map<String, String>>, val images: Map<String, String>, val videos: Map<String, String>, val photos: Map<String, String>)
+        val snap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                if (!snapshotFile.exists()) return@runCatching null
+                val o = kotlinx.serialization.json.Json.parseToJsonElement(snapshotFile.readText()) as kotlinx.serialization.json.JsonObject
+                // Dossier de jeux changé depuis : la copie ne vaut plus rien.
+                if ((o["root"] as? kotlinx.serialization.json.JsonPrimitive)?.content != root) return@runCatching null
+                fun str(e: kotlinx.serialization.json.JsonElement?) = (e as kotlinx.serialization.json.JsonPrimitive).content
+                val games = (o["games"] as kotlinx.serialization.json.JsonArray).map { val g = it as kotlinx.serialization.json.JsonObject; Game(str(g["p"]), str(g["s"]), str(g["d"])) }
+                if (games.isEmpty()) return@runCatching null
+                val maps = listOf("covers", "coverUrls", "ports", "portIcons", "assets", "music").associateWith { k ->
+                    val m = (o[k] as? kotlinx.serialization.json.JsonObject)?.mapValues { str(it.value) }.orEmpty()
+                    // Fichiers de l'appareil (icônes, logos, musiques) : seuls ceux qui existent encore sont repris.
+                    if (k == "portIcons" || k == "assets" || k == "music") m.filterValues { f -> File(f).exists() } else m
+                }
+                Snapshot(games, maps, supportDl.saved(games), supportDl.savedVideos(games), supportDl.consolePhotos())
+            }.getOrNull()
+        } ?: return
+        // Entre-temps une vraie lecture a pu aboutir : elle a priorité.
+        if (_ui.value.library.isNotEmpty() || _ui.value.romsRoot != root) return
+        _ui.update {
+            it.copy(
+                library = snap.games, covers = snap.maps.getValue("covers"), coverUrls = snap.maps.getValue("coverUrls"),
+                portPackages = snap.maps.getValue("ports"), portIcons = snap.maps.getValue("portIcons"),
+                customAssets = it.customAssets.ifEmpty { snap.maps.getValue("assets") }, musicFiles = it.musicFiles.ifEmpty { snap.maps.getValue("music") },
+                supportImages = it.supportImages + snap.images, videos = snap.videos, consolePhotos = snap.photos,
+            )
+        }
+    }
+
+    /** Lit le dossier de jeux, puis tout ce qui s'affiche avec (applis natives, logos, musiques, images déjà téléchargées, jaquettes). */
+    private suspend fun scanNow() {
+        _ui.update { it.copy(libraryBusy = true, libraryMsg = null) }
+        supportIndex = null; supportMissing.clear(); supportChecked.clear()
+        var games: List<Game> = emptyList()
+        try {
+            ensureFileAccess()
+            games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
+            if (games.isEmpty() && _ui.value.romsRootOverride == null) {
+                // Le dossier par défaut est vide : on essaie les emplacements habituels et on garde celui qui contient des jeux.
+                val base = _ui.value.storageBase
+                val best = listOf("$base/Roms", "$base/ROMs", "$base/roms", "$base/Games/Roms", "$base/Gaming/ROMs")
+                    .distinct().filter { it != _ui.value.romsRoot }
+                    .map { it to app.odinsetup.library.LibraryScanner(shizuku, it).scan() }
+                    .maxByOrNull { it.second.size }
+                if (best != null && best.second.isNotEmpty()) {
+                    games = best.second
+                    prefs.romsRootOverride = best.first
+                    _ui.update { it.copy(romsRootOverride = best.first) }
+                }
+            }
+            if (games.isNotEmpty()) prefs.startOnLibrary = true
+            val (ports, portPkgs) = portGames()
+            games = games + ports
+            val shown = games
+            val paths = shown.map { it.path }.toSet()
+            // Icônes des applis natives, et images déjà sur l'appareil (supports, vidéos, photos de consoles) : affichées tout de suite, même hors ligne.
+            val icons = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { portPkgs.mapNotNull { (path, pkg) -> appIconFile(pkg)?.let { path to it } }.toMap() }
+            val (savedImages, savedVideos, photos) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                Triple(
+                    runCatching { supportDl.purgeInvalid(); supportDl.saved(shown) }.getOrDefault(emptyMap()),
+                    runCatching { supportDl.savedVideos(shown) }.getOrDefault(emptyMap()),
+                    runCatching { supportDl.consolePhotos() }.getOrDefault(emptyMap()),
+                )
+            }
+            _ui.update {
+                it.copy(
+                    library = shown, libraryScanned = true, portPackages = portPkgs, portIcons = icons,
+                    supportImages = it.supportImages.filterKeys { k -> k in paths } + savedImages, videos = savedVideos, consolePhotos = photos,
+                    coverUrls = it.coverUrls + icons, canUndoRename = renamer.canUndo(), canRestoreRoms = quarantine.canUndo(),
+                    libraryMsg = if (shown.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null,
+                    // Les jeux sont affichés : on peut déjà les lancer pendant que logos, musiques et jaquettes arrivent.
+                    libraryBusy = false,
+                )
+            }
+            val assets = runCatching { loadCustomAssets() }.getOrDefault(emptyMap())
+            _ui.update { it.copy(customAssets = assets) }
+            if (prefs.musicOn) { val music = runCatching { loadMusic() }.getOrDefault(emptyMap()); _ui.update { it.copy(musicFiles = music) } }
+            saveSnapshot()
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            _ui.update { it.copy(libraryMsg = "Erreur : ${e.message}") }
+        } finally { _ui.update { it.copy(libraryBusy = false) } }
+        // Jaquettes et reconnaissance par le contenu : en tâche de fond, les jeux sont déjà affichés et jouables.
+        if (games.isNotEmpty()) {
+            try { loadCovers(games); saveSnapshot() } catch (e: CancellationException) { throw e } catch (e: Exception) { _ui.update { it.copy(libraryMsg = "Erreur : ${e.message}") } }
         }
     }
 
     private val coverRepo by lazy { CoverRepository(http, File(getApplication<Application>().filesDir, "covers")) }
-    private val identifier by lazy { ContentIdentifier(shizuku, http, File(getApplication<Application>().filesDir, "covers")) }
+    private val identifier by lazy { ContentIdentifier(shizuku, http, File(getApplication<Application>().filesDir, "covers"), fileAccess) }
     private val peanutsRepo by lazy { PeanutsCompatRepository(http, File(getApplication<Application>().filesDir, "covers")) }
     private val steamGrid by lazy { SteamGridCovers(http, { prefs.steamGridKey }, File(getApplication<Application>().filesDir, "covers/steamgriddb.tsv")) }
     private val renamer by lazy { RomRenamer(shizuku, File(getApplication<Application>().filesDir, "last_rename.log")) }
@@ -1338,25 +1538,53 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val n = runCatching { renamer.apply(plan, File(getApplication<Application>().cacheDir, "rename")) }.getOrDefault(0)
             _ui.update { it.copy(libraryBusy = false, libraryMsg = "$n jeu(x) renommé(s), ${plan.companions.size} sauvegarde(s) suivie(s). « Annuler le renommage » remet les anciens noms.") }
-            rescanKeepingMessage()
+            rescanKeepingMessage(plan.games)
         }
     }
     fun undoRename() {
         if (_ui.value.libraryBusy || !requireReady()) return
         _ui.update { it.copy(libraryBusy = true) }
         viewModelScope.launch {
+            // Les noms qu'on va remettre : images, favoris et récents feront le chemin inverse.
+            val back = runCatching { renamer.lastMoves().map { app.odinsetup.library.Rename(it.to, it.from) } }.getOrDefault(emptyList())
             val n = runCatching { renamer.undo() }.getOrDefault(0)
             _ui.update { it.copy(libraryBusy = false, libraryMsg = "$n fichier(s) remis à leur ancien nom.") }
-            rescanKeepingMessage()
+            rescanKeepingMessage(back)
         }
     }
-    private suspend fun rescanKeepingMessage() {
-        val msg = _ui.value.libraryMsg
-        val games = runCatching { app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan() }.getOrNull() ?: return
-        _ui.update { it.copy(library = games, canUndoRename = renamer.canUndo(), libraryMsg = msg) }
-        // Supports déjà téléchargés : affichés tout de suite, même hors ligne et sans attendre le reste.
-        runCatching { supportDl.purgeInvalid(); val saved = supportDl.saved(games); _ui.update { it.copy(supportImages = it.supportImages + saved, consolePhotos = supportDl.consolePhotos()) } }
-        loadCovers(games)
+
+    /**
+     * Relit le dossier de jeux après une opération sur les fichiers (renommage, isolement) en gardant le message affiché.
+     * [moves] : renommages demandés ; pour ceux qui ont réellement eu lieu, images téléchargées, vidéos, favoris et récents suivent le nouveau nom.
+     */
+    private suspend fun rescanKeepingMessage(moves: List<app.odinsetup.library.Rename> = emptyList()) {
+        scans++
+        try {
+            val msg = _ui.value.libraryMsg
+            val games = runCatching { app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan() }.getOrNull() ?: return
+            val paths = games.map { it.path }.toSet()
+            val done = moves.filter { it.to in paths && it.from !in paths }
+            if (done.isNotEmpty()) runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { supportDl.follow(done.associate { it.from to it.to }) }; followRenames(done) }
+            val (ports, portPkgs) = runCatching { portGames() }.getOrDefault(emptyList<Game>() to emptyMap())
+            val all = games + ports
+            // Supports déjà téléchargés : affichés tout de suite, même hors ligne et sans attendre le reste.
+            val (images, vids, photos) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                Triple(
+                    runCatching { supportDl.purgeInvalid(); supportDl.saved(all) }.getOrDefault(emptyMap()),
+                    runCatching { supportDl.savedVideos(all) }.getOrDefault(emptyMap()),
+                    runCatching { supportDl.consolePhotos() }.getOrDefault(emptyMap()),
+                )
+            }
+            val shown = all.map { it.path }.toSet()
+            _ui.update {
+                it.copy(
+                    library = all, portPackages = portPkgs, canUndoRename = renamer.canUndo(), libraryMsg = msg,
+                    supportImages = it.supportImages.filterKeys { k -> k in shown } + images, videos = vids, consolePhotos = photos,
+                )
+            }
+            loadCovers(all)
+            saveSnapshot()
+        } finally { scans-- }
     }
 
     private suspend fun loadCovers(games: List<app.odinsetup.library.Game>) {
@@ -1367,11 +1595,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Reconnaissance par le contenu du fichier : plus fiable que le nom, elle prend le dessus quand les deux diffèrent.
             val byContent = runCatching {
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val ids = identifier.identify(games, nameGuess = { byName[it.path] }) { d, t -> _ui.update { it.copy(identifyPercent = if (t == 0 || d >= t) null else d * 100 / t) } }
-                    coverRepo.resolve(games, ids)
+                    // Chaque reconnaissance est indépendante : si l'une échoue, l'autre sert quand même.
+                    val ids = try {
+                        identifier.identify(games, nameGuess = { byName[it.path] }) { d, t -> _ui.update { it.copy(identifyPercent = if (t == 0 || d >= t) null else d * 100 / t) } }
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) { emptyMap() }
+                    // Jeux sur disque : numéro de série lu dans le fichier, puis nom officiel (listes Redump). Le nom du fichier ne compte pas.
+                    val discs = try {
+                        discIdentifier.identify(games) { d, t -> _ui.update { it.copy(identifyPercent = if (t == 0 || d >= t) null else d * 100 / t) } }
+                    } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                    discChecks = discs?.checks.orEmpty()
+                    discSerials = discs?.serials.orEmpty()
+                    coverRepo.resolve(games, ids + discs?.names.orEmpty())
                 }
             }.getOrDefault(emptyMap())
-            _ui.update { it.copy(identifyPercent = null, romChecks = identifier.checks) }
+            _ui.update { it.copy(identifyPercent = null, romChecks = identifier.checks + discChecks) }
             val covers = byName + byContent
             _ui.update { it.copy(covers = covers, contentMatched = byContent.size) }
             // Jeux Switch : compatibilité avec la liste officielle de Peanuts Native (copie gardée si pas de réseau).
@@ -1380,9 +1617,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(peanutsBadges = PeanutsCompat.badges(games, list), peanutsListSize = list.size) }
             }
             // SteamGridDB en complément, seulement pour les jeux restés sans jaquette (Switch, noms inconnus de libretro).
-            val missing = games.filter { it.path !in covers }
+            val missing = games.filter { it.path !in covers && it.system != RomSystems.PORTS }
             val urls = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { steamGrid.match(missing) }
-            _ui.update { it.copy(coverUrls = urls) }
+            // Jeux de « Ports & Natif » : l'icône de l'appli sert de jaquette.
+            _ui.update { it.copy(coverUrls = urls + it.portIcons) }
         } finally { _ui.update { it.copy(coversBusy = false) } }
     }
 
@@ -1393,22 +1631,77 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var supportIndex: Map<String, List<String>>? = null
     private val supportLock = kotlinx.coroutines.sync.Mutex()
     private val supportMissing = HashSet<String>()
+    /** Jeux déjà cherchés parmi les images téléchargées depuis la dernière lecture de la bibliothèque. */
+    private val supportChecked = HashSet<String>()
+    private val fileAccess by lazy { FileAccess(shizuku) }
+    private val discIdentifier by lazy { DiscIdentifier(fileAccess, http, File(getApplication<Application>().filesDir, "covers")) }
+    /** Résultats de la lecture des disques au dernier passage : verdicts et numéros de série (chemin du jeu → valeur). */
+    @Volatile private var discChecks: Map<String, app.odinsetup.library.RomCheck> = emptyMap()
+    @Volatile private var discSerials: Map<String, String> = emptyMap()
 
     fun setDlSupports(v: Boolean) { prefs.dlSupports = v; _ui.update { it.copy(dlSupports = v) } }
     fun setDlConsoles(v: Boolean) { prefs.dlConsoles = v; _ui.update { it.copy(dlConsoles = v) } }
     fun finishWelcome() { prefs.libraryWelcomed = true; _ui.update { it.copy(libraryWelcomed = true) } }
+    fun setDlVideos(v: Boolean) { prefs.dlVideos = v; _ui.update { it.copy(dlVideos = v) } }
+    fun setPreviewMode(v: String) { prefs.previewMode = v; _ui.update { it.copy(previewMode = v) } }
+    fun setMusicOn(v: Boolean) {
+        prefs.musicOn = v; _ui.update { it.copy(musicOn = v) }
+        if (v && _ui.value.musicFiles.isEmpty() && _ui.value.shizuku == ShizukuShell.State.READY) viewModelScope.launch { val music = runCatching { loadMusic() }.getOrDefault(emptyMap()); _ui.update { it.copy(musicFiles = music) } }
+    }
+
+    /** Ajoute le jeu aux favoris, ou l'en retire. */
+    fun toggleFavorite(game: Game) {
+        val now = prefs.favorites.let { if (game.path in it) it - game.path else it + game.path }
+        prefs.favorites = now
+        _ui.update { it.copy(favorites = now) }
+    }
+
+    private fun noteRecent(game: Game) {
+        val now = (listOf(game.path) + prefs.recents.filter { it != game.path }).take(24)
+        prefs.recents = now
+        _ui.update { it.copy(recents = now) }
+    }
+
+    /** Après un renommage : favoris et récents suivent le nouveau nom du fichier. */
+    private fun followRenames(moves: List<app.odinsetup.library.Rename>) {
+        val map = moves.associate { it.from to it.to }
+        if (map.isEmpty()) return
+        val fav = prefs.favorites.map { map[it] ?: it }.toSet()
+        val rec = prefs.recents.map { map[it] ?: it }
+        prefs.favorites = fav; prefs.recents = rec
+        _ui.update { it.copy(favorites = fav, recents = rec) }
+    }
     private fun imagesDir() = File(getApplication<Application>().filesDir, "supports_ss")
     fun refreshImagesCache() {
-        val ko = (imagesDir().listFiles()?.sumOf { it.length() } ?: 0L) / 1024
-        _ui.update { it.copy(imagesCacheKo = ko, libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles) }
+        _ui.update { it.copy(libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos) }
+        // Le dossier peut contenir des milliers de fichiers : la place utilisée est comptée hors du fil de l'écran.
+        viewModelScope.launch {
+            val ko = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { (imagesDir().listFiles()?.sumOf { it.length() } ?: 0L) / 1024 }
+            _ui.update { it.copy(imagesCacheKo = ko) }
+        }
     }
-    /** Efface les supports et photos téléchargés puis les retélécharge tous. */
+    /** Efface les supports et photos téléchargés puis les retélécharge tous. Les vidéos, plus lourdes, sont gardées. */
     fun redownloadAllImages() {
         if (_ui.value.ssBusy) return
-        runCatching { imagesDir().listFiles()?.forEach { it.delete() } }
-        _ui.update { it.copy(supportImages = emptyMap(), consolePhotos = emptyMap(), imagesCacheKo = 0) }
-        supportMissing.clear()
-        downloadSupports()
+        _ui.update { it.copy(ssBusy = true, ssMsg = "Suppression des images…") }
+        viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { supportDl.clear(videos = false) } }
+            supportMissing.clear(); supportChecked.clear()
+            _ui.update { it.copy(supportImages = emptyMap(), consolePhotos = emptyMap(), ssBusy = false) }
+            refreshImagesCache()
+            downloadSupports()
+        }
+    }
+    /** Efface les vidéos d'aperçu téléchargées (pour récupérer de la place). */
+    fun deleteVideos() {
+        if (_ui.value.ssBusy) return
+        _ui.update { it.copy(videos = emptyMap()) }
+        viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { imagesDir().listFiles()?.forEach { if (it.name.startsWith("v_") || it.name == "missing_video.txt") it.delete() } }
+            }
+            refreshImagesCache()
+        }
     }
 
     val ssDevId get() = prefs.ssDevId
@@ -1421,38 +1714,82 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setSsPass(v: String) { prefs.ssPass = v }
     private val supportDl by lazy { SupportDownloader(http, File(getApplication<Application>().filesDir, "supports_ss")) }
 
-    /** Télécharge les images de supports (vrais disques/cartouches) de ScreenScraper pour les jeux qui n'en ont pas, puis les affiche. */
+    private var ssJob: kotlinx.coroutines.Job? = null
+
+    /** Arrête le téléchargement ScreenScraper en cours ; tout ce qui est déjà téléchargé est gardé, et il reprendra là où il en était. */
+    fun stopDownload() {
+        if (!_ui.value.ssBusy) return
+        ssJob?.cancel()
+        _ui.update { it.copy(ssMsg = "Téléchargement arrêté : ce qui est déjà sur l'appareil est gardé. « Récupérer ce qui manque » reprend la suite.") }
+    }
+
+    /** Télécharge depuis ScreenScraper ce qui manque : supports (vrais disques / cartouches), vidéos d'aperçu et photos de consoles, selon les réglages. */
     fun downloadSupports(retryMissing: Boolean = false) {
         if (_ui.value.ssBusy) return
         val login = ScreenScraperLogin(prefs.ssDevId, prefs.ssDevPass, prefs.ssUser, prefs.ssPass)
         if (!login.ready) { _ui.update { it.copy(ssMsg = "Renseigne d'abord l'identifiant et le mot de passe développeur ScreenScraper.") }; return }
-        viewModelScope.launch {
-            _ui.update { it.copy(ssBusy = true, ssMsg = "Recherche des supports…") }
-            if (retryMissing) supportDl.forgetMisses()
-            val bad = supportDl.purgeInvalid()
-            val games = _ui.value.library
-            val hashes = runCatching { identifier.knownHashes() }.getOrDefault(emptyMap())
-            _ui.update { it.copy(supportImages = it.supportImages.filterValues { f -> File(f).exists() } + supportDl.saved(games)) }
-            val report = supportDl.run(login, if (prefs.dlSupports) games else emptyList(), have = { it.path in _ui.value.supportImages },
-                onProgress = { n, t -> _ui.update { s -> s.copy(ssMsg = "Téléchargement des supports : $n / $t") } },
-                onFile = { g, f -> _ui.update { s -> s.copy(supportImages = s.supportImages + (g.path to f.absolutePath)) } },
-                altName = { _ui.value.covers[it.path] }, hashOf = { hashes[it.path] })
-            // Photos des consoles (une fois par console), seulement si ScreenScraper n'a pas demandé d'arrêter.
-            val consoles = if (report.stopped == null && prefs.dlConsoles) {
-                _ui.update { it.copy(ssMsg = "Téléchargement des photos de consoles…") }
-                runCatching { supportDl.downloadConsoles(login, games.map { it.system }.toSet()) }.getOrDefault("consoles : erreur")
-            } else null
-            _ui.update { it.copy(consolePhotos = supportDl.consolePhotos()) }
-            val msg = buildString {
-                append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
-                if (report.missBySystem.isNotEmpty()) append(" Sans support par console : " + report.missBySystem.entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
-                consoles?.let { append(" Photos de $it.") }
-                if (bad > 0) append(" $bad fichier(s) invalide(s) supprimé(s) et redemandé(s).")
-                report.stopped?.let { append(" Arrêt : $it (${report.done}/${report.total} traités).") }
+        ssJob = viewModelScope.launch {
+            _ui.update { it.copy(ssBusy = true, ssMsg = "Préparation…") }
+            try {
+                // Bouton pressé depuis Réglages sans avoir ouvert la bibliothèque : on la lit d'abord.
+                if ((_ui.value.library.isEmpty() || !_ui.value.libraryScanned) && !scanning && !_ui.value.libraryBusy && !_ui.value.coversBusy) {
+                    refreshShizuku()
+                    if (_ui.value.shizuku == ShizukuShell.State.READY) {
+                        _ui.update { it.copy(ssMsg = "Lecture de ta bibliothèque…") }
+                        scans++
+                        try { scanNow() } finally { scans-- }
+                    }
+                }
+                // Noms officiels, empreintes et numéros de série servent à retrouver les jeux : on attend la fin de leur reconnaissance.
+                _ui.update { it.copy(ssMsg = "Reconnaissance des jeux…") }
+                kotlinx.coroutines.withTimeoutOrNull(600_000) { while (scanning || _ui.value.coversBusy || _ui.value.libraryBusy) delay(250) }
+                val games = _ui.value.library
+                if (games.isEmpty()) { _ui.update { it.copy(ssMsg = "Aucun jeu dans la bibliothèque : ouvre d'abord « Ma Bibliothèque » (Shizuku doit être prêt).") }; return@launch }
+                // Lectures du disque (des milliers de petits fichiers) hors du fil de l'écran.
+                class Ready(val bad: Int, val hashes: Map<String, Pair<Long, List<String>>>, val images: Map<String, String>, val videos: Map<String, String>, val kept: Map<String, String>)
+                val shownNow = _ui.value.supportImages
+                val ready = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    if (retryMissing) supportDl.forgetMisses()
+                    val bad = supportDl.purgeInvalid()
+                    Ready(bad, runCatching { identifier.knownHashes() }.getOrDefault(emptyMap()), supportDl.saved(games), supportDl.savedVideos(games), shownNow.filterValues { f -> File(f).exists() })
+                }
+                val bad = ready.bad
+                val hashes = ready.hashes
+                _ui.update { it.copy(supportImages = it.supportImages.filterKeys { k -> k in ready.kept } + ready.images, videos = ready.videos) }
+                val report = supportDl.run(
+                    login, games, have = { it.path in _ui.value.supportImages },
+                    onProgress = { n, t -> _ui.update { s -> s.copy(ssMsg = "Téléchargement : jeu $n sur $t") } },
+                    onFile = { g, f -> _ui.update { s -> s.copy(supportImages = s.supportImages + (g.path to f.absolutePath)) } },
+                    altName = { _ui.value.covers[it.path] }, hashOf = { hashes[it.path] }, serialOf = { discSerials[it.path] },
+                    wantSupports = prefs.dlSupports, wantVideos = prefs.dlVideos,
+                    onVideo = { g, f -> _ui.update { s -> s.copy(videos = s.videos + (g.path to f.absolutePath)) } },
+                )
+                // Photos des consoles (une fois par console), seulement si ScreenScraper n'a pas demandé d'arrêter.
+                val consoles = if (report.stopped == null && prefs.dlConsoles) {
+                    _ui.update { it.copy(ssMsg = "Téléchargement des photos de consoles…") }
+                    runCatching { supportDl.downloadConsoles(login, games.map { it.system }.toSet()) }.getOrDefault("consoles : erreur")
+                } else null
+                _ui.update { it.copy(consolePhotos = supportDl.consolePhotos()) }
+                val msg = buildString {
+                    if (report.total == 0 && report.stopped == null && (prefs.dlSupports || prefs.dlVideos)) append("Jeux : rien de nouveau à télécharger, tout ce qui existe est déjà sur l'appareil.")
+                    else {
+                        if (prefs.dlSupports) append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
+                        if (prefs.dlVideos) append(" ${report.videos} vidéo(s) téléchargée(s), ${report.videosMissing} jeu(x) sans vidéo.")
+                    }
+                    if (report.missBySystem.isNotEmpty()) append(" Sans support par console : " + report.missBySystem.entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
+                    consoles?.let { append(" Photos de $it.") }
+                    if (bad > 0) append(" $bad fichier(s) invalide(s) supprimé(s) et redemandé(s).")
+                    report.stopped?.let { append(" Arrêt : $it (${report.done}/${report.total} traités).") }
+                    if (isBlank()) append("Rien à télécharger : coche au moins un type d'image.")
+                }.trim()
+                _ui.update { it.copy(ssMsg = msg) }
+                noteFrontEnd("ScreenScraper : $msg")
+            } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                _ui.update { it.copy(ssMsg = "Erreur : ${e.message}") }
+            } finally {
+                _ui.update { it.copy(ssBusy = false) }
+                refreshImagesCache()
             }
-            _ui.update { it.copy(ssBusy = false, ssMsg = msg) }
-            refreshImagesCache()
-            noteFrontEnd("supports ScreenScraper : $msg")
         }
     }
 
@@ -1464,7 +1801,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val roots = listOf("$base/${prefs.supportsDir.trim('/')}", "$base/ES-DE/downloaded_media").filter { app.odinsetup.booster.Cmd.validPath(it) }
         val out = HashMap<String, MutableList<String>>()
         for (r in roots) {
-            val lines = runCatching { shizuku.exec("find ${app.odinsetup.booster.Cmd.quote(r)} -type f \\( -iname '*.png' -o -iname '*.webp' -o -iname '*.jpg' \\) 2>/dev/null").output.lines() }.getOrDefault(emptyList())
+            val lines = runCatching { app.odinsetup.library.ShellLines.of(shizuku, "find ${app.odinsetup.booster.Cmd.quote(r)} -type f \\( -iname '*.png' -o -iname '*.webp' -o -iname '*.jpg' \\) 2>/dev/null", 30000) }.getOrDefault(emptyList())
             for (l in lines.asSequence().map { it.trim() }.filter { it.startsWith("/") }.take(30000)) {
                 val parts = l.lowercase().split('/')
                 val dirs = parts.dropLast(1)
@@ -1479,11 +1816,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshSupports() {
         viewModelScope.launch {
             supportLock.withLock {
-                supportMissing.clear(); supportIndex = null
-                _ui.update { it.copy(supportImages = emptyMap(), supportsMsg = "Recherche des images…") }
+                supportMissing.clear(); supportChecked.clear(); supportIndex = null
+                // Les images téléchargées depuis ScreenScraper restent affichées ; seules celles du dossier de l'utilisateur sont recherchées à nouveau.
+                val downloaded = runCatching { supportDl.saved(_ui.value.library) }.getOrDefault(emptyMap())
+                _ui.update { it.copy(supportImages = downloaded, supportsMsg = "Recherche des images…") }
                 if (_ui.value.shizuku != ShizukuShell.State.READY) { _ui.update { it.copy(supportsMsg = "Shizuku n'est pas prêt.") }; return@withLock }
                 val idx = buildSupportIndex(); supportIndex = idx
-                _ui.update { it.copy(supportImages = it.supportImages + supportDl.saved(it.library)) }
                 _ui.update { it.copy(supportsMsg = "${idx.values.sumOf { v -> v.size }} image(s) de support trouvée(s) dans « ${prefs.supportsDir} » et ES-DE/downloaded_media.") }
             }
         }
@@ -1493,8 +1831,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun loadSupports(games: List<app.odinsetup.library.Game>) {
         if (games.isEmpty()) return
         // Images téléchargées depuis ScreenScraper : dans les fichiers de l'appli, pas besoin de Shizuku ni du dossier Supports.
-        val saved = supportDl.saved(games.filter { it.path !in _ui.value.supportImages })
-        if (saved.isNotEmpty()) _ui.update { it.copy(supportImages = it.supportImages + saved) }
+        // Chaque jeu n'est cherché sur le disque qu'une fois par lecture de la bibliothèque : cette fonction est appelée à chaque défilement.
+        val have = _ui.value.supportImages
+        val fresh = games.filter { it.path !in have && supportChecked.add(it.path) }
+        if (fresh.isNotEmpty()) {
+            val saved = supportDl.saved(fresh)
+            if (saved.isNotEmpty()) _ui.update { it.copy(supportImages = it.supportImages + saved) }
+        }
+        if (games.all { it.path in _ui.value.supportImages || it.path in supportMissing }) return
         if (_ui.value.shizuku != ShizukuShell.State.READY) return
         viewModelScope.launch {
             supportLock.withLock {
@@ -1512,13 +1856,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (pick == null) { supportMissing.add(g.path); continue }
                     val f = File(dir, "${pick.hashCode().toString(16)}.${pick.substringAfterLast('.', "png").lowercase()}")
                     if (!f.exists()) {
-                        val size = runCatching { shizuku.exec("stat -c %s ${app.odinsetup.booster.Cmd.quote(pick)} 2>/dev/null").output.trim().toLongOrNull() }.getOrNull()
-                        if (size == null || size > 5_000_000) { supportMissing.add(g.path); continue }
-                        val b64 = runCatching { shizuku.exec("base64 -w0 ${app.odinsetup.booster.Cmd.quote(pick)} 2>/dev/null").output.trim() }.getOrNull().orEmpty()
-                        val bytes = runCatching { android.util.Base64.decode(b64, android.util.Base64.DEFAULT) }.getOrNull()
-                        if (bytes == null || bytes.isEmpty()) { supportMissing.add(g.path); continue }
-                        val wrote = runCatching { f.writeBytes(bytes) }.isSuccess
-                        if (!wrote) { supportMissing.add(g.path); continue }
+                        // Copie directe si l'appli lit le stockage, sinon par morceaux à travers Shizuku (les grosses images passent aussi).
+                        val copied = runCatching { fileAccess.copyTo(pick, f, 8_000_000) }.getOrDefault(false)
+                        if (!copied) { supportMissing.add(g.path); continue }
                     }
                     _ui.update { it.copy(supportImages = it.supportImages + (g.path to f.absolutePath)) }
                 }
@@ -1539,8 +1879,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Ouvre le jeu dans son émulateur ; si le lancement direct échoue, ouvre au moins l'émulateur. */
     fun launchGame(game: app.odinsetup.library.Game) {
-        if (_ui.value.libraryBusy) return
+        // Pendant un renommage ou un isolement, les fichiers bougent : on attend. Pendant une simple relecture de la bibliothèque, on peut jouer.
+        if (_ui.value.libraryBusy && !scanning) return
+        refreshShizuku()
+        if (_ui.value.shizuku != ShizukuShell.State.READY) {
+            _ui.update { it.copy(libraryMsg = "Shizuku n'est pas prêt : impossible de lancer « ${game.title} ». Démarre Shizuku (Réglages), puis réessaie.") }
+            return
+        }
+        noteRecent(game)
         viewModelScope.launch {
+          try {
             if (game.system == RomSystems.PORTS) {
                 val pkg = _ui.value.portPackages[game.path]
                 if (pkg == null || !app.odinsetup.booster.Cmd.validPackage(pkg)) return@launch
@@ -1590,6 +1938,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             _ui.update { it.copy(libraryMsg = msg) }
+          } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            _ui.update { it.copy(libraryMsg = "Lancement de « ${game.title} » impossible : ${e.message ?: e.javaClass.simpleName}") }
+          }
         }
     }
 
@@ -1829,6 +2180,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         (if (steamGrid.lastError.isNotBlank()) ", ${steamGrid.lastError}" else "") + "), $coverErrors image(s) en échec" +
                         (if (lastCoverError.isNotBlank()) " · dernière erreur : $lastCoverError" else "") + " ---")
                     appendLine("--- Reconnaissance par contenu : ${identifier.summary} ---")
+                    appendLine("--- Disques : ${discIdentifier.summary} ---")
                     appendLine("--- Analyse des ROMs : ${s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Ok }} conforme(s), " +
                         "${s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Unknown }} inconnue(s), ${s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Broken }} abîmée(s) ---")
                     appendLine("--- Peanuts Native : ${s.peanutsListSize} jeu(x) dans la liste officielle, ${s.peanutsBadges.size} jeu(x) Switch évalué(s) (" +
@@ -1847,8 +2199,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     parSysteme.entries.sortedBy { it.key }.forEach { (k, v) ->
                         appendLine("  $k : ${v.size} jeu(x), support ${app.odinsetup.library.LibrarySystems.media(k)}, jaquettes ${v.count { g -> s.covers[g.path] != null || s.coverUrls[g.path] != null }}/${v.size}")
                     }
-                    val ssFiles = File(ctx.filesDir, "supports_ss").listFiles()?.filter { it.extension != "txt" && !it.name.startsWith("console_") }.orEmpty()
-                    appendLine("Supports ScreenScraper : ${ssFiles.size} fichier(s) sur l'appareil (${ssFiles.sumOf { it.length() } / 1024} Ko, plus petit ${ssFiles.minOfOrNull { it.length() } ?: 0} octets), ${s.supportImages.size} affiché(s)")
+                    val (ssSupports, ssVideos, ssBytes) = supportDl.usage()
+                    appendLine("Supports ScreenScraper : $ssSupports fichier(s) sur l'appareil, $ssVideos vidéo(s), ${ssBytes / 1024} Ko en tout, ${s.supportImages.size} support(s) affiché(s)")
+                    appendLine("Vidéos d'aperçu : mode ${s.previewMode}, téléchargement ${if (s.dlVideos) "activé" else "coupé"} · musique ${if (s.musicOn) "activée" else "coupée"}, pistes : ${s.musicFiles.keys.sorted().joinToString(",").ifEmpty { "aucune" }}")
+                    appendLine("Lecture : ${MediaLog.summary()}")
+                    appendLine("Favoris : ${s.favorites.size} · récents : ${s.recents.size} · icônes d'applis natives : ${s.portIcons.size}")
+                    appendLine("Accès direct aux fichiers : ${if (s.directFiles) "oui" else "non (lectures par Shizuku)"} · réglage ${if (s.directFilesWanted) "activé" else "coupé"}")
                     parSysteme.entries.sortedBy { it.key }.forEach { (k, v) -> appendLine("  $k : supports affichés ${v.count { g -> s.supportImages[g.path] != null }}/${v.size}") }
                     val ssCons = File(ctx.filesDir, "supports_ss/consoles.txt")
                     if (ssCons.exists()) { appendLine("Photos de consoles (dernier téléchargement) :"); appendLine(runCatching { ssCons.readText().take(2500) }.getOrDefault("")) }

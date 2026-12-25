@@ -111,6 +111,30 @@ class Prefs(context: Context) {
     var dlConsoles: Boolean
         get() = p.getBoolean("dl_consoles", true)
         set(v) { p.edit().putBoolean("dl_consoles", v).apply() }
+    /** Télécharger aussi les vidéos d'aperçu des jeux depuis ScreenScraper. */
+    var dlVideos: Boolean
+        get() = p.getBoolean("dl_videos", false)
+        set(v) { p.edit().putBoolean("dl_videos", v).apply() }
+    /** Vidéos d'aperçu dans la bibliothèque : « off » (aucune), « mute » (sans le son) ou « sound » (avec le son). */
+    var previewMode: String
+        get() = p.getString("preview_mode", "mute") ?: "mute"
+        set(v) { p.edit().putString("preview_mode", v).apply() }
+    /** Musique d'ambiance par console (fichiers fournis par l'utilisateur dans OdinSetup/Musique). */
+    var musicOn: Boolean
+        get() = p.getBoolean("music_on", true)
+        set(v) { p.edit().putBoolean("music_on", v).apply() }
+    /** Lecture directe des fichiers du stockage (accès « tous les fichiers » accordé par Shizuku) ; coupée, tout passe par Shizuku. */
+    var directFiles: Boolean
+        get() = p.getBoolean("direct_files", true)
+        set(v) { p.edit().putBoolean("direct_files", v).apply() }
+    /** Jeux favoris (chemins). */
+    var favorites: Set<String>
+        get() = p.getStringSet("favorites", emptySet()).orEmpty().toSet()
+        set(v) { p.edit().putStringSet("favorites", v).apply() }
+    /** Derniers jeux lancés, du plus récent au plus ancien (chemins, un par ligne). */
+    var recents: List<String>
+        get() = p.getString("recents", "").orEmpty().split('\n').filter { it.isNotEmpty() }
+        set(v) { p.edit().putString("recents", v.joinToString("\n")).apply() }
     /** Identifiants ScreenScraper : développeur (devid / devpassword) et compte de l'utilisateur (facultatif, plus de quota). */
     var ssDevId: String
         get() = p.getString("ss_dev_id", "").orEmpty()
