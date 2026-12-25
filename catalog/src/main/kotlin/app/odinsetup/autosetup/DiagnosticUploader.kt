@@ -40,7 +40,7 @@ class DiagnosticUploader(private val client: OkHttpClient, private val token: St
             return out
         }
 
-        private val romExt = "nsp|xci|nsz|xcz|gb|gbc|gba|nds|3ds|cia|n64|z64|v64|nes|sfc|smc|md|gen|smd|sms|gg|pce|iso|rvz|gcm|wbfs|wua|chd|cue|bin|gdi|cdi|m3u|pbp|cso|zip|7z|elf"
+        private val romExt = "nsp|xci|nsz|xcz|gb|gbc|gba|nds|3ds|cia|n64|z64|v64|nes|sfc|smc|md|gen|smd|sms|gg|pce|iso|rvz|gcm|gcz|ciso|wia|wbfs|wua|chd|cue|bin|img|gdi|cdi|m3u|pbp|cso|zip|7z|elf"
         /** Le dépôt est public : remplace les noms de fichiers de jeux (chemins, URI content://) par « jeu.ext » avant l'envoi. */
         fun scrubGameNames(s: String): String =
             Regex("(?i)((?:/|%2F|:)\\s?)([^/\\n'\"%]|%(?!2F)[0-9A-F]{2})+?\\.($romExt)(?=$|[\\s'\")&?#,;])")

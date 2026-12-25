@@ -32,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import app.odinsetup.catalog.CatalogScreen
 
@@ -62,9 +62,9 @@ private fun Root() {
     BackHandler { tools = false }
     var tab by remember { mutableIntStateOf(0) }
     Column(
-        Modifier.fillMaxSize().onPreviewKeyEvent { e ->
-            // L1 / R1 : onglet précédent / suivant
-            if (e.type != KeyEventType.KeyUp) return@onPreviewKeyEvent false
+        Modifier.fillMaxSize().onKeyEvent { e ->
+            // L1 / R1 : onglet précédent / suivant. Écoute après l'écran affiché : dans une console de la bibliothèque, ces boutons changent de console.
+            if (e.type != KeyEventType.KeyUp) return@onKeyEvent false
             when (e.key) {
                 Key.ButtonL1 -> { tab = (tab + tabs.size - 1) % tabs.size; true }
                 Key.ButtonR1 -> { tab = (tab + 1) % tabs.size; true }
