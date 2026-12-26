@@ -79,10 +79,11 @@ internal class AmbientMusic {
                 prepared = true
                 MediaLog.musicStarts++
                 if (wanted) runCatching { p.start(); started = true }
+                android.util.Log.i("OdinMedia", "musique prête : ${path.substringAfterLast('/')}, lecture ${if (started) "lancée" else "en attente"}")
             }
-            mp.setOnErrorListener { _, what, extra -> MediaLog.lastMusicError = "lecteur $what/$extra"; release(); true }
+            mp.setOnErrorListener { _, what, extra -> MediaLog.lastMusicError = "lecteur $what/$extra"; android.util.Log.w("OdinMedia", "musique : erreur du lecteur $what/$extra"); release(); true }
             mp.prepareAsync()
-        }.onFailure { MediaLog.lastMusicError = it.javaClass.simpleName; release() }
+        }.onFailure { MediaLog.lastMusicError = it.javaClass.simpleName; android.util.Log.w("OdinMedia", "musique : ${it.javaClass.simpleName} ${it.message}"); release() }
     }
 
     fun pause() {

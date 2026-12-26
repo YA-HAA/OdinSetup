@@ -125,7 +125,8 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
     LaunchedEffect(Unit) { vm.refreshManualSteps(); vm.refreshImagesCache() }
     // Lecture de la bibliothèque à l'ouverture, et à chaque retour dans l'appli tant qu'elle n'a pas abouti (Shizuku démarré entre-temps).
     LaunchedEffect(resumed) { if (resumed && !ui.libraryScanned) vm.scanLibrary() }
-    var system by remember { mutableStateOf<String?>(null) }
+    // Gardée même si Android recrée l'écran (rotation, retour depuis l'accueil, manette branchée) : on retrouve la console où l'on était.
+    var system by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var inserting by remember { mutableStateOf<Game?>(null) }
     // Silence juste après un lancement : ni musique ni vidéo pendant que l'émulateur prend la main.
@@ -144,6 +145,8 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
     if (system != null && system !in bySystem) system = null
     val focus = remember { FocusRequester() }
     LaunchedEffect(system) { runCatching { focus.requestFocus() } }
+    val welcoming = !ui.libraryWelcomed && ui.library.isNotEmpty() && !ui.libraryBusy
+    var welcomeStep by remember { mutableStateOf(0) }
 
     // Musique d'ambiance : celle de la console ouverte, sinon celle du menu. Coupée pendant un lancement, quand une vidéo a le son, et quand l'appli n'est plus à l'écran.
     val music = remember { AmbientMusic() }
@@ -155,6 +158,18 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
 
     Box(Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
         .onPreviewKeyEvent { e ->
+            // Écran de bienvenue affiché : la manette le pilote, et rien ne passe à l'écran qu'il recouvre.
+            if (welcoming) {
+                val pad = e.key in setOf(Key.ButtonA, Key.ButtonB, Key.ButtonX, Key.ButtonY, Key.Enter, Key.DirectionCenter, Key.Escape, Key.DirectionLeft, Key.DirectionRight,
+                    Key.DirectionUp, Key.DirectionDown, Key.ButtonL1, Key.ButtonR1, Key.ButtonL2, Key.ButtonR2)
+                if (pad && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) when (e.key) {
+                    Key.ButtonB, Key.Escape -> if (ui.ssBusy) vm.stopDownload() else vm.finishWelcome()
+                    Key.ButtonA, Key.Enter, Key.DirectionCenter -> if (!ui.ssBusy) { if (welcomeStep == 0) vm.refreshSupports(); vm.finishWelcome() }
+                    Key.ButtonX -> if (!ui.ssBusy && welcomeStep == 0 && vm.ssDevId.isNotBlank() && vm.ssDevPass.isNotBlank()) { welcomeStep = 1; vm.downloadSupports() }
+                    else -> {}
+                }
+                return@onPreviewKeyEvent pad
+            }
             val shoulder = e.key == Key.ButtonL1 || e.key == Key.ButtonL2 || e.key == Key.ButtonR1 || e.key == Key.ButtonR2
             if (e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && system != null) { system = null; true }
             else if (shoulder && system != null && systems.size > 1) {
@@ -198,7 +213,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
                 }
             }
         }
-        if (!ui.libraryWelcomed && ui.library.isNotEmpty() && !ui.libraryBusy) WelcomeOverlay(ui, vm, bySystem)
+        if (welcoming) WelcomeOverlay(ui, vm, bySystem, welcomeStep) { welcomeStep = it }
         inserting?.let { g ->
             InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system]) { hush = true; vm.launchGame(g); inserting = null }
         }
@@ -812,8 +827,7 @@ private fun SystemPills(systems: List<String>, current: String, onPick: (String)
 
 /** Premier lancement de la bibliothèque : nombre de jeux par console, puis choix des images (télécharger, mon dossier, passer). Gros texte plein écran. */
 @Composable
-private fun WelcomeOverlay(ui: AppUi, vm: AppViewModel, bySystem: Map<String, List<Game>>) {
-    var step by remember { mutableStateOf(0) }
+private fun WelcomeOverlay(ui: AppUi, vm: AppViewModel, bySystem: Map<String, List<Game>>, step: Int, setStep: (Int) -> Unit) {
     Box(Modifier.fillMaxSize().background(Color(0xF5000000)).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
         Column(Modifier.padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
             if (ui.ssBusy || step == 1) {
@@ -821,6 +835,7 @@ private fun WelcomeOverlay(ui: AppUi, vm: AppViewModel, bySystem: Map<String, Li
                 Text(ui.ssMsg ?: "…", color = Color.White, fontSize = 20.sp, textAlign = TextAlign.Center)
                 if (!ui.ssBusy) Button({ vm.finishWelcome() }) { Text("C'est parti", fontSize = 18.sp) }
                 else TextButton({ vm.stopDownload() }) { Text("Arrêter (la suite se reprend dans Réglages)", color = Color.White, fontSize = 15.sp) }
+                Text(if (ui.ssBusy) "Manette : B pour arrêter" else "Manette : A pour continuer", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
                 return@Column
             }
             Text("${ui.library.size} jeux trouvés", color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Black)
@@ -828,11 +843,12 @@ private fun WelcomeOverlay(ui: AppUi, vm: AppViewModel, bySystem: Map<String, Li
                 color = Color.White.copy(alpha = 0.85f), fontSize = 16.sp, textAlign = TextAlign.Center)
             Text("Images des vrais disques, cartouches et consoles :", color = Color.White, fontSize = 18.sp, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 10.dp))
             val ready = vm.ssDevId.isNotBlank() && vm.ssDevPass.isNotBlank()
-            Button({ step = 1; vm.downloadSupports() }, enabled = ready) { Text("Télécharger les images", fontSize = 18.sp) }
+            Button({ setStep(1); vm.downloadSupports() }, enabled = ready) { Text("Télécharger les images", fontSize = 18.sp) }
             if (!ready) Text("Il faut d'abord tes identifiants ScreenScraper (Réglages > Images, vidéos et musique).", color = Color.White.copy(alpha = 0.7f), fontSize = 14.sp, textAlign = TextAlign.Center)
             OutlinedButton({ vm.refreshSupports(); vm.finishWelcome() }) { Text("Utiliser mon dossier d'images", color = Color.White, fontSize = 16.sp) }
             Text("(OdinSetup/Supports ou ES-DE/downloaded_media)", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
             TextButton({ vm.finishWelcome() }) { Text("Passer", color = Color.White, fontSize = 16.sp) }
+            Text("Manette : " + (if (ready) "X télécharger · " else "") + "A mon dossier d'images · B passer", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp)
         }
     }
 }

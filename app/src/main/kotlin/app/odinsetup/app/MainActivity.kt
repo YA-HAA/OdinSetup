@@ -54,13 +54,13 @@ private val tabs = listOf("Ma Bibliothèque", "Émulateurs", "Mes applis", "Opti
 @Composable
 private fun Root() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var tools by remember { mutableStateOf(Prefs(context).startOnLibrary) }
+    var tools by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Prefs(context).startOnLibrary) }
     if (!tools) {
         HomeScreen(onOpenTools = { tools = true })
         return
     }
     BackHandler { tools = false }
-    var tab by remember { mutableIntStateOf(0) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     Column(
         Modifier.fillMaxSize().onKeyEvent { e ->
             // L1 / R1 : onglet précédent / suivant. Écoute après l'écran affiché : dans une console de la bibliothèque, ces boutons changent de console.
