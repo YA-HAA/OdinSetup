@@ -1228,6 +1228,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         local.listFiles()?.forEach { if (it.name !in used) it.delete() }
+        android.util.Log.i("OdinMedia", "musiques trouvées : ${out.keys.joinToString()}")
         return out
     }
 
@@ -1430,6 +1431,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     games = best.second
                     prefs.romsRootOverride = best.first
                     _ui.update { it.copy(romsRootOverride = best.first) }
+                }
+            }
+            if (games.isEmpty() && _ui.value.library.any { it.system != app.odinsetup.autosetup.RomSystems.PORTS }) {
+                // Plus aucun jeu alors qu'on en connaissait : si le dossier lui-même a disparu (carte SD retirée ou pas encore montée), on garde la dernière liste.
+                val root = _ui.value.romsRoot
+                val there = runCatching { shizuku.exec("[ -d ${app.odinsetup.booster.Cmd.quote(root)} ] && echo present").output.contains("present") }.getOrDefault(true)
+                if (!there) {
+                    _ui.update { it.copy(libraryMsg = "Dossier de jeux introuvable ($root) : carte SD retirée ? La dernière liste connue reste affichée.") }
+                    return
                 }
             }
             if (games.isNotEmpty()) prefs.startOnLibrary = true

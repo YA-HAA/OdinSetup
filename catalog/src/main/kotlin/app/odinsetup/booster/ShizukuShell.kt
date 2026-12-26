@@ -34,7 +34,14 @@ class ShizukuShell(private val context: Context) : PrivilegedShell {
 
     enum class State { NOT_RUNNING, NO_PERMISSION, READY }
 
+    /**
+     * Mode test du CI : un fichier « test_mode » dans le dossier privé de l'appli (créable seulement par adb sur une APK debug) remplace Shizuku
+     * par un shell local, sous l'identité de l'appli elle-même. Aucun droit en plus ; absent chez l'utilisateur, il ne change rien.
+     */
+    private val testMode get() = File(context.filesDir, "test_mode").exists()
+
     fun state(): State = when {
+        testMode -> State.READY
         !Shizuku.pingBinder() -> State.NOT_RUNNING
         Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED -> State.NO_PERMISSION
         else -> State.READY
@@ -58,6 +65,12 @@ class ShizukuShell(private val context: Context) : PrivilegedShell {
     }
 
     override suspend fun exec(command: String, stdin: File?): ShellResult = withContext(Dispatchers.IO) {
+        if (testMode) {
+            val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).also { if (stdin != null) it.redirectInput(stdin) }.start()
+            if (stdin == null) p.outputStream.close()
+            val out = p.inputStream.bufferedReader().readText()
+            return@withContext ShellResult(p.waitFor(), out)
+        }
         val pfd = stdin?.let { ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY) }
         try {
             val raw = service().run(command, pfd)
