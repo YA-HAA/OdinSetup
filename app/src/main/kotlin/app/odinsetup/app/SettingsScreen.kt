@@ -177,6 +177,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 )
             }
         }
+        item { SelfTestCard(vm, ui) }
         item { DiagnosticCard(vm, ui) }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
