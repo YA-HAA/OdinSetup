@@ -15,6 +15,6 @@ adb shell "run-as $PKG sh -c 'cp /data/local/tmp/prefs.xml shared_prefs/odinsetu
 # Écran de console portable : paysage 1920 × 1080, comme l'Odin 2 Portal.
 adb shell wm size 1920x1080
 adb shell wm density 320
-sleep 2
+sleep 8
 adb shell dumpsys window displays | grep -o "cur=[0-9x]*" | head -1
 python3 "$(dirname "$0")/scenario.py"

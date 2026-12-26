@@ -21,6 +21,13 @@ def key(*ks, pause=0.7):
     for k in ks: sh(f"input keyevent KEYCODE_{k}"); time.sleep(pause)
 def scr(title=None):
     ns = ui.nodes(ui.dump())
+    # Fenêtre système « l'accueil Android ne répond pas » (émulateur lent) : on la ferme, elle n'a rien à voir avec l'appli.
+    for _ in range(3):
+        w = [n for n in ns if "isn't responding" in n["text"] and PKG not in n["text"] and "Odin" not in n["text"]]
+        if not w: break
+        b = [n for n in ns if n["text"] in ("Wait", "Close app")]
+        if b: tapn(b[0]); print("  · fenêtre système fermée :", w[0]["text"], flush=True)
+        time.sleep(2); ns = ui.nodes(ui.dump())
     if title is not None:
         print(f"  --- écran {title} ({len(ns)} éléments) : " + " | ".join(n["text"][:60].replace("\n", " ⏎ ") for n in ns), flush=True)
     return ns
@@ -62,6 +69,7 @@ def push(src, dst): subprocess.run(["adb", "push", src, dst], capture_output=Tru
 
 # ---------------------------------------------------------------------------------------------------------------------------------------
 step("Démarrage sans aucun jeu")
+scr()
 sh(f"am start -W -n {ACT}"); time.sleep(4)
 ns = scr("(premier écran)")
 if has(ns, "^Passer$"): tap("^Passer$", ns=ns); info("écran de bienvenue passé"); ns = scr("(après bienvenue)")

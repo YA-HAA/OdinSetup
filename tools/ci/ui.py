@@ -44,7 +44,13 @@ def find(pat, ns=None):
 def wait(pat, secs=20):
     end = time.time() + secs
     while time.time() < end:
-        f = find(pat)
+        ns = nodes(dump())
+        # Fenêtre système « … isn't responding » d'une autre appli (accueil Android lent dans l'émulateur) : on attend, elle n'est pas à nous.
+        sysdlg = [n for n in ns if "isn't responding" in n["text"] and "Odin" not in n["text"]]
+        if sysdlg:
+            b = [n for n in ns if n["text"] == "Wait"]
+            if b: adb("shell", "input", "tap", str(b[0]["cx"]), str(b[0]["cy"])); time.sleep(2); continue
+        f = find(pat, ns)
         if f: return f
         time.sleep(1.2)
     return []
