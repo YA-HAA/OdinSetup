@@ -217,6 +217,7 @@ data class AppUi(
     val diagProgress: Float? = null,
     val diagItem: String? = null,
     val diagReport: String? = null,
+    val selfTest: SelfTestUi = SelfTestUi(),
     val selfUpdateRunning: Boolean = false,
     val selfUpdateProgress: Float? = null,
     val selfUpdateMsg: String? = null,
@@ -2156,6 +2157,266 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --- Auto-test ------------------------------------------------------------------------------
+    private var selfTestJob: Job? = null
+
+    private fun selfAdd(name: String, mark: TestMark, detail: String) = _ui.update { it.copy(selfTest = it.selfTest.copy(lines = it.selfTest.lines + TestLine(name, mark, detail))) }
+
+    /**
+     * Auto-test : l'appli vérifie elle-même, sur l'appareil, ce qui se teste d'habitude à la main. Lecture seule, sauf [launchGames] qui ouvre
+     * un jeu par console quelques secondes. Aucune ligne ne contient de nom de jeu.
+     */
+    fun runSelfTest(launchGames: Boolean) {
+        if (_ui.value.selfTest.running) return
+        _ui.update { it.copy(selfTest = SelfTestUi(stage = 1, item = "Préparation", fraction = 0f)) }
+        selfTestJob = viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val total = 9
+            suspend fun part(i: Int, title: String, block: suspend () -> Unit) {
+                _ui.update { it.copy(selfTest = it.selfTest.copy(item = title, fraction = i / total.toFloat())) }
+                try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { selfAdd(title, TestMark.KO, "erreur ${e.javaClass.simpleName} ${e.message.orEmpty().take(80)}") }
+            }
+            try {
+                var ready = false
+                part(0, "Shizuku") {
+                    refreshShizuku()
+                    ready = _ui.value.shizuku == ShizukuShell.State.READY
+                    if (ready) {
+                        val uid = shizuku.exec("id -u").output.trim()
+                        selfAdd("Shizuku", if (uid.isNotEmpty()) TestMark.OK else TestMark.KO, if (uid.isNotEmpty()) "prêt, commandes exécutées (uid $uid)" else "prêt mais la commande de test ne répond pas")
+                    } else selfAdd("Shizuku", TestMark.KO, "pas prêt (${_ui.value.shizuku}) : la suite est limitée. Démarre-le dans Réglages.")
+                }
+                val granted = runCatching { android.os.Environment.isExternalStorageManager() }.getOrDefault(false)
+                part(1, "Accès aux fichiers") {
+                    when {
+                        !prefs.directFiles -> selfAdd("Lecture directe des fichiers", TestMark.INFO, "coupée dans Réglages : tout passe par Shizuku")
+                        granted -> selfAdd("Lecture directe des fichiers", TestMark.OK, "active")
+                        else -> selfAdd("Lecture directe des fichiers", TestMark.WARN, "demandée mais pas accordée par Android (elle s'active à l'ouverture de la bibliothèque, Shizuku prêt)")
+                    }
+                }
+                part(2, "Lecture de la bibliothèque") {
+                    if (!ready) { selfAdd("Bibliothèque", TestMark.WARN, "non testée : Shizuku n'est pas prêt"); return@part }
+                    if (!_ui.value.libraryScanned && !scanning && !_ui.value.libraryBusy && !_ui.value.coversBusy) {
+                        scans++
+                        try { scanNow() } finally { scans-- }
+                    }
+                    var waited = 0
+                    while ((scanning || _ui.value.libraryBusy) && waited++ < 120) delay(1000)
+                    val root = _ui.value.romsRoot
+                    val roms = _ui.value.library.filter { it.system != RomSystems.PORTS }
+                    if (roms.isEmpty()) { selfAdd("Bibliothèque", TestMark.KO, "aucun jeu trouvé dans $root"); return@part }
+                    selfAdd("Bibliothèque", TestMark.OK, "${roms.size} jeu(x) sur ${roms.map { it.system }.distinct().size} console(s), ${_ui.value.library.size - roms.size} appli(s) dans Ports & Natif")
+                    val t0 = System.currentTimeMillis()
+                    val viaShell = app.odinsetup.library.LibraryScanner(shizuku, root).scan().size
+                    val ms = System.currentTimeMillis() - t0
+                    selfAdd("Lecture par Shizuku", if (viaShell == roms.size) TestMark.OK else TestMark.WARN, "$viaShell jeu(x) en $ms ms" + if (viaShell == roms.size) "" else " (la bibliothèque affichée en compte ${roms.size})")
+                    if (granted && prefs.directFiles) {
+                        val seen = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { roms.count { runCatching { File(it.path).exists() }.getOrDefault(false) } }
+                        selfAdd("Lecture directe", if (seen == roms.size) TestMark.OK else TestMark.WARN, "$seen fichier(s) lisible(s) sur ${roms.size}")
+                    }
+                }
+                val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
+                val firstBySystem = _ui.value.library.filter { it.system != RomSystems.PORTS }.groupBy { it.system }.mapValues { it.value.first() }.toSortedMap()
+                val launchable = LinkedHashMap<String, List<String>>()
+                part(3, "Émulateurs") {
+                    if (firstBySystem.isEmpty()) { selfAdd("Émulateurs", TestMark.INFO, "aucune console à vérifier"); return@part }
+                    val missing = ArrayList<String>(); val openOnly = ArrayList<String>()
+                    for ((sys, game) in firstBySystem) {
+                        val cmds = app.odinsetup.library.GameLauncher.commands(game, installed)
+                        val only = app.odinsetup.library.GameLauncher.openOnly[sys]
+                        when {
+                            cmds.isNotEmpty() -> launchable[sys] = cmds
+                            only != null && installed(only) -> openOnly += RomSystems.label(sys)
+                            else -> missing += RomSystems.label(sys)
+                        }
+                    }
+                    if (launchable.isNotEmpty()) selfAdd("Émulateurs", TestMark.OK, "prêt pour ${launchable.size} console(s) : ${launchable.keys.joinToString { RomSystems.label(it) }}")
+                    if (openOnly.isNotEmpty()) selfAdd("Émulateurs", TestMark.INFO, "s'ouvrent sans démarrer le jeu directement : ${openOnly.joinToString()}")
+                    if (missing.isNotEmpty()) selfAdd("Émulateurs", TestMark.KO, "aucun émulateur installé pour : ${missing.joinToString()}")
+                }
+                part(4, "Lancement d'un jeu par console") {
+                    if (!launchGames) { selfAdd("Lancement des jeux", TestMark.INFO, "non demandé (case non cochée)"); return@part }
+                    if (!ready || launchable.isEmpty()) { selfAdd("Lancement des jeux", TestMark.WARN, "non testé : " + if (!ready) "Shizuku n'est pas prêt" else "aucun émulateur prêt"); return@part }
+                    val good = ArrayList<String>(); val bad = ArrayList<String>()
+                    val me = "${ctx.packageName}/${MainActivity::class.java.name}"
+                    var n = 0
+                    for ((sys, cmds) in launchable) {
+                        n++
+                        val label = "Lancement : ${RomSystems.label(sys)} ($n/${launchable.size})\nL'émulateur s'affiche un instant, c'est normal. L'appli revient toute seule."
+                        _ui.update { it.copy(selfTest = it.selfTest.copy(item = label)) }
+                        var used = ""
+                        val accepted = cmds.any { c -> used = c; !app.odinsetup.library.GameLauncher.failed(shizuku.exec(c).output) }
+                        val pkg = app.odinsetup.library.GameLauncher.packageOf(used)?.takeIf { app.odinsetup.booster.Cmd.validPackage(it) }
+                        var shown = false
+                        if (accepted && pkg != null) {
+                            delay(7000)
+                            val alive = shizuku.exec("pidof $pkg").output.trim().isNotEmpty()
+                            val focus = shizuku.exec("dumpsys window 2>/dev/null | grep -m1 mCurrentFocus").output
+                            shown = alive && focus.contains(pkg)
+                        }
+                        if (pkg != null) shizuku.exec("am force-stop $pkg")
+                        shizuku.exec("am start -n $me")
+                        delay(1500)
+                        (if (shown) good else bad) += RomSystems.label(sys) + if (!shown && !accepted) " (commande refusée)" else ""
+                    }
+                    if (good.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.OK, "l'émulateur s'ouvre sur le jeu pour : ${good.joinToString()}")
+                    if (bad.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.KO, "l'émulateur ne reste pas ouvert pour : ${bad.joinToString()}")
+                }
+                part(5, "ScreenScraper") {
+                    val login = ScreenScraperLogin(prefs.ssDevId, prefs.ssDevPass, prefs.ssUser, prefs.ssPass)
+                    if (!login.ready) { selfAdd("ScreenScraper", TestMark.WARN, "identifiants développeur non renseignés (Réglages > Images, vidéos et musique)"); return@part }
+                    val r = try { http.get(app.odinsetup.library.ScreenScraper.systemsUrl(login), useToken = false) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+                    val stop = r?.let { app.odinsetup.library.ScreenScraper.stopReason(it.code) }
+                    when {
+                        r == null -> selfAdd("ScreenScraper", TestMark.KO, "pas de connexion")
+                        stop != null -> selfAdd("ScreenScraper", TestMark.KO, stop)
+                        r.code == 200 -> {
+                            fun num(k: String) = Regex("\"$k\"\\s*:\\s*\"?(\\d+)").find(r.body)?.groupValues?.get(1)
+                            val quota = num("requeststoday")?.let { today -> " · $today requête(s) aujourd'hui" + (num("maxrequestsperday")?.let { " sur $it" } ?: "") }.orEmpty()
+                            selfAdd("ScreenScraper", TestMark.OK, "identifiants acceptés" + (if (login.user.isBlank()) " (sans compte personnel)" else " avec ton compte") + quota)
+                        }
+                        else -> selfAdd("ScreenScraper", TestMark.WARN, "réponse inattendue (code ${r.code})")
+                    }
+                }
+                part(6, "Images, vidéos et musiques") {
+                    val s = _ui.value
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val images = (s.supportImages.values + s.consolePhotos.values).distinct().take(400)
+                        val badImages = images.count { p ->
+                            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            runCatching { android.graphics.BitmapFactory.decodeFile(p, o) }
+                            o.outWidth <= 0
+                        }
+                        when {
+                            images.isEmpty() -> selfAdd("Images", TestMark.INFO, "aucune image de support ou de console sur l'appareil")
+                            badImages == 0 -> selfAdd("Images", TestMark.OK, "${images.size} image(s) lisible(s)")
+                            else -> selfAdd("Images", TestMark.KO, "$badImages illisible(s) sur ${images.size}")
+                        }
+                        val videos = s.videos.values.distinct().take(40)
+                        val badVideos = videos.count { p ->
+                            val m = android.media.MediaMetadataRetriever()
+                            val ok = runCatching { m.setDataSource(p); (m.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L) > 0L }.getOrDefault(false)
+                            runCatching { m.release() }
+                            !ok
+                        }
+                        when {
+                            videos.isEmpty() -> selfAdd("Vidéos", TestMark.INFO, "aucune vidéo d'aperçu sur l'appareil (téléchargement ${if (s.dlVideos) "activé" else "coupé"})")
+                            badVideos == 0 -> selfAdd("Vidéos", TestMark.OK, "${videos.size} vidéo(s) lisible(s), aperçu « ${s.previewMode} »")
+                            else -> selfAdd("Vidéos", TestMark.KO, "$badVideos illisible(s) sur ${videos.size}")
+                        }
+                        val badMusic = s.musicFiles.filter { (_, p) ->
+                            val mp = android.media.MediaPlayer()
+                            val ok = runCatching { mp.setDataSource(p); mp.prepare(); mp.duration > 0 }.getOrDefault(false)
+                            runCatching { mp.release() }
+                            !ok
+                        }.keys
+                        when {
+                            !s.musicOn -> selfAdd("Musique", TestMark.INFO, "coupée dans Réglages")
+                            s.musicFiles.isEmpty() -> selfAdd("Musique", TestMark.INFO, "aucun fichier dans OdinSetup/Musique")
+                            badMusic.isEmpty() -> selfAdd("Musique", TestMark.OK, "${s.musicFiles.size} piste(s) lisible(s) : ${s.musicFiles.keys.sorted().joinToString()} · ${MediaLog.summary()}")
+                            else -> selfAdd("Musique", TestMark.KO, "piste(s) illisible(s) : ${badMusic.sorted().joinToString()}")
+                        }
+                    }
+                }
+                part(7, "Analyse des ROMs") {
+                    var waited = 0
+                    while (_ui.value.coversBusy && waited++ < 240) {
+                        _ui.update { it.copy(selfTest = it.selfTest.copy(item = "Reconnaissance des jeux en cours…" + (it.identifyPercent?.let { p -> " $p %" } ?: ""))) }
+                        delay(1000)
+                    }
+                    val s = _ui.value
+                    if (s.coversBusy) selfAdd("Analyse des ROMs", TestMark.WARN, "la reconnaissance n'est pas finie après 4 minutes")
+                    val ok = s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Ok }
+                    val unknown = s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Unknown }
+                    val broken = s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Broken }
+                    if (s.romChecks.isEmpty()) selfAdd("Analyse des ROMs", TestMark.INFO, "aucun jeu analysé pour l'instant (ouvre la bibliothèque et laisse finir la reconnaissance)")
+                    else selfAdd("Analyse des ROMs", if (broken > 0) TestMark.WARN else TestMark.OK, "$ok conforme(s), $unknown inconnue(s), $broken abîmée(s)" + if (broken > 0) " : voir « Analyser les ROMs »" else "")
+                    selfAdd("Cartouches", TestMark.INFO, identifier.summary)
+                    selfAdd("Disques", TestMark.INFO, discIdentifier.summary)
+                    val roms = s.library.size
+                    if (roms > 0) selfAdd("Jaquettes", TestMark.INFO, "${s.library.count { g -> s.covers[g.path] != null || s.coverUrls[g.path] != null }} sur $roms · supports ${s.supportImages.size} sur $roms")
+                }
+                part(8, "Écran, fluidité, manettes") {
+                    val display = runCatching { (ctx.getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(android.view.Display.DEFAULT_DISPLAY) }.getOrNull()
+                    if (display != null) {
+                        val max = display.supportedModes.maxOfOrNull { it.refreshRate } ?: display.refreshRate
+                        selfAdd("Écran", TestMark.INFO, "${display.refreshRate.toInt()} Hz en ce moment, ${max.toInt()} Hz au maximum")
+                    }
+                    if (ready) {
+                        val g = shizuku.exec("dumpsys gfxinfo ${ctx.packageName} 2>/dev/null | grep -E 'Total frames rendered|Janky frames|90th percentile|95th percentile'").output
+                        val frames = Regex("Total frames rendered: (\\d+)").find(g)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        val janky = Regex("Janky frames: \\d+ \\(([\\d.,]+)%\\)").find(g)?.groupValues?.get(1)?.replace(',', '.')?.toFloatOrNull()
+                        val p90 = Regex("90th percentile: (\\d+)ms").find(g)?.groupValues?.get(1)
+                        when {
+                            frames < 300 || janky == null -> selfAdd("Fluidité", TestMark.INFO, "pas assez d'images mesurées ($frames) : parcours la bibliothèque une minute, puis relance l'auto-test")
+                            else -> selfAdd("Fluidité", if (janky < 15f) TestMark.OK else TestMark.WARN, "$janky % d'images en retard sur $frames" + (p90?.let { " · 90 % des images en moins de $it ms" } ?: ""))
+                        }
+                    }
+                    val pads = android.view.InputDevice.getDeviceIds().mapNotNull { android.view.InputDevice.getDevice(it) }
+                        .filter { it.sources and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD && !it.isVirtual }.map { it.name }
+                    selfAdd("Manettes détectées", if (pads.isEmpty()) TestMark.WARN else TestMark.OK, pads.joinToString().ifEmpty { "aucune" })
+                }
+                _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 2, item = null, fraction = null)) }
+            } catch (e: CancellationException) {
+                selfAdd("Auto-test", TestMark.WARN, "arrêté avant la fin")
+                _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 4, item = null, fraction = null)) }
+                saveSelfTest()
+            }
+        }
+    }
+
+    fun stopSelfTest() { selfTestJob?.cancel() }
+
+    /** Fin du test de manette : [pressed] = boutons reçus. */
+    fun selfTestPad(pressed: Set<androidx.compose.ui.input.key.Key>) {
+        if (_ui.value.selfTest.stage != 2) return
+        val missing = PadTest.required.filter { it.first !in pressed }.map { it.second }
+        val extra = PadTest.optional.filter { it.first in pressed }.map { it.second }
+        when {
+            pressed.isEmpty() -> selfAdd("Boutons de la manette", TestMark.WARN, "aucun bouton reçu (test passé ou pas de manette)")
+            missing.isEmpty() -> selfAdd("Boutons de la manette", TestMark.OK, "tous reçus" + if (extra.isNotEmpty()) " (+ ${extra.joinToString()})" else "")
+            else -> selfAdd("Boutons de la manette", TestMark.KO, "non reçus : ${missing.joinToString()}")
+        }
+        _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 3)) }
+    }
+
+    /** Fin des questions « ça te va ? ». Liste plus courte que les questions : les suivantes ont été passées. */
+    fun selfTestAnswers(answers: List<Boolean>) {
+        if (_ui.value.selfTest.stage != 3) return
+        selfTestQuestions.forEachIndexed { i, q ->
+            val a = answers.getOrNull(i)
+            selfAdd("Ton avis", when (a) { true -> TestMark.OK; false -> TestMark.KO; null -> TestMark.INFO }, q + " " + when (a) { true -> "Oui"; false -> "Non"; null -> "(pas répondu)" })
+        }
+        _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 4)) }
+        saveSelfTest()
+    }
+
+    private fun selfTestReport(): String {
+        val s = _ui.value
+        val ctx = getApplication<Application>()
+        val me = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
+        return "Auto-test · Odin Setup v$me · ${s.info.manufacturer} ${s.info.model} (${s.info.marketName.ifBlank { "-" }})\n" +
+            "${s.selfTest.lines.count { it.mark == TestMark.OK }} réussi(s), ${s.selfTest.warnings} à regarder, ${s.selfTest.failures} échec(s)\n" +
+            s.selfTest.lines.joinToString("\n") { it.text }
+    }
+
+    private fun saveSelfTest() { runCatching { File(getApplication<Application>().filesDir, "last_selftest.log").writeText(selfTestReport()) } }
+
+    fun sendSelfTest(note: String) {
+        val st = _ui.value.selfTest
+        if (st.stage != 4 || st.sending) return
+        _ui.update { it.copy(selfTest = it.selfTest.copy(sending = true, sent = null)) }
+        viewModelScope.launch {
+            val s = _ui.value
+            val title = "Auto-test ${s.info.marketName.ifBlank { s.info.model }} · ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.FRANCE).format(java.util.Date())}"
+            val msg = when (val r = DiagnosticUploader(client, prefs.githubToken).send(title, note, selfTestReport())) {
+                is DiagnosticUploader.Result.Sent -> "Envoyé : diagnostic n° ${r.number}. Dis simplement « fait » à Claude."
+                is DiagnosticUploader.Result.Failed -> r.message
+            }
+            _ui.update { it.copy(selfTest = it.selfTest.copy(sending = false, sent = msg)) }
+        }
+    }
+
     // --- Diagnostic -----------------------------------------------------------------------------
     fun runDiagnostic() {
         if (_ui.value.diagRunning || job?.isActive == true || !requireReady()) return
@@ -2195,6 +2456,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         "${s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Unknown }} inconnue(s), ${s.romChecks.values.count { it is app.odinsetup.library.RomCheck.Broken }} abîmée(s) ---")
                     appendLine("--- Peanuts Native : ${s.peanutsListSize} jeu(x) dans la liste officielle, ${s.peanutsBadges.size} jeu(x) Switch évalué(s) (" +
                         "${s.peanutsBadges.values.count { it is app.odinsetup.library.PeanutsBadge.Native }} natif, ${s.peanutsBadges.values.count { it is app.odinsetup.library.PeanutsBadge.NeedsUpdate }} MàJ à vérifier) ---")
+                    val selfTest = File(ctx.filesDir, "last_selftest.log")
+                    if (selfTest.exists()) {
+                        appendLine("--- Dernier auto-test (" + java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", java.util.Locale.FRANCE).format(java.util.Date(selfTest.lastModified())) + ") ---")
+                        appendLine(runCatching { selfTest.readText().take(6000) }.getOrDefault(""))
+                    }
                     val coreTest = File(ctx.filesDir, "last_core_test.log")
                     if (coreTest.exists()) {
                         appendLine("--- Dernier test des cœurs RetroArch ---")

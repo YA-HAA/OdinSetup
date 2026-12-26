@@ -291,6 +291,22 @@ for i in range(22):
         tapn(b[0]); time.sleep(3); scr("(après « Récupérer ce qui manque » sans compte)"); nocrash("téléchargement sans compte"); dl = True
         s = has(scr(), "^Arrêter"); 
         if s: tapn(s[0]); time.sleep(1)
+    b = has(ns, "^Lancer l'auto-test$")
+    if b and "autotest" not in globals():
+        autotest = True; tapn(b[0]); info("auto-test lancé")
+        if ui.wait("Test de la manette", 300): ok("l'auto-test arrive au test de manette")
+        else: ko("l'auto-test n'arrive pas au test de manette"); scr("(auto-test bloqué)")
+        key("BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", pause=0.4)
+        if ui.wait("Question 1", 15): ok("tous les boutons reçus : passage aux questions")
+        else: ko("le test de manette ne se termine pas après tous les boutons"); scr("(test de manette)")
+        for a in ("^Oui$", "^Oui$", "^Non$", "^Oui$"): tap(a, 8)
+        if ui.wait("^Résultat : ", 15): ok("l'auto-test affiche son résultat")
+        else: ko("pas de résultat d'auto-test"); scr("(fin d'auto-test)")
+        rep = sh(f"run-as {PKG} sh -c 'cat files/last_selftest.log'"); print("  --- rapport d'auto-test :\n" + "\n".join("      " + l for l in rep.splitlines()), flush=True)
+        for w in ("✓ Shizuku", "✓ Bibliothèque : 17 jeu", "✓ Lecture par Shizuku : 17", "✓ Lecture directe : 17", "✗ Émulateurs : aucun émulateur installé", "✓ Musique : 2 piste", "✓ Boutons de la manette : tous reçus", "✗ Ton avis", "✓ Ton avis"):
+            if w in rep: ok(f"rapport : {w}")
+            else: ko(f"rapport sans « {w} »")
+        nocrash("auto-test"); ns = scr(); new = [n["text"] for n in ns if n["text"] not in allt]; allt += new
     if i and not new: break
     sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
 print("  --- tout Réglages : " + " | ".join(t[:70].replace("\n", " ⏎ ") for t in allt), flush=True)

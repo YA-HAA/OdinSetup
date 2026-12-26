@@ -44,7 +44,7 @@ private val OledDark = darkColorScheme(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = OledDark) { Surface(Modifier.fillMaxSize(), color = Color.Black) { Root(); BusyOverlay() } } }
+        setContent { MaterialTheme(colorScheme = OledDark) { Surface(Modifier.fillMaxSize(), color = Color.Black) { Root(); BusyOverlay(); SelfTestOverlay() } } }
     }
 }
 
