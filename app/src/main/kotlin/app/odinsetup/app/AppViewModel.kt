@@ -2352,7 +2352,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             else -> selfAdd("Fluidité", if (janky < 15f) TestMark.OK else TestMark.WARN, "$janky % d'images en retard sur $frames" + (p90?.let { " · 90 % des images en moins de $it ms" } ?: ""))
                         }
                     }
-                    val pads = android.view.InputDevice.getDeviceIds().mapNotNull { android.view.InputDevice.getDevice(it) }
+                    val pads = android.view.InputDevice.getDeviceIds().toList().mapNotNull { id -> android.view.InputDevice.getDevice(id) }
                         .filter { it.sources and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD && !it.isVirtual }.map { it.name }
                     selfAdd("Manettes détectées", if (pads.isEmpty()) TestMark.WARN else TestMark.OK, pads.joinToString().ifEmpty { "aucune" })
                 }
