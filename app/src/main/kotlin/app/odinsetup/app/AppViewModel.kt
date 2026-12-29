@@ -2160,7 +2160,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // --- Auto-test ------------------------------------------------------------------------------
     private var selfTestJob: Job? = null
 
-    private fun selfAdd(name: String, mark: TestMark, detail: String) = _ui.update { it.copy(selfTest = it.selfTest.copy(lines = it.selfTest.lines + TestLine(name, mark, detail))) }
+    private fun selfAdd(name: String, mark: TestMark, detail: String) {
+        _ui.update { it.copy(selfTest = it.selfTest.copy(lines = it.selfTest.lines + TestLine(name, mark, detail))) }
+        // Écrit au fur et à mesure : si l'appli est fermée en plein test, le diagnostic garde ce qui a été fait.
+        saveSelfTest()
+    }
 
     /**
      * Auto-test : l'appli vérifie elle-même, sur l'appareil, ce qui se teste d'habitude à la main. Lecture seule, sauf [launchGames] qui ouvre
@@ -2356,7 +2360,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val pads = android.view.InputDevice.getDeviceIds().toList().mapNotNull { id -> android.view.InputDevice.getDevice(id) }
                         // Les périphériques « uinput » sont des entrées logicielles du constructeur (Xiaomi…), pas une manette.
                         .filter { it.sources and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD && !it.isVirtual && !it.name.startsWith("uinput", ignoreCase = true) }.map { it.name }
-                    selfAdd("Manettes détectées", if (pads.isEmpty()) TestMark.WARN else TestMark.OK, pads.joinToString().ifEmpty { "aucune" })
+                    selfAdd("Manettes détectées", if (pads.isEmpty()) TestMark.INFO else TestMark.OK, pads.joinToString().ifEmpty { "aucune" })
+                    _ui.update { it.copy(selfTest = it.selfTest.copy(padFound = pads.isNotEmpty())) }
                 }
                 _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 2, item = null, fraction = null)) }
             } catch (e: CancellationException) {
@@ -2375,19 +2380,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val missing = PadTest.required.filter { it.first !in pressed }.map { it.second }
         val extra = PadTest.optional.filter { it.first in pressed }.map { it.second }
         when {
-            pressed.isEmpty() -> selfAdd("Boutons de la manette", TestMark.WARN, "aucun bouton reçu (test passé ou pas de manette)")
+            pressed.isEmpty() -> selfAdd("Boutons de la manette", if (_ui.value.selfTest.padFound) TestMark.WARN else TestMark.INFO, if (_ui.value.selfTest.padFound) "aucun bouton reçu (test passé)" else "pas de manette branchée, non testé")
             missing.isEmpty() -> selfAdd("Boutons de la manette", TestMark.OK, "tous reçus" + if (extra.isNotEmpty()) " (+ ${extra.joinToString()})" else "")
             else -> selfAdd("Boutons de la manette", TestMark.KO, "non reçus : ${missing.joinToString()}")
         }
         _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 3)) }
     }
 
-    /** Fin des questions « ça te va ? ». Liste plus courte que les questions : les suivantes ont été passées. */
-    fun selfTestAnswers(answers: List<Boolean>) {
+    /** Fin des questions « ça te va ? ». null : « je ne sais pas ». */
+    fun selfTestAnswers(answers: List<Boolean?>) {
         if (_ui.value.selfTest.stage != 3) return
         selfTestQuestions.forEachIndexed { i, q ->
             val a = answers.getOrNull(i)
-            selfAdd("Ton avis", when (a) { true -> TestMark.OK; false -> TestMark.KO; null -> TestMark.INFO }, q + " " + when (a) { true -> "Oui"; false -> "Non"; null -> "(pas répondu)" })
+            selfAdd("Ton avis", when (a) { true -> TestMark.OK; false -> TestMark.KO; null -> TestMark.INFO }, q + " " + when (a) { true -> "Oui"; false -> "Non"; null -> "Je ne sais pas" })
         }
         _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 4, showResult = true)) }
         saveSelfTest()
