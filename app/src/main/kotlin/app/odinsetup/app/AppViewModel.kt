@@ -966,6 +966,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Installation complète : plein écran, sauf si Android affiche une boîte à valider (alors simple bandeau, pour ne pas la cacher).
             u.running && u.installBlocked == null -> BusyInfo("Installation · ${u.stepTitle}", u.currentItem.orEmpty() + ask, u.progress, !prompt)
             u.appsBusy != null -> BusyInfo(u.appsBusy, u.appsItem.orEmpty() + ask, u.appsProgress, !prompt)
+            // Auto-test qui lance un jeu par console, premier lancement guidé (partie automatique) : les émulateurs s'ouvrent derrière l'écran noir.
+            u.selfTest.stage == 1 && u.selfTest.launching -> BusyInfo("Auto-test", u.selfTest.item.orEmpty(), u.selfTest.fraction, true)
+            u.firstLaunchRunning && u.firstLaunchWait == null -> BusyInfo("Premier lancement des émulateurs", (u.firstLaunchItem ?: "Préparation…") + "\nNe touche à rien, l'appli revient toute seule.", null, true)
             u.reapplyRunning -> BusyInfo("Réappliquer les réglages", u.reapplyLog.lastOrNull()?.text.orEmpty() + ask, null, !prompt)
             else -> null
         }
@@ -2160,7 +2163,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // --- Auto-test ------------------------------------------------------------------------------
     private var selfTestJob: Job? = null
 
-    private fun selfAdd(name: String, mark: TestMark, detail: String) = _ui.update { it.copy(selfTest = it.selfTest.copy(lines = it.selfTest.lines + TestLine(name, mark, detail))) }
+    private fun selfAdd(name: String, mark: TestMark, detail: String) {
+        _ui.update { it.copy(selfTest = it.selfTest.copy(lines = it.selfTest.lines + TestLine(name, mark, detail))) }
+        // Écrit au fur et à mesure : si l'appli est fermée en plein test, le diagnostic garde ce qui a été fait.
+        saveSelfTest()
+    }
 
     /**
      * Auto-test : l'appli vérifie elle-même, sur l'appareil, ce qui se teste d'habitude à la main. Lecture seule, sauf [launchGames] qui ouvre
@@ -2240,9 +2247,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val good = ArrayList<String>(); val bad = ArrayList<String>()
                     val me = "${ctx.packageName}/${MainActivity::class.java.name}"
                     var n = 0
+                    _ui.update { it.copy(selfTest = it.selfTest.copy(launching = true)) }
+                    try {
                     for ((sys, cmds) in launchable) {
                         n++
-                        val label = "Lancement : ${RomSystems.label(sys)} ($n/${launchable.size})\nL'émulateur s'affiche un instant, c'est normal. L'appli revient toute seule."
+                        val label = "Lancement : ${RomSystems.label(sys)} ($n/${launchable.size})\nNe touche à rien, l'appli revient toute seule."
                         _ui.update { it.copy(selfTest = it.selfTest.copy(item = label)) }
                         var used = ""
                         val accepted = cmds.any { c -> used = c; !app.odinsetup.library.GameLauncher.failed(shizuku.exec(c).output) }
@@ -2259,6 +2268,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         delay(1500)
                         (if (shown) good else bad) += RomSystems.label(sys) + if (!shown && !accepted) " (commande refusée)" else ""
                     }
+                    } finally { _ui.update { it.copy(selfTest = it.selfTest.copy(launching = false)) } }
+                    selfAdd("Écran de progression par-dessus les émulateurs", if (busyWindow.available) TestMark.OK else TestMark.WARN,
+                        if (busyWindow.available) "autorisé" else "refusé par Android : autorise « Afficher par-dessus les autres applis » pour Odin Setup")
                     if (good.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.OK, "l'émulateur s'ouvre sur le jeu pour : ${good.joinToString()}")
                     if (bad.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.KO, "l'émulateur ne reste pas ouvert pour : ${bad.joinToString()}")
                 }
@@ -2356,7 +2368,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val pads = android.view.InputDevice.getDeviceIds().toList().mapNotNull { id -> android.view.InputDevice.getDevice(id) }
                         // Les périphériques « uinput » sont des entrées logicielles du constructeur (Xiaomi…), pas une manette.
                         .filter { it.sources and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD && !it.isVirtual && !it.name.startsWith("uinput", ignoreCase = true) }.map { it.name }
-                    selfAdd("Manettes détectées", if (pads.isEmpty()) TestMark.WARN else TestMark.OK, pads.joinToString().ifEmpty { "aucune" })
+                    selfAdd("Manettes détectées", if (pads.isEmpty()) TestMark.INFO else TestMark.OK, pads.joinToString().ifEmpty { "aucune" })
+                    _ui.update { it.copy(selfTest = it.selfTest.copy(padFound = pads.isNotEmpty())) }
                 }
                 _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 2, item = null, fraction = null)) }
             } catch (e: CancellationException) {
@@ -2375,19 +2388,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val missing = PadTest.required.filter { it.first !in pressed }.map { it.second }
         val extra = PadTest.optional.filter { it.first in pressed }.map { it.second }
         when {
-            pressed.isEmpty() -> selfAdd("Boutons de la manette", TestMark.WARN, "aucun bouton reçu (test passé ou pas de manette)")
+            pressed.isEmpty() -> selfAdd("Boutons de la manette", if (_ui.value.selfTest.padFound) TestMark.WARN else TestMark.INFO, if (_ui.value.selfTest.padFound) "aucun bouton reçu (test passé)" else "pas de manette branchée, non testé")
             missing.isEmpty() -> selfAdd("Boutons de la manette", TestMark.OK, "tous reçus" + if (extra.isNotEmpty()) " (+ ${extra.joinToString()})" else "")
             else -> selfAdd("Boutons de la manette", TestMark.KO, "non reçus : ${missing.joinToString()}")
         }
         _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 3)) }
     }
 
-    /** Fin des questions « ça te va ? ». Liste plus courte que les questions : les suivantes ont été passées. */
-    fun selfTestAnswers(answers: List<Boolean>) {
+    /** Fin des questions « ça te va ? ». null : « je ne sais pas ». */
+    fun selfTestAnswers(answers: List<Boolean?>) {
         if (_ui.value.selfTest.stage != 3) return
         selfTestQuestions.forEachIndexed { i, q ->
             val a = answers.getOrNull(i)
-            selfAdd("Ton avis", when (a) { true -> TestMark.OK; false -> TestMark.KO; null -> TestMark.INFO }, q + " " + when (a) { true -> "Oui"; false -> "Non"; null -> "(pas répondu)" })
+            selfAdd("Ton avis", when (a) { true -> TestMark.OK; false -> TestMark.KO; null -> TestMark.INFO }, q + " " + when (a) { true -> "Oui"; false -> "Non"; null -> "Je ne sais pas" })
         }
         _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 4, showResult = true)) }
         saveSelfTest()

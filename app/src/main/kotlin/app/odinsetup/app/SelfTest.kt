@@ -60,6 +60,10 @@ data class SelfTestUi(
     val sent: String? = null,
     /** Résultat affiché en plein écran à la fin, jusqu'à « Fermer ». */
     val showResult: Boolean = false,
+    /** Une manette a été détectée avant le test des boutons. */
+    val padFound: Boolean = true,
+    /** Des émulateurs sont en train d'être ouverts : l'écran noir passe par-dessus eux. */
+    val launching: Boolean = false,
 ) {
     val running: Boolean get() = stage in 1..3
     val failures: Int get() = lines.count { it.mark == TestMark.KO }
@@ -76,6 +80,8 @@ internal object PadTest {
         Key.ButtonL2 to "L2", Key.ButtonR2 to "R2", Key.ButtonStart to "Start", Key.ButtonSelect to "Select", Key.ButtonThumbLeft to "L3", Key.ButtonThumbRight to "R3",
     )
     const val SECONDS = 30
+    /** Aucune manette détectée : on laisse quand même un court moment pour appuyer, sans faire attendre. */
+    const val SECONDS_NO_PAD = 15
 }
 
 internal val selfTestQuestions = listOf(
@@ -126,9 +132,17 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
     if (!st.running && !st.showResult) return
     val focus = remember { FocusRequester() }
     var pressed by remember(st.stage) { mutableStateOf(setOf<Key>()) }
-    var left by remember(st.stage) { mutableIntStateOf(PadTest.SECONDS) }
+    var left by remember(st.stage) { mutableIntStateOf(if (st.padFound) PadTest.SECONDS else PadTest.SECONDS_NO_PAD) }
     var question by remember(st.stage) { mutableIntStateOf(0) }
-    var answers by remember(st.stage) { mutableStateOf(listOf<Boolean>()) }
+    var answers by remember(st.stage) { mutableStateOf(listOf<Boolean?>()) }
+    // Un appui trop rapide après un changement d'écran (double appui, doigt resté posé) ne doit pas répondre à l'écran suivant.
+    val shownAt = remember(st.stage, question) { android.os.SystemClock.uptimeMillis() }
+    fun settled() = android.os.SystemClock.uptimeMillis() - shownAt > 700
+    fun answer(v: Boolean?) {
+        if (!settled()) return
+        val all = answers + v
+        if (question >= selfTestQuestions.lastIndex) vm.selfTestAnswers(all) else { answers = all; question++ }
+    }
     LaunchedEffect(st.stage) { runCatching { focus.requestFocus() } }
     if (st.stage == 2) {
         LaunchedEffect(Unit) { while (left > 0) { kotlinx.coroutines.delay(1000); left-- }; vm.selfTestPad(pressed) }
@@ -138,7 +152,10 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
         Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
             .onPreviewKeyEvent { e ->
                 if (st.stage == 2 && e.type == KeyEventType.KeyDown) (PadTest.required + PadTest.optional).firstOrNull { it.first == e.key }?.let { pressed = pressed + it.first }
-                if (st.stage == 4 && e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape)) vm.closeSelfTestResult()
+                if (st.stage == 3 && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) when (e.key) {
+                    Key.ButtonA -> answer(true); Key.ButtonB -> answer(false); Key.ButtonX -> answer(null); else -> {}
+                }
+                if (st.stage == 4 && e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && settled()) vm.closeSelfTestResult()
                 // Tout est avalé : pendant le test, aucune touche ne doit agir sur l'écran recouvert (ni « Retour » avec B).
                 e.key != Key.VolumeUp && e.key != Key.VolumeDown
             }
@@ -159,7 +176,8 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                 }
                 2 -> {
                     Text("Test de la manette", style = MaterialTheme.typography.headlineMedium, color = Color.White)
-                    Text("Appuie une fois sur chaque bouton · $left s", style = MaterialTheme.typography.bodyLarge, color = Color(0xFFCCCCCC))
+                    Text((if (st.padFound) "" else "Aucune manette détectée. Si tu en as une, branche-la et appuie. ") + "Appuie une fois sur chaque bouton · $left s",
+                        style = MaterialTheme.typography.bodyLarge, color = Color(0xFFCCCCCC), textAlign = TextAlign.Center)
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         PadTest.required.forEach { (k, label) -> Text(label, fontSize = 30.sp, color = if (k in pressed) Color(0xFF7BD88F) else Color(0xFF666666)) }
                     }
@@ -167,7 +185,7 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                         PadTest.optional.forEach { (k, label) -> Text(label, fontSize = 18.sp, color = if (k in pressed) Color(0xFF7BD88F) else Color(0xFF444444)) }
                     }
                     Text("Ligne du bas : facultatif (gâchettes analogiques, Start, Select, sticks).", style = MaterialTheme.typography.bodySmall, color = Color(0xFF888888))
-                    OutlinedButton({ vm.selfTestPad(pressed) }) { Text("Passer (pas de manette)", color = Color.White) }
+                    OutlinedButton({ if (settled()) vm.selfTestPad(pressed) }) { Text("Passer (pas de manette)", color = Color.White) }
                 }
                 4 -> {
                     Text("Auto-test terminé", style = MaterialTheme.typography.headlineMedium, color = Color.White)
@@ -185,15 +203,11 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                 else -> {
                     Text("Question ${question + 1} / ${selfTestQuestions.size}", style = MaterialTheme.typography.titleMedium, color = Color(0xFFCCCCCC))
                     Text(selfTestQuestions[question.coerceIn(0, selfTestQuestions.lastIndex)], style = MaterialTheme.typography.headlineSmall, color = Color.White, textAlign = TextAlign.Center)
-                    fun answer(v: Boolean?) {
-                        val all = if (v == null) answers else answers + v
-                        if (v == null || question >= selfTestQuestions.lastIndex) vm.selfTestAnswers(all) else { answers = all; question++ }
-                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Button({ answer(true) }) { Text("Oui", fontSize = 20.sp) }
-                        OutlinedButton({ answer(false) }) { Text("Non", fontSize = 20.sp, color = Color.White) }
+                        Button({ answer(true) }) { Text("Oui (A)", fontSize = 20.sp) }
+                        OutlinedButton({ answer(false) }) { Text("Non (B)", fontSize = 20.sp, color = Color.White) }
+                        OutlinedButton({ answer(null) }) { Text("Je ne sais pas (X)", fontSize = 20.sp, color = Color(0xFFCCCCCC)) }
                     }
-                    TextButton({ answer(null) }) { Text("Pas encore regardé : passer les questions", color = Color(0xFFAAAAAA)) }
                 }
             }
         }

@@ -304,17 +304,20 @@ for i in range(22):
         autotest = True; tapn(b[0]); info("auto-test lancé")
         if ui.wait("Test de la manette", 300): ok("l'auto-test arrive au test de manette")
         else: ko("l'auto-test n'arrive pas au test de manette"); scr("(auto-test bloqué)")
-        key("BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", pause=0.4)
+        key("BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", pause=0.1)
         if ui.wait("Question 1", 15): ok("tous les boutons reçus : passage aux questions")
         else: ko("le test de manette ne se termine pas après tous les boutons"); scr("(test de manette)")
-        for a in ("^Oui$", "^Oui$", "^Non$", "^Oui$"): tap(a, 8)
+        sh("input tap 960 400"); sh("input tap 960 400")   # appuis parasites juste après le changement d'écran : ne doivent répondre à rien
+        if has(scr(), "^Question 1 / 4$"): ok("un double appui ne saute pas de question")
+        else: ko("la première question a été sautée")
+        for a in ("^Oui", "^Oui", "^Non", "^Je ne sais pas"): tap(a, 8)
         if ui.wait("^Auto-test terminé$", 15): ok("l'auto-test affiche son résultat en plein écran")
         else: ko("pas de résultat d'auto-test")
         scr("(fin d'auto-test)"); key("BUTTON_B"); time.sleep(1.5)
         if has(scr(), "^Auto-test terminé$"): ko("B ne ferme pas le résultat")
         else: ok("B ferme le résultat")
         rep = sh(f"run-as {PKG} sh -c 'cat files/last_selftest.log'"); print("  --- rapport d'auto-test :\n" + "\n".join("      " + l for l in rep.splitlines()), flush=True)
-        for w in ("✓ Shizuku", "✓ Bibliothèque : 17 jeu", "✓ Lecture par Shizuku : 17", "✓ Lecture directe : 17", "✗ Émulateurs : aucun émulateur installé", "✓ Musique : 2 piste", "✓ Boutons de la manette : tous reçus", "✗ Ton avis", "✓ Ton avis"):
+        for w in ("✓ Shizuku", "✓ Bibliothèque : 17 jeu", "✓ Lecture par Shizuku : 17", "✓ Lecture directe : 17", "✗ Émulateurs : aucun émulateur installé", "✓ Musique : 2 piste", "✓ Boutons de la manette : tous reçus", "✗ Ton avis", "✓ Ton avis", "Je ne sais pas"):
             if w in rep: ok(f"rapport : {w}")
             else: ko(f"rapport sans « {w} »")
         nocrash("auto-test"); new = ["suite"]
