@@ -62,6 +62,8 @@ data class SelfTestUi(
     val showResult: Boolean = false,
     /** Une manette a été détectée avant le test des boutons. */
     val padFound: Boolean = true,
+    /** Des émulateurs sont en train d'être ouverts : l'écran noir passe par-dessus eux. */
+    val launching: Boolean = false,
 ) {
     val running: Boolean get() = stage in 1..3
     val failures: Int get() = lines.count { it.mark == TestMark.KO }

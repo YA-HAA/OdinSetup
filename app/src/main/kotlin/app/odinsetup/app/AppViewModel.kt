@@ -966,6 +966,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             // Installation complète : plein écran, sauf si Android affiche une boîte à valider (alors simple bandeau, pour ne pas la cacher).
             u.running && u.installBlocked == null -> BusyInfo("Installation · ${u.stepTitle}", u.currentItem.orEmpty() + ask, u.progress, !prompt)
             u.appsBusy != null -> BusyInfo(u.appsBusy, u.appsItem.orEmpty() + ask, u.appsProgress, !prompt)
+            // Auto-test qui lance un jeu par console, premier lancement guidé (partie automatique) : les émulateurs s'ouvrent derrière l'écran noir.
+            u.selfTest.stage == 1 && u.selfTest.launching -> BusyInfo("Auto-test", u.selfTest.item.orEmpty(), u.selfTest.fraction, true)
+            u.firstLaunchRunning && u.firstLaunchWait == null -> BusyInfo("Premier lancement des émulateurs", (u.firstLaunchItem ?: "Préparation…") + "\nNe touche à rien, l'appli revient toute seule.", null, true)
             u.reapplyRunning -> BusyInfo("Réappliquer les réglages", u.reapplyLog.lastOrNull()?.text.orEmpty() + ask, null, !prompt)
             else -> null
         }
@@ -2244,9 +2247,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val good = ArrayList<String>(); val bad = ArrayList<String>()
                     val me = "${ctx.packageName}/${MainActivity::class.java.name}"
                     var n = 0
+                    _ui.update { it.copy(selfTest = it.selfTest.copy(launching = true)) }
+                    try {
                     for ((sys, cmds) in launchable) {
                         n++
-                        val label = "Lancement : ${RomSystems.label(sys)} ($n/${launchable.size})\nL'émulateur s'affiche un instant, c'est normal. L'appli revient toute seule."
+                        val label = "Lancement : ${RomSystems.label(sys)} ($n/${launchable.size})\nNe touche à rien, l'appli revient toute seule."
                         _ui.update { it.copy(selfTest = it.selfTest.copy(item = label)) }
                         var used = ""
                         val accepted = cmds.any { c -> used = c; !app.odinsetup.library.GameLauncher.failed(shizuku.exec(c).output) }
@@ -2263,6 +2268,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         delay(1500)
                         (if (shown) good else bad) += RomSystems.label(sys) + if (!shown && !accepted) " (commande refusée)" else ""
                     }
+                    } finally { _ui.update { it.copy(selfTest = it.selfTest.copy(launching = false)) } }
+                    selfAdd("Écran de progression par-dessus les émulateurs", if (busyWindow.available) TestMark.OK else TestMark.WARN,
+                        if (busyWindow.available) "autorisé" else "refusé par Android : autorise « Afficher par-dessus les autres applis » pour Odin Setup")
                     if (good.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.OK, "l'émulateur s'ouvre sur le jeu pour : ${good.joinToString()}")
                     if (bad.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.KO, "l'émulateur ne reste pas ouvert pour : ${bad.joinToString()}")
                 }
