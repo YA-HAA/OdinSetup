@@ -63,6 +63,8 @@ Cœurs RetroArch dans le stockage partagé : la copie vers `/storage/emulated/0/
 
 Pilotes Turnip : la page de K11MCH1/AdrenoToolsDrivers ne montrait pas de releases lors de l'écriture. L'appli cherche les `.zip` dans les releases, puis à la racine du dépôt ; si rien n'est trouvé elle le dit. Le dépôt et un filtre sur le nom sont réglables.
 
+Si la recherche ne trouve rien, tu peux aussi récupérer un ZIP compatible avec ton GPU Adreno sur la page de l’auteur. Pour suivre plusieurs auteurs, [Driver Driver](https://github.com/chosen-man/driver-driver) range les téléchargements dans un dossier par auteur. Dans les réglages graphiques de l’émulateur, importe le ZIP sans le décompresser. En cas de problème, repasse au pilote système.
+
 Shaders : les chemins de presets (`crt/crt-geom.slangp`, etc.) ne sont pas vérifiés ; l'installation des shaders demande `unzip` sur la console.
 
 ## Sécurité
