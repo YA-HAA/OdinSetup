@@ -44,6 +44,14 @@ private val OledDark = darkColorScheme(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Écran 120 Hz (ou plus) : Android laisse souvent les applis à 60 Hz tant qu'elles ne demandent rien. On demande le mode le plus rapide
+        // à la définition actuelle, pour un défilement fluide de la bibliothèque.
+        runCatching {
+            val d = if (android.os.Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay
+            val now = d?.mode
+            val best = d?.supportedModes?.filter { it.physicalWidth == now?.physicalWidth && it.physicalHeight == now?.physicalHeight }?.maxByOrNull { it.refreshRate }
+            if (best != null && now != null && best.refreshRate > now.refreshRate + 1f) window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId }
+        }
         setContent { MaterialTheme(colorScheme = OledDark) { Surface(Modifier.fillMaxSize(), color = Color.Black) { Root(); BusyOverlay(); SelfTestOverlay() } } }
     }
 }
