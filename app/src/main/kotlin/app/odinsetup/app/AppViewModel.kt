@@ -2245,7 +2245,6 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (!launchGames) { selfAdd("Lancement des jeux", TestMark.INFO, "non demandé (case non cochée)"); return@part }
                     if (!ready || launchable.isEmpty()) { selfAdd("Lancement des jeux", TestMark.WARN, "non testé : " + if (!ready) "Shizuku n'est pas prêt" else "aucun émulateur prêt"); return@part }
                     val good = ArrayList<String>(); val bad = ArrayList<String>()
-                    val me = "${ctx.packageName}/${MainActivity::class.java.name}"
                     var n = 0
                     _ui.update { it.copy(selfTest = it.selfTest.copy(launching = true)) }
                     try {
@@ -2264,7 +2263,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             shown = alive && focus.contains(pkg)
                         }
                         if (pkg != null) shizuku.exec("am force-stop $pkg")
-                        shizuku.exec("am start -n $me")
+                        // Retour par l'intention « icône de l'appli » : elle ramène l'écran existant. Un « am start -n » simple ouvrait un deuxième
+                        // écran tout neuf par-dessus (bibliothèque), et la suite de l'auto-test restait cachée derrière.
+                        shizuku.exec("monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1")
                         delay(1500)
                         (if (shown) good else bad) += RomSystems.label(sys) + if (!shown && !accepted) " (commande refusée)" else ""
                     }
