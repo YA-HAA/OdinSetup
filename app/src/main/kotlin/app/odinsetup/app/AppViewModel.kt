@@ -2340,7 +2340,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val display = runCatching { (ctx.getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(android.view.Display.DEFAULT_DISPLAY) }.getOrNull()
                     if (display != null) {
                         val max = display.supportedModes.maxOfOrNull { it.refreshRate } ?: display.refreshRate
-                        selfAdd("Écran", TestMark.INFO, "${display.refreshRate.toInt()} Hz en ce moment, ${max.toInt()} Hz au maximum")
+                        val hz = display.refreshRate
+                        selfAdd("Écran", if (hz + 1f >= max) TestMark.OK else TestMark.WARN, "${hz.toInt()} Hz en ce moment, ${max.toInt()} Hz au maximum" + if (hz + 1f >= max) "" else " (l'appli demande ${max.toInt()} Hz : vérifie la fréquence dans les réglages d'affichage du téléphone)")
                     }
                     if (ready) {
                         val g = shizuku.exec("dumpsys gfxinfo ${ctx.packageName} 2>/dev/null | grep -E 'Total frames rendered|Janky frames|90th percentile|95th percentile'").output
@@ -2353,7 +2354,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                     val pads = android.view.InputDevice.getDeviceIds().toList().mapNotNull { id -> android.view.InputDevice.getDevice(id) }
-                        .filter { it.sources and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD && !it.isVirtual }.map { it.name }
+                        // Les périphériques « uinput » sont des entrées logicielles du constructeur (Xiaomi…), pas une manette.
+                        .filter { it.sources and android.view.InputDevice.SOURCE_GAMEPAD == android.view.InputDevice.SOURCE_GAMEPAD && !it.isVirtual && !it.name.startsWith("uinput", ignoreCase = true) }.map { it.name }
                     selfAdd("Manettes détectées", if (pads.isEmpty()) TestMark.WARN else TestMark.OK, pads.joinToString().ifEmpty { "aucune" })
                 }
                 _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 2, item = null, fraction = null)) }
