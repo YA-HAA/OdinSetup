@@ -2241,7 +2241,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
                 val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
-                val firstBySystem = _ui.value.library.filter { it.system != RomSystems.PORTS }.groupBy { it.system }.mapValues { it.value.first() }.toSortedMap()
+                // De préférence un jeu qui est un fichier (avec extension) : un jeu Switch en dossier ne se lance pas de la même façon.
+                val firstBySystem = _ui.value.library.filter { it.system != RomSystems.PORTS }.groupBy { it.system }
+                    .mapValues { e -> e.value.firstOrNull { g -> g.fileName.substringAfterLast('.', "").length in 2..4 } ?: e.value.first() }.toSortedMap()
                 val launchable = LinkedHashMap<String, List<String>>()
                 part(3, "Émulateurs") {
                     if (firstBySystem.isEmpty()) { selfAdd("Émulateurs", TestMark.INFO, "aucune console à vérifier"); return@part }

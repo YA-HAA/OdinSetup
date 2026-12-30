@@ -369,6 +369,16 @@ if tap("^Mode console$"):
     tap("^Vue : "); key(*["DPAD_DOWN"] * 10, pause=0.25); nocrash("grille de 100 jeux"); tap("^Vue : "); tap("^Vue : ")
 else: ko("« Mode console » introuvable")
 
+step("Android accepte-t-il qu'on accorde la lecture d'un jeu à un émulateur ?")
+uri = "content://com.android.externalstorage.documents/tree/primary%3AGaming%2FRoms%2Fgb/document/primary%3AGaming%2FRoms%2Fgb%2FPokemon%20Rouge%20(France).gb"
+out = sh(f"am start --grant-read-uri-permission -n {ACT} -a android.intent.action.VIEW -d '{uri}'")
+info("réponse : " + " ".join(out.split())[:300])
+if re.search("Exception|Error", out): ko("l'accord de lecture est refusé au lancement")
+else: ok("lancement avec accord de lecture accepté")
+g = [l.strip() for l in sh("dumpsys activity permissions").splitlines() if "Roms" in l or PKG in l]
+info(f"accords enregistrés : {g[:6]}")
+nocrash("lien de jeu reçu par l'appli")
+
 step("Journaux")
 print(sh(f"run-as {PKG} sh -c 'tail -25 files/frontend.log 2>/dev/null'"))
 pid = sh(f"pidof {PKG}").strip()
