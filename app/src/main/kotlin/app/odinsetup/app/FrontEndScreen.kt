@@ -667,7 +667,7 @@ private fun Support(
         if (mode == "gbubble") GlassBubble(url, game.title, 230.dp, near, if (selected) shineClock else 0.5f, Modifier.align(Alignment.Center), onCoverError)
         if (mode == "gtile") GlassTile(url, game.title, 210.dp, tiltY.value, near, if (selected) shineClock else 0.5f, Modifier.align(Alignment.Center), onCoverError)
         // Jaquette reconnue : elle est montrée dans son boîtier, et le support (cartouche ou disque) en sort devant, en plus petit.
-        val cased = !glass && media != "box" && (cover != null || coverUrl != null) && (mode == "scan" || mode == "disc" || mode == "cart")
+        val cased = !glass && media != "box" && media != "disc" && (cover != null || coverUrl != null) && (mode == "scan" || mode == "disc" || mode == "cart")
         val slide by androidx.compose.animation.core.animateDpAsState(if (selected) 66.dp else 44.dp, tween(350), label = "sortie")
         if (cased) {
             GameCase(game.system, game.title, url, 228.dp, Modifier.align(Alignment.Center).offset(x = (-30).dp, y = (-12).dp), maxWidth = 176.dp, tiltY = tiltY.value, onCoverError = onCoverError)
