@@ -61,54 +61,52 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val tabs = listOf("Ma Bibliothèque", "Émulateurs", "Mes applis", "Optimisation", "Réglages")
-
-/** L'installateur occupe tout l'écran ; les outils (anciens onglets) s'ouvrent à part. */
+/** Cinq onglets (Accueil, Jeux, Ports, Découvrir, Atelier) ; les écrans d'avant sont rangés dans leurs sous-menus. */
 @Composable
 private fun Root() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var tools by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Prefs(context).startOnLibrary) }
-    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    val vm: AppViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val ui by vm.ui.collectAsState()
+    // Première ouverture (rien d'installé) : l'installateur, rangé dans l'Atelier. Ensuite : l'accueil.
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if (Prefs(context).startOnLibrary) 0 else 4) }
+    var subs by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(IntArray(mainTabs.size)) }
+    val sub = subs[tab]
+    val pickSub: (Int) -> Unit = { i -> subs = subs.copyOf().also { it[tab] = i } }
     // Captures de l'auto-test : la bibliothèque passe à l'écran, puis on revient où l'on était.
-    val demoVm: AppViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
-    val demoOn = demoVm.ui.collectAsState().value.demo != null
-    val consoleMode = demoVm.ui.collectAsState().value.immersive
+    val demoOn = ui.demo != null
     var tabBeforeDemo by remember { mutableIntStateOf(-1) }
     androidx.compose.runtime.LaunchedEffect(demoOn) {
-        if (demoOn) { tabBeforeDemo = tab; tools = true; tab = 0 } else if (tabBeforeDemo >= 0) { tab = tabBeforeDemo; tabBeforeDemo = -1 }
+        if (demoOn) { tabBeforeDemo = tab; tab = 1 } else if (tabBeforeDemo >= 0) { tab = tabBeforeDemo; tabBeforeDemo = -1 }
     }
-    if (!tools) {
-        HomeScreen(onOpenTools = { tools = true })
-        return
-    }
-    BackHandler { tools = false }
+    // Mode console de la bibliothèque : tout l'écran est pour lui (le bouton « Liste » ramène les onglets).
+    val immersive = tab == 1 && ui.immersive
+    BackHandler(enabled = tab != 0) { tab = 0 }
     Column(
-        Modifier.fillMaxSize().onKeyEvent { e ->
-            // L1 / R1 : onglet précédent / suivant. Écoute après l'écran affiché : dans une console de la bibliothèque, ces boutons changent de console.
-            if (e.type != KeyEventType.KeyUp || (tab == 0 && consoleMode)) return@onKeyEvent false
+        Modifier.fillMaxSize().background(Skin.bg).onKeyEvent { e ->
+            // L1 / R1 : onglet précédent / suivant ; L2 / R2 : sous-menu. Dans une console de la bibliothèque, ces boutons servent à la console.
+            if (e.type != KeyEventType.KeyUp || immersive) return@onKeyEvent false
+            val n = subTabs[tab].size
             when (e.key) {
-                Key.ButtonL1 -> { tab = (tab + tabs.size - 1) % tabs.size; true }
-                Key.ButtonR1 -> { tab = (tab + 1) % tabs.size; true }
+                Key.ButtonL1 -> { tab = (tab + mainTabs.size - 1) % mainTabs.size; true }
+                Key.ButtonR1 -> { tab = (tab + 1) % mainTabs.size; true }
+                Key.ButtonL2 -> if (n > 1) { pickSub((sub + n - 1) % n); true } else false
+                Key.ButtonR2 -> if (n > 1) { pickSub((sub + 1) % n); true } else false
                 else -> false
             }
         },
     ) {
-        // Mode console de la bibliothèque : tout l'écran est pour lui (le bouton « Liste » ramène les onglets).
-        if (!(tab == 0 && consoleMode)) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton({ tools = false }) { Text("◀ Installateur") }
-                Text("Outils", style = MaterialTheme.typography.titleMedium)
-            }
-            ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
-                tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) }) }
-            }
+        if (!immersive) {
+            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp) { tab = it } }
+            if (subTabs[tab].size > 1) SubBar(subTabs[tab], sub, pickSub)
         }
-        when (tab) {
-            0 -> LibraryScreen()
-            1 -> CatalogScreen()
-            2 -> AppsScreen()
-            3 -> BoosterScreen()
-            else -> SettingsScreen()
+        androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
+            when (tab) {
+                0 -> AccueilScreen(vm, ui, onOpenGames = { tab = 1 }, onOpenAtelier = { tab = 4 })
+                1 -> LibraryScreen()
+                2 -> PortsScreen(vm, ui, onDiscover = { tab = 3 })
+                3 -> if (sub == 0) CatalogScreen() else AppsScreen()
+                else -> when (sub) { 0 -> HomeScreen(onOpenTools = { tab = 0 }); 1 -> BoosterScreen(); else -> SettingsScreen() }
+            }
         }
     }
 }

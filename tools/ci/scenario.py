@@ -102,6 +102,9 @@ scr()
 # Ouverture comme par l'icône ; les retours suivants passent par « am start -n » : l'appli ne doit jamais ouvrir un deuxième écran par-dessus le premier.
 sh(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1"); time.sleep(5)
 ns = scr("(premier écran)")
+if has(ns, "^Accueil$") and has(ns, "^Jeux$") and has(ns, "^Ports$") and has(ns, "^Découvrir$") and has(ns, "^Atelier$"): ok("les cinq onglets sont là au démarrage")
+else: ko("les cinq onglets ne sont pas tous affichés au démarrage")
+tap("^Jeux$", 6); ns = scr("(onglet Jeux)")
 if has(ns, "^Passer$"): tap("^Passer$", ns=ns); info("écran de bienvenue passé"); ns = scr("(après bienvenue)")
 if not has(ns, "Ma Bibliothèque"): ko("« Ma Bibliothèque » absent au démarrage")
 nocrash("démarrage à vide")
@@ -157,7 +160,9 @@ try:
     def gc_f(d): d.polygon([(0, 300), (450, 60), (900, 250), (900, 800), (450, 999), (0, 820)], fill=(92, 74, 170, 255)); d.ellipse([261, 281, 621, 471], fill=(20, 20, 24, 255))
     def gc_o(d): gc_f(d); d.ellipse([230, 262, 652, 490], fill=(8, 8, 10, 255)); d.ellipse([421, 361, 461, 391], fill=(170, 170, 180, 255)); d.pieslice([200, 20, 700, 420], 180, 360, fill=(120, 100, 200, 255))
     view("gb_face", (610, 1000), gb_face); view("gb_dos", (610, 1000), gb_dos); view("gb_tranche", (205, 1000), gb_tr)
-    view("gc_fermee", (901, 1000), gc_f); view("gc_ouverte", (901, 1000), gc_o)
+    def gc_e(d): gc_f(d); d.ellipse([240, 268, 642, 484], fill=(8, 8, 10, 255)); d.pieslice([230, 200, 660, 470], 180, 360, fill=(120, 100, 200, 255))
+    def gc_m(d): gc_f(d); d.ellipse([232, 264, 650, 488], fill=(8, 8, 10, 255)); d.pieslice([210, 110, 690, 450], 180, 360, fill=(120, 100, 200, 255))
+    view("gc_fermee", (901, 1000), gc_f); view("gc_entrouverte", (901, 1000), gc_e); view("gc_mi_ouverte", (901, 1000), gc_m); view("gc_ouverte", (901, 1000), gc_o)
     for n in ("gc", "gba", "megadrive"):
         push(f"/tmp/console_{n}.png", f"/data/local/tmp/console_{n}.png"); sh(f"chmod 644 /data/local/tmp/console_{n}.png")
         sh(f"run-as {PKG} sh -c 'mkdir -p files/supports_ss; cp /data/local/tmp/console_{n}.png files/supports_ss/console_{n}.png'")
@@ -185,7 +190,7 @@ nocrash("écran de bienvenue")
 if QUICK:
     # Passage court : seulement la démonstration visuelle de l'auto-test (ruban, vues, insertion), photographiée toutes les 1,5 s.
     step("Passage court : démonstration visuelle")
-    tap("^Liste$"); tap("^Réglages$", 8); time.sleep(2)
+    tap("^Liste$"); tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(2)
     m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
     for i in range(25):
         ns = scr(); b = has(ns, "^Lancer l'auto-test$"); c = has(ns, "^Joindre des captures")
@@ -377,9 +382,13 @@ if tap("^Renommer d'après les jaquettes$", ns=ns):
     nocrash("renommage")
 
 step("Les autres onglets")
-for t in ("Émulateurs", "Mes applis", "Optimisation", "Réglages"):
-    if tap(f"^{t}$", 6): time.sleep(2); scr(f"({t})"); nocrash(f"onglet {t}")
-    else: ko(f"onglet {t} introuvable")
+for m in ("Accueil", "Ports"):
+    if tap(f"^{m}$", 6): time.sleep(2); scr(f"({m})"); shot_ci(f"onglet-{m}"); nocrash(f"onglet {m}")
+    else: ko(f"onglet {m} introuvable")
+for m, t in (("Découvrir", "Émulateurs"), ("Découvrir", "Mes applis"), ("Atelier", "Optimisation"), ("Atelier", "Réglages")):
+    tap(f"^{m}$", 6)
+    if tap(f"^{t}$", 6): time.sleep(2); scr(f"({m} : {t})"); nocrash(f"sous-menu {t}")
+    else: ko(f"sous-menu {t} introuvable dans {m}")
 
 step("Réglages : tout le contenu, mots de passe masqués, téléchargement sans compte")
 allt = []
@@ -449,10 +458,9 @@ info(f"état de la lecture directe : {d}")
 nocrash("réglages")
 
 step("Installateur puis retour aux outils")
-if tap("Installateur", 6):
+if tap("^Atelier$", 6) and tap("^Installation$", 6):
     ns = scr("(installateur)"); nocrash("installateur")
-    if not tap("Outils|Ma Bibliothèque|Bibliothèque", ns=ns): info("pas de bouton de retour vers les outils repéré"); 
-    scr("(après retour)")
+else: ko("installateur introuvable dans l'Atelier")
 front()
 
 step("Grosse bibliothèque : 600 jeux de plus")
@@ -461,8 +469,8 @@ for d, ext in (("gba", "gba"), ("snes", "sfc"), ("nes", "nes"), ("megadrive", "m
     for i in range(100): mk(d, f"Gros Lot {d} {i:03d} (Europe).{ext}", 2048)
 push("/tmp/roms/.", ROMS + "/")
 ns = scr()
-if not has(ns, "^Ma Bibliothèque$"): info("onglets non visibles")
-tap("^Ma Bibliothèque$", 5)
+if not has(ns, "^Jeux$"): info("onglets non visibles")
+tap("^Jeux$", 5)
 if not has(scr(), "^Mode console$"): tap("^Liste$", 5)
 t = time.time()
 if not tap("^Actualiser$", 8): ko("Actualiser introuvable")

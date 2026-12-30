@@ -40,7 +40,7 @@ import kotlin.math.sin
 
 /**
  * Vues détourées d'une console, posées par l'utilisateur dans OdinSetup/Assets/Consoles sous le nom « console_vue » (gb_face.webp,
- * gb_dos.webp, gb_tranche.webp, gc_fermee.webp, gc_ouverte.webp…). Avec elles, l'insertion montre la console sous ses vrais angles.
+ * gb_dos.webp, gb_tranche.webp, gc_fermee.webp, gc_entrouverte.webp, gc_mi_ouverte.webp, gc_ouverte.webp…). Avec elles, l'insertion montre la console sous ses vrais angles.
  * Renvoie console → (vue → fichier).
  */
 internal fun scanConsoleViews(): Map<String, Map<String, String>> = runCatching {
@@ -48,7 +48,7 @@ internal fun scanConsoleViews(): Map<String, Map<String, String>> = runCatching 
     java.io.File("/storage/emulated/0/OdinSetup/Assets/Consoles").listFiles()?.forEach { f ->
         val ext = f.extension.lowercase()
         val stem = f.nameWithoutExtension.lowercase()
-        if (f.isFile && ext in setOf("webp", "png") && stem.contains('_')) out.getOrPut(stem.substringBeforeLast('_')) { HashMap() }[stem.substringAfterLast('_')] = f.absolutePath
+        if (f.isFile && ext in setOf("webp", "png") && stem.contains('_')) out.getOrPut(stem.substringBefore('_')) { HashMap() }[stem.substringAfter('_')] = f.absolutePath
     }
     out
 }.getOrDefault(emptyMap())
@@ -63,8 +63,14 @@ internal class HandheldSpec(
     val ledX: Float, val ledY: Float, val lit: Color,
 )
 
-/** Console à couvercle (vues « fermee » et « ouverte » superposables) : centre du plateau, demi-largeur du disque, aplatissement de l'ovale. */
-internal class LidSpec(val cx: Float, val cy: Float, val rx: Float, val squash: Float)
+/**
+ * Console à couvercle (vues « fermee » et « ouverte » superposables, « entrouverte » et « mi_ouverte » en option) : centre du plateau,
+ * demi-largeur du disque, aplatissement de l'ovale ; puis le bouton d'ouverture sur la vue fermée (centre et demi-axes, 0 : pas de bouton).
+ */
+internal class LidSpec(
+    val cx: Float, val cy: Float, val rx: Float, val squash: Float,
+    val bx: Float = 0f, val by: Float = 0f, val brx: Float = 0f, val bry: Float = 0f,
+)
 
 internal fun handheldSpec(system: String): HandheldSpec? = when (system) {
     "gb" -> HandheldSpec(0.64f, 0.005f, 0.232f, 0.228f, 0.137f, 0.775f, 0.425f, 0.143f, 0.236f, Color(0xFF9BBC0F))
@@ -72,7 +78,7 @@ internal fun handheldSpec(system: String): HandheldSpec? = when (system) {
 }
 
 internal fun lidSpec(system: String): LidSpec? = when (system) {
-    "gc" -> LidSpec(0.49f, 0.376f, 0.20f, 0.61f)
+    "gc" -> LidSpec(0.491f, 0.376f, 0.196f, 0.61f, 0.340f, 0.173f, 0.045f, 0.025f)
     else -> null
 }
 
@@ -174,8 +180,9 @@ internal fun HandheldInsert(
 }
 
 /**
- * Console à couvercle, avec deux vraies vues prises sous le même angle : la vue fermée laisse place à la vue ouverte, le disque descend
- * couché comme le plateau et se pose sur l'axe, puis la vue fermée revient.
+ * Console à couvercle, avec de vraies vues prises sous le même angle : le bouton s'enfonce, le couvercle se lève en passant par les vues
+ * intermédiaires (entrouverte, mi-ouverte) quand elles existent, le disque descend couché comme le plateau et se pose sur l'axe, puis le
+ * couvercle redescend par le même chemin.
  */
 @Composable
 internal fun LidInsert(
@@ -192,13 +199,24 @@ internal fun LidInsert(
         val hc = wc / ratio
         val left = (bw - wc) / 2f
         val top = (bh - hc) / 2f + bh * 0.05f
-        val k = (open * (1f - close) * 2.5f).coerceIn(0f, 1f)      // 0 : fermée, 1 : ouverte
+        // Le bouton s'enfonce d'abord (premier cinquième de l'ouverture), puis le couvercle se lève.
+        val press = if (close > 0f) 0f else sin((open / 0.22f).coerceIn(0f, 1f) * Math.PI).toFloat()
+        val k = ((open - 0.18f) / 0.82f).coerceIn(0f, 1f) * (1f - close)      // 0 : fermée, 1 : ouverte
+        val frames = listOfNotNull(shut, views["entrouverte"], views["mi_ouverte"], opened)
+        val pos = k * (frames.size - 1)
+        val lower = pos.toInt().coerceAtMost(frames.size - 1)
+        val mix = pos - lower
         fun dp(px: Float) = with(density) { px.toDp() }
         Box(Modifier.fillMaxSize().graphicsLayer { val z = 1f + 1.2f * fade * fade; scaleX = z; scaleY = z }) {
             Canvas(Modifier.fillMaxSize()) { drawOval(Color.Black.copy(alpha = 0.5f), Offset(left + wc * 0.04f, top + hc * 0.93f), Size(wc * 0.92f, hc * 0.09f)) }
             val at = Modifier.offset { IntOffset(left.roundToInt(), top.roundToInt()) }.size(dp(wc), dp(hc))
-            AsyncImage(java.io.File(shut), null, at.graphicsLayer { alpha = if (k >= 1f) 0f else 1f }, contentScale = ContentScale.FillBounds)
-            AsyncImage(java.io.File(opened), null, at.graphicsLayer { alpha = k }, contentScale = ContentScale.FillBounds)
+            // Toutes les vues restent chargées (invisibles) pour qu'aucune n'apparaisse en retard : seules la vue courante et la suivante se voient.
+            frames.forEachIndexed { i, f ->
+                AsyncImage(java.io.File(f), null, at.graphicsLayer { alpha = when (i) { lower -> 1f; lower + 1 -> mix; else -> 0f } }, contentScale = ContentScale.FillBounds)
+            }
+            if (press > 0.02f && spec.brx > 0f) Canvas(at) {
+                drawOval(Color.Black.copy(alpha = 0.34f * press), Offset(size.width * (spec.bx - spec.brx), size.height * (spec.by - spec.bry)), Size(size.width * spec.brx * 2f, size.height * spec.bry * 2f))
+            }
             val d = spec.rx * 2f * wc
             val tilt = Math.toDegrees(kotlin.math.acos(spec.squash.coerceIn(0.2f, 1f)).toDouble()).toFloat()
             val settle = sin(click * Math.PI).toFloat() * hc * 0.004f
@@ -206,7 +224,7 @@ internal fun LidInsert(
                 cameraDistance = 60f * this.density
                 rotationX = tilt
                 translationY = -(1f - drop) * hc * 0.7f + settle
-                alpha = (k * 1.6f).coerceAtMost(1f)
+                alpha = ((k - 0.35f) / 0.25f).coerceIn(0f, 1f)      // le disque disparaît sous le couvercle qui redescend
             })
         }
     }

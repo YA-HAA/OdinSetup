@@ -106,6 +106,9 @@ data class AppUi(
     val musicFiles: Map<String, String> = emptyMap(),
     val favorites: Set<String> = emptySet(),
     val recents: List<String> = emptyList(),
+    /** Temps de jeu : par jeu (chemin → secondes) et par jour (date → secondes). */
+    val playTotals: Map<String, Long> = emptyMap(),
+    val playDays: Map<String, Long> = emptyMap(),
     /** Icônes des applis de « Ports & Natif » : chemin du jeu → fichier. */
     val portIcons: Map<String, String> = emptyMap(),
     /** Vrai quand l'appli lit elle-même les fichiers du stockage (sinon tout passe par Shizuku, plus lentement). */
@@ -284,7 +287,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
             libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos,
-            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents,
+            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, playTotals = prefs.playTotals, playDays = prefs.playDays,
             directFilesWanted = prefs.directFiles,
             closeOnReturn = prefs.closeOnReturn,
         ),
@@ -1379,7 +1382,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setCloseOnReturn(v: Boolean) { prefs.closeOnReturn = v; _ui.update { it.copy(closeOnReturn = v) } }
 
     /** L'appli revient à l'écran : si le réglage le demande, l'émulateur du jeu qu'on vient de quitter est fermé (il n'occupe plus la mémoire). */
+    /** Jeu en cours (lancé depuis l'appli) et heure de son lancement : au retour dans l'appli, la durée s'ajoute à son temps de jeu. */
+    private var playing: Game? = null
+    private var playingSince = 0L
+    private var resumedAt = 0L
+
+    private fun recordPlay(game: Game, sec: Long) {
+        val totals = prefs.playTotals + (game.path to ((prefs.playTotals[game.path] ?: 0L) + sec))
+        val day = java.time.LocalDate.now().toString()
+        val all = prefs.playDays + (day to ((prefs.playDays[day] ?: 0L) + sec))
+        val days = all.filterKeys { it in all.keys.sorted().takeLast(60) }
+        prefs.playTotals = totals; prefs.playDays = days
+        _ui.update { it.copy(playTotals = totals, playDays = days) }
+    }
+
     fun onAppResumed() {
+        resumedAt = System.currentTimeMillis()
+        playing?.let { g ->
+            playing = null
+            // Moins de 20 s : un essai, pas une partie. Plus de 8 h : l'appareil est resté en veille sur le jeu.
+            val sec = (resumedAt - playingSince) / 1000
+            if (sec in 20..8 * 3600) recordPlay(g, sec)
+        }
         val pkg = lastGamePkg ?: return
         if (!prefs.closeOnReturn || System.currentTimeMillis() - lastGameAt < 15_000L || _ui.value.shizuku != ShizukuShell.State.READY) return
         lastGamePkg = null
@@ -1725,6 +1749,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (map.isEmpty()) return
         val fav = prefs.favorites.map { map[it] ?: it }.toSet()
         val rec = prefs.recents.map { map[it] ?: it }
+        val totals = prefs.playTotals.mapKeys { map[it.key] ?: it.key }
+        prefs.playTotals = totals
+        _ui.update { it.copy(playTotals = totals) }
         prefs.favorites = fav; prefs.recents = rec
         _ui.update { it.copy(favorites = fav, recents = rec) }
     }
@@ -1985,6 +2012,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         delay(6000)
                         val alive = shizuku.exec("pidof $pkg").output.trim()
                         last += "\nprocessus après 6 s : ${alive.ifBlank { "arrêté" }}\n" + emulatorLog(pkg).takeLast(7000)
+                        // Le jeu tourne et l'utilisateur n'est pas revenu entre-temps : le temps de jeu commence à compter.
+                        if (alive.isNotBlank() && !coreRefused(last) && resumedAt < lastGameAt) { playing = game; playingSince = lastGameAt }
                     }
                     runCatching { File(getApplication<Application>().filesDir, "last_launch.log").writeText(
                         // Pas de nom de jeu dans le diagnostic : le fichier est remplacé par « jeu.ext ».

@@ -135,6 +135,17 @@ class Prefs(context: Context) {
     var favorites: Set<String>
         get() = p.getStringSet("favorites", emptySet()).orEmpty().toSet()
         set(v) { p.edit().putStringSet("favorites", v).apply() }
+    private fun readCounts(key: String): Map<String, Long> = p.getString(key, "").orEmpty().lineSequence()
+        .mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { (k, v) -> v.toLongOrNull()?.let { k to it } } }.toMap()
+    private fun writeCounts(key: String, v: Map<String, Long>) = p.edit().putString(key, v.entries.joinToString("\n") { it.key + "\t" + it.value }).apply()
+    /** Temps de jeu par jeu : chemin → secondes. */
+    var playTotals: Map<String, Long>
+        get() = readCounts("play_totals")
+        set(v) = writeCounts("play_totals", v)
+    /** Temps de jeu par jour : date (AAAA-MM-JJ) → secondes. */
+    var playDays: Map<String, Long>
+        get() = readCounts("play_days")
+        set(v) = writeCounts("play_days", v)
     /** Derniers jeux lancés, du plus récent au plus ancien (chemins, un par ligne). */
     var recents: List<String>
         get() = p.getString("recents", "").orEmpty().split('\n').filter { it.isNotEmpty() }
