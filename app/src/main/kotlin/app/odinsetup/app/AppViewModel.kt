@@ -2518,9 +2518,22 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             if (sys == disc) { delay(350); shot("$name · carrousel, un instant plus tard (rotation du disque)") }
                             show(sys, "grid"); delay(1500); shot("$name · grille")
                             show(sys, "list"); delay(1500); shot("$name · liste")
-                            show(sys, "carousel", insert = true); delay(500)
-                            for (i in 1..6) { shot("$name · insertion au ralenti ×3, image $i/6"); delay(if (sys == disc) 900 else 500) }
-                            delay(1500)
+                        }
+                        // Insertion au ralenti ×3 sur chaque console dont la vraie photo s'anime : cinq images réparties sur toute l'animation,
+                        // pour contrôler que le couvercle, la fente et l'écran tombent au bon endroit.
+                        val photos = _ui.value.consolePhotos.keys
+                        for (sys in _ui.value.library.map { it.system }.distinct().sorted()) {
+                            val zone = photoZone(sys)?.takeIf { sys in photos } ?: continue
+                            val name = RomSystems.label(sys)
+                            val total = 3L * ((if (zone.kind == ZoneKind.FLIP) 4600 else if (zone.kind == ZoneKind.LID) 3900 else 2900) + (if (zone.screen != null) 900 else 0))
+                            show(sys, "carousel"); delay(1800)
+                            show(sys, "carousel", insert = true)
+                            val t0 = android.os.SystemClock.elapsedRealtime()
+                            for ((i, at) in listOf(0.20f, 0.42f, 0.60f, 0.74f, 0.88f).withIndex()) {
+                                delay(((total * at).toLong() - (android.os.SystemClock.elapsedRealtime() - t0)).coerceAtLeast(0))
+                                shot("$name · insertion au ralenti ×3, image ${i + 1}/5")
+                            }
+                            delay((total + 1200 - (android.os.SystemClock.elapsedRealtime() - t0)).coerceAtLeast(300))
                         }
                     } finally {
                         _ui.update { it.copy(frontView = oldView, demo = null, selfTest = it.selfTest.copy(capturing = false)) }

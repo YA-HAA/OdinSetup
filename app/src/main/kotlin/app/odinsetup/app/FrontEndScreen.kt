@@ -792,7 +792,14 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
     val isDisc = media == "disc"
     val topLoad = isDisc && game.system in setOf("gc", "psx", "saturn", "dreamcast", "pcengine")
     val color = tint(game.system)
-    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween((if (isDisc) 3900 else 2900) * slow, easing = LinearEasing)) }; onDone() }
+    // Photo de la console et emplacement connu du couvercle ou de la fente : c'est la vraie console qui s'ouvre. Sinon, gros plan dessiné.
+    val frame = remember(consolePhoto) { consolePhoto?.let { photoFrame(it) } }
+    val zone = photoZone(game.system)?.takeIf { z -> if (z.kind == ZoneKind.LID) isDisc else media == "cart" }
+    val real = consolePhoto != null && frame != null && zone != null
+    val flips = real && zone?.kind == ZoneKind.FLIP
+    val screened = real && zone?.screen != null
+    val length = (if (flips) 4600 else if (isDisc) 3900 else 2900) + (if (screened) 900 else 0)
+    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(length * slow, easing = LinearEasing)) }; onDone() }
     fun seg(a: Float, b: Float): Float = ((p.value - a) / (b - a)).coerceIn(0f, 1f)
     fun ease(x: Float): Float = x * x * (3f - 2f * x)
     BoxWithConstraints(
@@ -808,13 +815,10 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
         val click = seg(0.56f, 0.64f)           // il se cale
         val close = ease(seg(0.64f, 0.80f))     // ça se referme
         val merge = ease(seg(0.82f, 0.92f))     // le gros plan rentre dans la console
+        val boot = seg(0.80f, 0.93f)            // l'écran de la console s'allume (consoles dont l'écran est repéré sur la photo)
         val fade = seg(0.92f, 1f)               // passage au noir
         val lit = kotlin.math.sin(seg(0.80f, 0.97f) * Math.PI).toFloat()
         val turn = if (isDisc) click * 60f + close * 500f + merge * 400f else 0f
-        // Photo de la console et emplacement connu du couvercle ou de la fente : c'est la vraie console qui s'ouvre. Sinon, gros plan dessiné.
-        val frame = remember(consolePhoto) { consolePhoto?.let { photoFrame(it) } }
-        val zone = photoZone(game.system)?.takeIf { z -> if (z.lid) isDisc else media == "cart" }
-        val real = consolePhoto != null && frame != null && zone != null
         // Le vrai support scanné s'il existe (le même que sur l'étagère), sinon le dessin.
         val support: @Composable (Dp, Modifier) -> Unit = { w, m ->
             if (scanFile != null) ScanView(scanFile, isDisc, w, turn, m)
@@ -830,7 +834,7 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
             Box(Modifier.align(Alignment.BottomCenter).size(380.dp).offset(y = 50.dp).graphicsLayer { alpha = lit * 0.6f }.background(Brush.radialGradient(listOf(color, Color.Transparent))))
             val shake = if (p.value in 0.56f..0.66f) kotlin.math.sin(click * Math.PI * 3).toFloat() * 3f else 0f
             if (real) PhotoInsert(
-                consolePhoto!!, frame!!, zone!!, open, drop, click, close,
+                consolePhoto!!, frame!!, zone!!, open, drop, click, close, boot, fade, game.title, url,
                 Modifier.align(Alignment.Center).offset(y = 30.dp).size(336.dp, 380.dp).graphicsLayer { translationY = shake * density; val sc = 1f + 0.03f * lit; scaleX = sc; scaleY = sc },
                 support,
             )
@@ -849,7 +853,7 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
                 }
             }
             Text(
-                when { p.value < 0.26f -> "Ouverture…"; p.value < 0.82f -> "Insertion…"; else -> "Démarrage…" },
+                when { p.value < 0.26f -> if (flips) "On retourne la console…" else "Ouverture…"; p.value < 0.80f -> "Insertion…"; else -> "Démarrage…" },
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp), color = Color.White.copy(alpha = 0.8f * (1f - fade)), fontSize = 15.sp,
             )
         }

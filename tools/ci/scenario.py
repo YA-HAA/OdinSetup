@@ -143,7 +143,11 @@ try:
     d.rounded_rectangle([60, 90, 700, 420], 70, fill=(40, 40, 46, 255)); d.rounded_rectangle([230, 130, 540, 360], 12, fill=(200, 205, 210, 255))
     d.ellipse([600, 220, 650, 270], fill=(210, 210, 215, 255)); d.rectangle([110, 215, 180, 235], fill=(210, 210, 215, 255)); d.rectangle([135, 190, 155, 260], fill=(210, 210, 215, 255))
     body.rotate(-6.5, resample=Image.BICUBIC).save("/tmp/console_gba.png")
-    for n in ("gc", "gba"):
+    md = Image.new("RGBA", (700, 460), (0, 0, 0, 0)); d = ImageDraw.Draw(md)
+    d.polygon([(40, 150), (420, 40), (660, 150), (660, 330), (300, 430), (40, 320)], fill=(34, 34, 38, 255))
+    d.ellipse([230, 60, 560, 250], fill=(52, 52, 58, 255)); d.rectangle([290, 118, 500, 136], fill=(8, 8, 10, 255))
+    md.save("/tmp/console_megadrive.png")
+    for n in ("gc", "gba", "megadrive"):
         push(f"/tmp/console_{n}.png", f"/data/local/tmp/console_{n}.png"); sh(f"chmod 644 /data/local/tmp/console_{n}.png")
         sh(f"run-as {PKG} sh -c 'mkdir -p files/supports_ss; cp /data/local/tmp/console_{n}.png files/supports_ss/console_{n}.png'")
     sh("mkdir -p /sdcard/OdinSetup/Assets /sdcard/OdinSetup/Supports/support")
@@ -178,7 +182,7 @@ if QUICK:
             sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); tapn(b[0]); break
         sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
     else: ko("bouton d'auto-test introuvable")
-    for k in range(75):
+    for k in range(150):
         shot_ci(f"demo-{k:02d}")
         if k % 5 == 4 and has(scr(), "Test de la manette"): break
         time.sleep(0.4)
