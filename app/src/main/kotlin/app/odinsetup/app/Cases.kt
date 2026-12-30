@@ -62,6 +62,7 @@ internal fun GameCase(
 ) {
     val spec = caseSpec(system)
     var ratio by remember(url) { mutableStateOf(spec.ratio) }
+    var sized by remember(url) { mutableStateOf(false) }
     val w = if (height * ratio > maxWidth) maxWidth else height * ratio
     val h = w / ratio
     val border = when (spec.kind) { CaseKind.CARDBOARD -> 0.dp; CaseKind.JEWEL -> h * 0.018f; else -> h * 0.026f }
@@ -76,8 +77,12 @@ internal fun GameCase(
             if (url != null) AsyncImage(
                 url, title, Modifier.fillMaxSize(), contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
                 onSuccess = { s ->
+                    // Une seule fois, et arrondi : changer la taille du boîtier relance le chargement de l'image, qui ne doit pas la rechanger en boucle.
                     val d = s.result.drawable
-                    if (d.intrinsicWidth > 0 && d.intrinsicHeight > 0) ratio = (d.intrinsicWidth.toFloat() / d.intrinsicHeight).coerceIn(0.55f, 1.6f)
+                    if (!sized && d.intrinsicWidth > 0 && d.intrinsicHeight > 0) {
+                        sized = true
+                        ratio = (Math.round(d.intrinsicWidth.toFloat() / d.intrinsicHeight * 20f) / 20f).coerceIn(0.55f, 1.6f)
+                    }
                 },
                 onError = { e -> onCoverError(e.result.throwable.toString()) },
             )

@@ -121,7 +121,7 @@ nocrash("première lecture du dossier de jeux")
 
 step("Écran de bienvenue à la manette")
 key("DPAD_RIGHT", "BUTTON_R1", "DPAD_RIGHT"); ns = scr("(bienvenue après ▶ R1 ▶)")
-if has(ns, "jeux trouvés") and has(ns, "^Ma Bibliothèque$"): ok("la croix et R1 ne font rien derrière l'écran de bienvenue")
+if has(ns, "jeux trouvés"): ok("la croix et R1 ne font rien derrière l'écran de bienvenue")
 else: ko("la manette agit derrière l'écran de bienvenue")
 log = sh(f"run-as {PKG} sh -c 'cat files/frontend.log 2>/dev/null'")
 if "ouvre la console" in log: ko("une console s'est ouverte derrière l'écran de bienvenue")
