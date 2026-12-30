@@ -22,6 +22,8 @@ L'appli ne télécharge jamais de jeux du commerce, de BIOS ni de clés.
 
 1. **Fait** : navigation à cinq onglets, écrans existants rangés en sous-menus, Accueil (reprendre, récents, semaine, consoles),
    temps de jeu compté au retour d'un jeu, Ports (ports installés, lanceurs PC), couvercle GameCube en quatre vues avec appui sur le bouton.
+   Testé en ligne : scénario complet, 0 échec. Reste à regarder : le couvercle en quatre vues (passage court avec un jeu GameCube),
+   le temps de jeu sur un vrai appareil, L1/R1 et L2/R2 à la manette.
 2. Jeux : collections automatiques et manuelles, recherche partout (Start), fiche du jeu (résumé, sauvegardes, réglages du jeu, mods),
    changer de jeu, L2/R2 pour la console voisine.
 3. Ports : catalogue des ports (Recompa, pack Obtainium Recomp-Decomp), assistant « fichiers du jeu », Switch natif, préparation DroidDeck.
