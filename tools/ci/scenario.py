@@ -55,7 +55,17 @@ def shot_ci(label):
     try:
         import base64, io
         from PIL import Image
-        png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout
+        r = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30)
+        png = r.stdout
+        if not png.startswith(b"\x89PNG"):
+            global shot_fails
+            shot_fails = globals().get("shot_fails", 0) + 1
+            print(f"  · capture impossible ({len(png)} octets) : {png[:120]!r} {r.stderr[:200]!r}", flush=True)
+            if shot_fails == 2:
+                print("  --- état de l'appareil :", sh("dumpsys window | grep -E 'mCurrentFocus|mDreamingLockscreen'")[:300], "| écran :", sh("dumpsys power | grep -E 'mWakefulness='")[:80], "| pid appli :", sh(f"pidof {PKG}").strip(), flush=True)
+                print(subprocess.run(["adb", "logcat", "-d", "-t", "120", "*:W"], capture_output=True, text=True, errors="replace").stdout[-6000:], flush=True)
+            if shot_fails >= 4: print("=========== RÉSULTAT : arrêt, l'écran ne répond plus ==========="); sys.exit(1)
+            return
         im = Image.open(io.BytesIO(png)).convert("RGB"); im.thumbnail((760, 760))
         b = io.BytesIO(); im.save(b, "JPEG", quality=55)
         print(f"@@IMG {label}|" + base64.b64encode(b.getvalue()).decode(), flush=True)
@@ -130,6 +140,25 @@ if has(ns, "jeux trouvés"): ko("B ne ferme pas l'écran de bienvenue")
 elif has(ns, r"jeu\(x\)"): ok("B passe l'écran de bienvenue, le ruban s'affiche")
 else: ko("après B : ni bienvenue ni ruban")
 nocrash("écran de bienvenue")
+
+if os.environ.get("QUICK") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "quick")):
+    # Passage court : seulement la démonstration visuelle de l'auto-test (ruban, vues, insertion), photographiée toutes les 1,5 s.
+    step("Passage court : démonstration visuelle")
+    tap("^Liste$"); tap("^Réglages$", 8); time.sleep(2)
+    m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
+    for i in range(25):
+        ns = scr(); b = has(ns, "^Lancer l'auto-test$"); c = has(ns, "^Joindre des captures")
+        if b and c:
+            sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); tapn(b[0]); break
+        sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
+    else: ko("bouton d'auto-test introuvable")
+    for k in range(60):
+        shot_ci(f"demo-{k:02d}")
+        if k % 5 == 4 and has(scr(), "Test de la manette"): break
+        time.sleep(0.4)
+    nocrash("démonstration visuelle")
+    print(f"\n=========== RÉSULTAT : {len(fails)} échec(s) en {int(time.time()-T0)} s ===========")
+    sys.exit(1 if fails else 0)
 
 step("Ruban à la manette : ◀ ▶ puis A ouvre, B revient")
 seen = set(n["text"] for n in ns)
