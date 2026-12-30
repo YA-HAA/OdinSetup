@@ -50,7 +50,7 @@ def nocrash(what):
         ko(f"appli bloquée, ANR ({what})"); subprocess.run(["adb", "logcat", "-c"]); return False
     if not sh(f"pidof {PKG}").strip(): ko(f"l'appli ne tourne plus ({what})"); return False
     ok(f"pas de plantage ({what})"); return True
-def snap(label):
+def shot_ci(label):
     """Capture d'écran réduite, écrite dans le journal en base64 (ligne @@IMG) : c'est le seul moyen de voir l'écran depuis le CI."""
     try:
         import base64, io
@@ -110,7 +110,7 @@ if has(ns, "jeux trouvés") and has(ns, "^Ma Bibliothèque$"): ok("la croix et R
 else: ko("la manette agit derrière l'écran de bienvenue")
 log = sh(f"run-as {PKG} sh -c 'cat files/frontend.log 2>/dev/null'")
 if "ouvre la console" in log: ko("une console s'est ouverte derrière l'écran de bienvenue")
-key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban des consoles)"); snap("ruban")
+key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban des consoles)"); shot_ci("ruban")
 if has(ns, "jeux trouvés"): ko("B ne ferme pas l'écran de bienvenue")
 elif has(ns, r"jeu\(x\)"): ok("B passe l'écran de bienvenue, le ruban s'affiche")
 else: ko("après B : ni bienvenue ni ruban")
@@ -125,7 +125,7 @@ info(f"consoles vues en parcourant le ruban : {sorted(labels)}")
 if len(labels) < 6: ko(f"seulement {len(labels)} consoles vues sur 7 attendues")
 else: ok(f"{len(labels)} consoles dans le ruban")
 key("DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT"); key("BUTTON_A"); time.sleep(2)
-ns = scr("(console ouverte par A)"); snap("console-carrousel")
+ns = scr("(console ouverte par A)"); shot_ci("console-carrousel")
 t1 = title(ns)
 if t1: ok(f"A a ouvert « {t1} »")
 else: ko("A n'a pas ouvert de console")
@@ -324,7 +324,7 @@ for i in range(22):
         # Pendant la phase « captures », l'appli montre le ruban, les vues et l'insertion au ralenti : on photographie l'écran toutes les 2 s.
         seen_demo = False
         for k in range(45):
-            snap(f"demo-{k:02d}")
+            shot_ci(f"demo-{k:02d}")
             if k % 3 == 2:
                 cur = scr()
                 if has(cur, "Test de la manette"): break
