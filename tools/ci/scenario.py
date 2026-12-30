@@ -62,9 +62,16 @@ def shot_ci(label):
             shot_fails = globals().get("shot_fails", 0) + 1
             print(f"  · capture impossible ({len(png)} octets) : {png[:120]!r} {r.stderr[:200]!r}", flush=True)
             if shot_fails == 2:
-                print("  --- état de l'appareil :", sh("dumpsys window | grep -E 'mCurrentFocus|mDreamingLockscreen'")[:300], "| écran :", sh("dumpsys power | grep -E 'mWakefulness='")[:80], "| pid appli :", sh(f"pidof {PKG}").strip(), flush=True)
-                print(subprocess.run(["adb", "logcat", "-d", "-t", "120", "*:W"], capture_output=True, text=True, errors="replace").stdout[-6000:], flush=True)
-            if shot_fails >= 4: print("=========== RÉSULTAT : arrêt, l'écran ne répond plus ==========="); sys.exit(1)
+                # L'émulateur ne répond plus : on montre ses derniers messages (journal Android tenu en continu) et ceux de la machine.
+                try:
+                    tail = open("/tmp/logcat.txt", errors="replace").read().splitlines()[-400:]
+                    keep = [l for l in tail if re.search(r"Fatal|FATAL|signal|SIG|died|crash|OutOfMemory|lowmemory|lmkd|Abort|abort|E/|swiftshader|EGL|gralloc|" + PKG, l)]
+                    print("  --- derniers messages Android :\n" + "\n".join(l[:260] for l in keep[-70:]), flush=True)
+                    print("  --- toute fin du journal :\n" + "\n".join(l[:260] for l in tail[-25:]), flush=True)
+                except Exception as e: print("  · journal Android illisible :", e)
+                try: print("  --- machine :\n" + subprocess.run("sudo dmesg | tail -n 25; free -m | head -3", shell=True, capture_output=True, text=True, timeout=20).stdout[-3000:], flush=True)
+                except Exception as e: print("  · dmesg illisible :", e)
+            if shot_fails >= 3: print("=========== RÉSULTAT : arrêt, l'écran ne répond plus ==========="); sys.exit(1)
             return
         im = Image.open(io.BytesIO(png)).convert("RGB"); im.thumbnail((760, 760))
         b = io.BytesIO(); im.save(b, "JPEG", quality=55)
