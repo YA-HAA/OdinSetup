@@ -1938,10 +1938,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // Ce que l'émulateur a dit en démarrant (erreurs seulement) : sert au diagnostic quand l'écran reste noir.
                     val pkg = app.odinsetup.library.GameLauncher.packageOf(used)
                     if (ok && pkg != null && app.odinsetup.booster.Cmd.validPackage(pkg)) {
-                        delay(4000)
+                        delay(6000)
                         val alive = shizuku.exec("pidof $pkg").output.trim()
-                        val log = shizuku.exec("logcat -d -t 6000 2>/dev/null | grep -E ' RetroArch ?:|libretro|AndroidRuntime|FATAL|dlopen|$pkg' | grep -v -E 'CoreBackPreview|HWUI|InputDispatcher|WindowManager' | tail -n 60").output
-                        last += "\nprocessus après 4 s : ${alive.ifBlank { "arrêté" }}\n" + log.takeLast(6000)
+                        last += "\nprocessus après 6 s : ${alive.ifBlank { "arrêté" }}\n" + emulatorLog(pkg).takeLast(7000)
                     }
                     runCatching { File(getApplication<Application>().filesDir, "last_launch.log").writeText(
                         // Pas de nom de jeu dans le diagnostic : le fichier est remplacé par « jeu.ext ».
@@ -2160,7 +2159,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /**
+     * Ce que l'émulateur a dit en démarrant : d'abord ses propres messages (RetroArch écrit sous son nom), puis les plantages et fermetures
+     * qui le concernent. Les messages du système qui citent seulement son nom (Xiaomi en écrit des dizaines) noyaient tout : ils sont écartés.
+     */
+    private suspend fun emulatorLog(pkg: String): String {
+        val own = shizuku.exec("logcat -d -t 9000 -s RetroArch:V 2>/dev/null | grep -v -e '^-----' | tail -n 45").output.trim()
+        val pid = shizuku.exec("pidof $pkg").output.trim().substringBefore(' ')
+        val byPid = if (pid.isEmpty() || own.isNotEmpty()) "" else
+            shizuku.exec("logcat -d -t 9000 --pid=$pid 2>/dev/null | grep -v -E 'nativeloader|vulkan|AdrenoVK|InsetsController|ViewRootImpl|^-----' | tail -n 30").output.trim()
+        val deaths = shizuku.exec(
+            "logcat -d -t 9000 2>/dev/null | grep -E 'FATAL EXCEPTION|Fatal signal|AndroidRuntime|dlopen failed|has died|Killing |Force finishing|ANR in' | grep -F '$pkg' | tail -n 15",
+        ).output.trim()
+        return listOf("messages de l'émulateur :" to own.ifEmpty { byPid }, "plantages et fermetures :" to deaths)
+            .joinToString("\n") { (t, v) -> t + "\n" + v.ifEmpty { "(rien)" }.lines().joinToString("\n") { "  " + it.take(200) } }
+    }
+
     // --- Auto-test ------------------------------------------------------------------------------
+    /** Détail des lancements ratés du dernier auto-test (messages de l'émulateur, sans nom de jeu). */
+    private var selfLaunchDetails = ""
     private var selfTestJob: Job? = null
 
     private fun selfAdd(name: String, mark: TestMark, detail: String) {
@@ -2175,6 +2192,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun runSelfTest(launchGames: Boolean) {
         if (_ui.value.selfTest.running) return
+        selfLaunchDetails = ""
         _ui.update { it.copy(selfTest = SelfTestUi(stage = 1, item = "Préparation", fraction = 0f)) }
         selfTestJob = viewModelScope.launch {
             val ctx = getApplication<Application>()
@@ -2245,7 +2263,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     if (!launchGames) { selfAdd("Lancement des jeux", TestMark.INFO, "non demandé (case non cochée)"); return@part }
                     if (!ready || launchable.isEmpty()) { selfAdd("Lancement des jeux", TestMark.WARN, "non testé : " + if (!ready) "Shizuku n'est pas prêt" else "aucun émulateur prêt"); return@part }
                     val good = ArrayList<String>(); val bad = ArrayList<String>()
+                    val details = StringBuilder()
                     var n = 0
+                    shizuku.exec("logcat -c 2>/dev/null")
                     _ui.update { it.copy(selfTest = it.selfTest.copy(launching = true)) }
                     try {
                     for ((sys, cmds) in launchable) {
@@ -2258,6 +2278,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         for (attempt in 1..2) {
                             var used = ""
                             var out = ""
+                            shizuku.exec("logcat -c 2>/dev/null")
                             val accepted = cmds.any { c -> used = c; out = shizuku.exec(c).output; !app.odinsetup.library.GameLauncher.failed(out) }
                             val pkg = app.odinsetup.library.GameLauncher.packageOf(used)?.takeIf { app.odinsetup.booster.Cmd.validPackage(it) }
                             if (!accepted || pkg == null) {
@@ -2277,6 +2298,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 if (t >= 2 && !alive) break
                             }
                             shown = alive && focus.contains(pkg)
+                            if (!shown && attempt == 2) {
+                                val g = firstBySystem[sys]
+                                var ev = emulatorLog(pkg).takeLast(3500)
+                                if (g != null) ev = ev.replace(g.baseName, "jeu").replace(java.net.URLEncoder.encode(g.baseName, "UTF-8").replace("+", "%20"), "jeu")
+                                details.append("— ").append(RomSystems.label(sys)).append(" —\n").append(ev).append("\n")
+                            }
                             if (!shown) {
                                 val top = Regex("u0 ([A-Za-z0-9_.]+)/").find(focus)?.groupValues?.get(1)
                                 why = if (!alive) "s'est fermé tout seul (jeu ou cœur refusé)" else "ouvert mais pas à l'écran (au premier plan : ${top ?: "inconnu"})"
@@ -2291,6 +2318,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (shown) good += RomSystems.label(sys) else bad += "${RomSystems.label(sys)} : $why"
                     }
                     } finally { _ui.update { it.copy(selfTest = it.selfTest.copy(launching = false)) } }
+                    selfLaunchDetails = details.toString()
                     selfAdd("Écran de progression par-dessus les émulateurs", if (busyWindow.available) TestMark.OK else TestMark.WARN,
                         if (busyWindow.available) "autorisé" else "refusé par Android : autorise « Afficher par-dessus les autres applis » pour Odin Setup")
                     if (good.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.OK, "l'émulateur s'ouvre sur le jeu pour : ${good.joinToString()}")
@@ -2436,7 +2464,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val me = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull()
         return "Auto-test · Odin Setup v$me · ${s.info.manufacturer} ${s.info.model} (${s.info.marketName.ifBlank { "-" }})\n" +
             "${s.selfTest.lines.count { it.mark == TestMark.OK }} réussi(s), ${s.selfTest.warnings} à regarder, ${s.selfTest.failures} échec(s)\n" +
-            s.selfTest.lines.joinToString("\n") { it.text }
+            s.selfTest.lines.joinToString("\n") { it.text } +
+            (if (selfLaunchDetails.isBlank()) "" else "\n\nDétail des lancements ratés :\n$selfLaunchDetails")
     }
 
     private fun saveSelfTest() { runCatching { File(getApplication<Application>().filesDir, "last_selftest.log").writeText(selfTestReport()) } }
