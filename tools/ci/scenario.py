@@ -385,7 +385,7 @@ step("Réglages : tout le contenu, mots de passe masqués, téléchargement sans
 allt = []
 m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1080, 2340)
 info(f"écran : {W} × {H}")
-for i in range(34):
+for i in range(60):
     ns = scr(); new = [n["text"] for n in ns if n["text"] not in allt]; allt += new
     f = has(ns, "Mot de passe développeur")
     if f and "secret" not in globals():
