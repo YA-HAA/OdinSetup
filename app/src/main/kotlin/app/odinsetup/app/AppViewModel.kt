@@ -2504,11 +2504,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     suspend fun shot(label: String) { val f = "$dir/c${shots.size}.png"; shizuku.exec("screencap -p $f"); shots += label to f }
                     val oldView = _ui.value.frontView
                     var seq = 0
-                    fun show(system: String?, view: String, insert: Boolean = false) { val d = Demo(system, insert, ++seq); _ui.update { it.copy(frontView = view, demo = d) } }
+                    fun show(system: String?, view: String, insert: Boolean = false, board: Int = -1) { val d = Demo(system, insert, ++seq, board); _ui.update { it.copy(frontView = view, demo = d) } }
                     shizuku.exec("rm -rf $dir; mkdir -p $dir")
                     _ui.update { it.copy(selfTest = it.selfTest.copy(capturing = true)) }
                     try {
                         show(null, oldView); delay(2000); shot("ruban des consoles")
+                        // Photos des consoles, six par image : elles servent à placer le couvercle ou la fente de chacune pour l'insertion.
+                        val boards = (_ui.value.consolePhotos.size + 5) / 6
+                        for (pg in 0 until boards) { show(null, oldView, board = pg); delay(1800); shot("photos des consoles, planche ${pg + 1}/$boards") }
                         for (sys in listOfNotNull(cart, disc)) {
                             val name = RomSystems.label(sys)
                             show(sys, "carousel"); delay(2500); shot("$name · carrousel")

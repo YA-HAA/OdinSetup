@@ -44,7 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** Pilotage de la bibliothèque par l'auto-test, pour les captures : console à afficher (null : le ruban), insertion à jouer sans lancer le jeu. */
-data class Demo(val system: String?, val insert: Boolean = false, val seq: Int = 0)
+data class Demo(val system: String?, val insert: Boolean = false, val seq: Int = 0, /** Planche des photos de consoles à afficher (numéro de page), ou -1. */ val board: Int = -1)
 
 enum class TestMark(val sign: String) { OK("✓"), WARN("⚠"), KO("✗"), INFO("·") }
 
