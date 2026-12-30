@@ -107,6 +107,7 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.discSheen() {
     val box = androidx.compose.ui.geometry.Size(ring * 2f, ring * 2f)
     val corner = Offset(c.x - ring, c.y - ring)
     // Trois arcs superposés de plus en plus étroits : le centre de l'éclat est plus lumineux que ses bords.
+    if (true) return
     for ((start, strength) in listOf(-62f to 1f, 118f to 0.6f)) {
         for ((half, alpha) in listOf(17f to 0.06f, 11f to 0.07f, 5f to 0.08f)) {
             drawArc(Color.White.copy(alpha = alpha * strength), start - half, half * 2f, useCenter = false, topLeft = corner, size = box, style = stroke)
