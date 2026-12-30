@@ -21,7 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.odinsetup.catalog.ConsoleGroup
-import app.odinsetup.library.RomSystems
+import app.odinsetup.autosetup.RomSystems
 
 /**
  * Ports : les jeux qui tournent sans émulateur. D'abord les ports déjà installés sur l'appareil (recompilations, jeux Switch convertis),

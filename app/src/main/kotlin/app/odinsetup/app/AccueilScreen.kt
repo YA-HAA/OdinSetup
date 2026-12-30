@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.odinsetup.library.Game
 import app.odinsetup.library.LibrarySystems
-import app.odinsetup.library.RomSystems
+import app.odinsetup.autosetup.RomSystems
 
 /** Durée de jeu lisible : « 40 min », « 6 h 20 ». */
 internal fun playLabel(sec: Long): String = when {
