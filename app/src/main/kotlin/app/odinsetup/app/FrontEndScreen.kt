@@ -232,6 +232,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
             }
         }
         if (welcoming) WelcomeOverlay(ui, vm, bySystem, welcomeStep) { welcomeStep = it }
+        ui.demo?.takeIf { it.board >= 0 }?.let { ConsoleBoard(ui.consolePhotos, it.board) }
         inserting?.let { g ->
             InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system], slow = if (demoInsert) 3 else 1) {
                 if (demoInsert) { demoInsert = false; inserting = null } else { hush = true; vm.launchGame(g); inserting = null }
@@ -810,6 +811,10 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
         val fade = seg(0.92f, 1f)               // passage au noir
         val lit = kotlin.math.sin(seg(0.80f, 0.97f) * Math.PI).toFloat()
         val turn = if (isDisc) click * 60f + close * 500f + merge * 400f else 0f
+        // Photo de la console et emplacement connu du couvercle ou de la fente : c'est la vraie console qui s'ouvre. Sinon, gros plan dessiné.
+        val frame = remember(consolePhoto) { consolePhoto?.let { photoFrame(it) } }
+        val zone = photoZone(game.system)?.takeIf { z -> if (z.lid) isDisc else media == "cart" }
+        val real = consolePhoto != null && frame != null && zone != null
         // Le vrai support scanné s'il existe (le même que sur l'étagère), sinon le dessin.
         val support: @Composable (Dp, Modifier) -> Unit = { w, m ->
             if (scanFile != null) ScanView(scanFile, isDisc, w, turn, m)
@@ -824,10 +829,15 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
             // Lueur autour de la console quand elle démarre.
             Box(Modifier.align(Alignment.BottomCenter).size(380.dp).offset(y = 50.dp).graphicsLayer { alpha = lit * 0.6f }.background(Brush.radialGradient(listOf(color, Color.Transparent))))
             val shake = if (p.value in 0.56f..0.66f) kotlin.math.sin(click * Math.PI * 3).toFloat() * 3f else 0f
+            if (real) PhotoInsert(
+                consolePhoto!!, frame!!, zone!!, open, drop, click, close,
+                Modifier.align(Alignment.Center).offset(y = 30.dp).size(336.dp, 380.dp).graphicsLayer { translationY = shake * density; val sc = 1f + 0.03f * lit; scaleX = sc; scaleY = sc },
+                support,
+            )
             val consoleBox = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp).width(300.dp).height(232.dp).graphicsLayer { translationY = shake * density; val sc = 1f + 0.03f * lit; scaleX = sc; scaleY = sc }
-            if (consolePhoto != null) AsyncImage(java.io.File(consolePhoto), null, consoleBox, contentScale = ContentScale.Fit) else ConsoleArt(game.system, consoleBox)
+            if (!real) { if (consolePhoto != null) AsyncImage(java.io.File(consolePhoto), null, consoleBox, contentScale = ContentScale.Fit) else ConsoleArt(game.system, consoleBox) }
             // Gros plan rond sur le mécanisme.
-            Box(
+            if (!real) Box(
                 Modifier.align(Alignment.TopCenter).padding(top = 18.dp).size(290.dp)
                     .graphicsLayer { val sc = pop * (1f - 0.75f * merge); scaleX = sc; scaleY = sc; translationY = merge * 300f * density; alpha = 1f - merge }
                     .clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFF303644), Color(0xFF0D0F13)))).border(2.dp, color.copy(alpha = 0.85f), CircleShape),

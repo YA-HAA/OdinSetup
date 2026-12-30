@@ -110,6 +110,8 @@ step("Ajout de 17 jeux factices et de musiques, puis « Actualiser »")
 for i in range(1, 9): mk("gba", f"Jeu Test GBA {i} (Europe).gba")
 for i in range(1, 5): mk("snes", f"Super Test {i} (USA).sfc")
 mk("gb", "Pokemon Rouge (France).gb"); mk("n64", "Test 64 (Europe).z64"); mk("megadrive", "Sonic Test (Europe).md"); mk("psx", "Disque Test.cue", 200)
+QUICK = os.environ.get("QUICK") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "quick"))
+if QUICK: mk("gc", "Jeu Cube.iso")   # passage court : un jeu GameCube en plus, pour voir l'insertion sur une photo de console à couvercle
 os.makedirs("/tmp/roms/arcade", exist_ok=True)
 with zipfile.ZipFile("/tmp/roms/arcade/zzessai.zip", "w") as z: z.writestr("zzessai.rom", os.urandom(4096))
 sh(f"mkdir -p {ROMS} /sdcard/OdinSetup/Musique"); push("/tmp/roms/.", ROMS + "/")
@@ -129,13 +131,28 @@ try:
     d.ellipse([4, 4, 596, 596], fill=(70, 30, 120, 255)); d.pieslice([4, 4, 596, 596], 200, 290, fill=(230, 120, 40, 255)); d.rectangle([330, 250, 560, 300], fill=(255, 255, 255, 255))
     d.ellipse([225, 225, 375, 375], fill=(200, 200, 210, 255)); d.ellipse([262, 262, 338, 338], fill=(0, 0, 0, 0))
     disc.save("/tmp/disque.png")
+    # Fausses photos de consoles, aux mêmes proportions que les vraies (couvercle rond de la GameCube, Game Boy Advance penchée), posées
+    # là où l'appli range celles de ScreenScraper : elles servent à contrôler l'insertion « sur la vraie console ».
+    gc = Image.new("RGBA", (700, 700), (0, 0, 0, 0)); d = ImageDraw.Draw(gc)
+    d.polygon([(100, 200), (340, 80), (600, 190), (600, 520), (360, 640), (100, 520)], fill=(98, 80, 170, 255))
+    d.polygon([(100, 200), (340, 80), (600, 190), (360, 320)], fill=(120, 100, 196, 255))
+    d.ellipse([357 - 105, 209 - 66, 357 + 105, 209 + 66], fill=(84, 68, 150, 255)); d.ellipse([357 - 86, 209 - 52, 357 + 86, 209 + 52], fill=(12, 12, 14, 255))
+    d.rectangle([150, 380, 330, 470], fill=(230, 230, 235, 255))
+    gc.save("/tmp/console_gc.png")
+    body = Image.new("RGBA", (760, 480), (0, 0, 0, 0)); d = ImageDraw.Draw(body)
+    d.rounded_rectangle([60, 90, 700, 420], 70, fill=(40, 40, 46, 255)); d.rounded_rectangle([230, 130, 540, 360], 12, fill=(200, 205, 210, 255))
+    d.ellipse([600, 220, 650, 270], fill=(210, 210, 215, 255)); d.rectangle([110, 215, 180, 235], fill=(210, 210, 215, 255)); d.rectangle([135, 190, 155, 260], fill=(210, 210, 215, 255))
+    body.rotate(-6.5, resample=Image.BICUBIC).save("/tmp/console_gba.png")
+    for n in ("gc", "gba"):
+        push(f"/tmp/console_{n}.png", f"/data/local/tmp/console_{n}.png"); sh(f"chmod 644 /data/local/tmp/console_{n}.png")
+        sh(f"run-as {PKG} sh -c 'mkdir -p files/supports_ss; cp /data/local/tmp/console_{n}.png files/supports_ss/console_{n}.png'")
     sh("mkdir -p /sdcard/OdinSetup/Assets /sdcard/OdinSetup/Supports/support")
     push("/tmp/jaquette_defaut.png", "/sdcard/OdinSetup/Assets/jaquette_defaut.png")
     if os.environ.get("SCAN") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "scan")): push("/tmp/disque.png", "/sdcard/OdinSetup/Supports/support/Disque Test.png")
 except Exception as e:
     info(f"images factices non créées : {e}")
 if not tap("^Actualiser$"): ko("bouton Actualiser introuvable")
-expect(r"17 jeux trouvés", 40, "l'écran de bienvenue avec 17 jeux")
+expect(r"18 jeux trouvés" if QUICK else r"17 jeux trouvés", 40, "l'écran de bienvenue avec tous les jeux")
 nocrash("première lecture du dossier de jeux")
 
 step("Écran de bienvenue à la manette")
@@ -150,7 +167,7 @@ elif has(ns, r"jeu\(x\)"): ok("B passe l'écran de bienvenue, le ruban s'affiche
 else: ko("après B : ni bienvenue ni ruban")
 nocrash("écran de bienvenue")
 
-if os.environ.get("QUICK") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "quick")):
+if QUICK:
     # Passage court : seulement la démonstration visuelle de l'auto-test (ruban, vues, insertion), photographiée toutes les 1,5 s.
     step("Passage court : démonstration visuelle")
     tap("^Liste$"); tap("^Réglages$", 8); time.sleep(2)
@@ -161,7 +178,7 @@ if os.environ.get("QUICK") == "1" or os.path.exists(os.path.join(os.path.dirname
             sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); tapn(b[0]); break
         sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
     else: ko("bouton d'auto-test introuvable")
-    for k in range(60):
+    for k in range(75):
         shot_ci(f"demo-{k:02d}")
         if k % 5 == 4 and has(scr(), "Test de la manette"): break
         time.sleep(0.4)
