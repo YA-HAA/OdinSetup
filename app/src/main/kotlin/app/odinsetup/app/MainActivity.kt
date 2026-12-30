@@ -78,6 +78,8 @@ private fun Root() {
     androidx.compose.runtime.LaunchedEffect(demoOn) {
         if (demoOn) { tabBeforeDemo = tab; tab = 1 } else if (tabBeforeDemo >= 0) { tab = tabBeforeDemo; tabBeforeDemo = -1 }
     }
+    // L'accueil et les ports ont besoin de la bibliothèque dès l'ouverture, sans attendre un passage par l'onglet Jeux.
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (Prefs(context).startOnLibrary && !ui.libraryScanned) vm.scanLibrary() }
     // Mode console de la bibliothèque : tout l'écran est pour lui (le bouton « Liste » ramène les onglets).
     val immersive = tab == 1 && ui.immersive
     BackHandler(enabled = tab != 0) { tab = 0 }
