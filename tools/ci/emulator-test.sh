@@ -17,4 +17,6 @@ adb shell wm size 1920x1080
 adb shell wm density 320
 sleep 8
 adb shell dumpsys window displays | grep -o "cur=[0-9x]*" | head -1
+# Journal Android tenu en continu : si l'émulateur tombe, ses derniers messages restent lisibles.
+(adb logcat -v time > /tmp/logcat.txt 2>/dev/null &)
 python3 "$(dirname "$0")/scenario.py"
