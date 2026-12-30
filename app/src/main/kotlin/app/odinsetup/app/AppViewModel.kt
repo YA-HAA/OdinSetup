@@ -2252,28 +2252,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         n++
                         val label = "Lancement : ${RomSystems.label(sys)} ($n/${launchable.size})\nNe touche à rien, l'appli revient toute seule."
                         _ui.update { it.copy(selfTest = it.selfTest.copy(item = label)) }
-                        var used = ""
-                        val accepted = cmds.any { c -> used = c; !app.odinsetup.library.GameLauncher.failed(shizuku.exec(c).output) }
-                        val pkg = app.odinsetup.library.GameLauncher.packageOf(used)?.takeIf { app.odinsetup.booster.Cmd.validPackage(it) }
+                        // Deux essais : sur certains appareils (Xiaomi), un émulateur se bloque parfois au premier démarrage sans raison.
                         var shown = false
-                        if (accepted && pkg != null) {
-                            delay(7000)
-                            val alive = shizuku.exec("pidof $pkg").output.trim().isNotEmpty()
-                            val focus = shizuku.exec("dumpsys window 2>/dev/null | grep -m1 mCurrentFocus").output
+                        var why = ""
+                        for (attempt in 1..2) {
+                            var used = ""
+                            var out = ""
+                            val accepted = cmds.any { c -> used = c; out = shizuku.exec(c).output; !app.odinsetup.library.GameLauncher.failed(out) }
+                            val pkg = app.odinsetup.library.GameLauncher.packageOf(used)?.takeIf { app.odinsetup.booster.Cmd.validPackage(it) }
+                            if (!accepted || pkg == null) {
+                                // Jamais le texte brut : il contient le chemin du jeu. Seulement le type d'erreur.
+                                why = "commande refusée" + (Regex("(does not exist|not found|SecurityException|Permission Denial|Error type \\d+)").find(out)?.value?.let { " ($it)" } ?: "")
+                                if (pkg != null) shizuku.exec("am force-stop $pkg")
+                                break
+                            }
+                            var alive = false
+                            var focus = ""
+                            // Jusqu'à 12 s : un jeu zippé ou un gros émulateur met du temps à prendre l'écran.
+                            for (t in 1..6) {
+                                delay(2000)
+                                alive = shizuku.exec("pidof $pkg").output.trim().isNotEmpty()
+                                focus = shizuku.exec("dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity|mResumedActivity' | head -n 2").output
+                                if (t >= 3 && alive && focus.contains(pkg)) break
+                                if (t >= 2 && !alive) break
+                            }
                             shown = alive && focus.contains(pkg)
+                            if (!shown) {
+                                val top = Regex("u0 ([A-Za-z0-9_.]+)/").find(focus)?.groupValues?.get(1)
+                                why = if (!alive) "s'est fermé tout seul (jeu ou cœur refusé)" else "ouvert mais pas à l'écran (au premier plan : ${top ?: "inconnu"})"
+                            }
+                            shizuku.exec("am force-stop $pkg")
+                            if (shown) break
+                            delay(1200)
                         }
-                        if (pkg != null) shizuku.exec("am force-stop $pkg")
-                        // Retour par l'intention « icône de l'appli » : elle ramène l'écran existant. Un « am start -n » simple ouvrait un deuxième
-                        // écran tout neuf par-dessus (bibliothèque), et la suite de l'auto-test restait cachée derrière.
+                        // Retour par l'intention « icône de l'appli » : elle ramène l'écran existant.
                         shizuku.exec("monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1")
                         delay(1500)
-                        (if (shown) good else bad) += RomSystems.label(sys) + if (!shown && !accepted) " (commande refusée)" else ""
+                        if (shown) good += RomSystems.label(sys) else bad += "${RomSystems.label(sys)} : $why"
                     }
                     } finally { _ui.update { it.copy(selfTest = it.selfTest.copy(launching = false)) } }
                     selfAdd("Écran de progression par-dessus les émulateurs", if (busyWindow.available) TestMark.OK else TestMark.WARN,
                         if (busyWindow.available) "autorisé" else "refusé par Android : autorise « Afficher par-dessus les autres applis » pour Odin Setup")
                     if (good.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.OK, "l'émulateur s'ouvre sur le jeu pour : ${good.joinToString()}")
-                    if (bad.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.KO, "l'émulateur ne reste pas ouvert pour : ${bad.joinToString()}")
+                    if (bad.isNotEmpty()) selfAdd("Lancement des jeux", TestMark.KO, "échec après 2 essais · ${bad.joinToString(" · ")}")
                 }
                 part(5, "ScreenScraper") {
                     val login = ScreenScraperLogin(prefs.ssDevId, prefs.ssDevPass, prefs.ssUser, prefs.ssPass)
