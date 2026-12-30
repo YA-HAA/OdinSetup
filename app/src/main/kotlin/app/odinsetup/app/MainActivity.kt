@@ -72,6 +72,7 @@ private fun Root() {
     // Captures de l'auto-test : la bibliothèque passe à l'écran, puis on revient où l'on était.
     val demoVm: AppViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val demoOn = demoVm.ui.collectAsState().value.demo != null
+    val consoleMode = demoVm.ui.collectAsState().value.immersive
     var tabBeforeDemo by remember { mutableIntStateOf(-1) }
     androidx.compose.runtime.LaunchedEffect(demoOn) {
         if (demoOn) { tabBeforeDemo = tab; tools = true; tab = 0 } else if (tabBeforeDemo >= 0) { tab = tabBeforeDemo; tabBeforeDemo = -1 }
@@ -84,7 +85,7 @@ private fun Root() {
     Column(
         Modifier.fillMaxSize().onKeyEvent { e ->
             // L1 / R1 : onglet précédent / suivant. Écoute après l'écran affiché : dans une console de la bibliothèque, ces boutons changent de console.
-            if (e.type != KeyEventType.KeyUp) return@onKeyEvent false
+            if (e.type != KeyEventType.KeyUp || (tab == 0 && consoleMode)) return@onKeyEvent false
             when (e.key) {
                 Key.ButtonL1 -> { tab = (tab + tabs.size - 1) % tabs.size; true }
                 Key.ButtonR1 -> { tab = (tab + 1) % tabs.size; true }
@@ -92,12 +93,15 @@ private fun Root() {
             }
         },
     ) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ tools = false }) { Text("◀ Installateur") }
-            Text("Outils", style = MaterialTheme.typography.titleMedium)
-        }
-        ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
-            tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) }) }
+        // Mode console de la bibliothèque : tout l'écran est pour lui (le bouton « Liste » ramène les onglets).
+        if (!(tab == 0 && consoleMode)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton({ tools = false }) { Text("◀ Installateur") }
+                Text("Outils", style = MaterialTheme.typography.titleMedium)
+            }
+            ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
+                tabs.forEachIndexed { i, t -> Tab(tab == i, { tab = i }, text = { Text(t, maxLines = 1, softWrap = false) }) }
+            }
         }
         when (tab) {
             0 -> LibraryScreen()
