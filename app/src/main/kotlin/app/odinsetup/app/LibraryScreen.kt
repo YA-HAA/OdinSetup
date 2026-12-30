@@ -2,6 +2,7 @@ package app.odinsetup.app
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,15 +81,21 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     if (system != null && system !in counts) system = null
     val shown = remember(found, system) { found.filter { system == null || it.system == system } }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(query, { query = it }, Modifier.weight(1f), singleLine = true, placeholder = { Text("🔍 Chercher un jeu") })
-            OutlinedButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy && !ui.coversBusy) { Text("Actualiser") }
-            OutlinedButton(onFrontEnd) { Text("Mode console") }
-        }
-        if (ui.library.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton({ vm.openRomReport(true) }, enabled = !ui.libraryBusy && ui.romChecks.isNotEmpty()) { Text("Analyser les ROMs") }
-            TextButton({ vm.planRename() }, enabled = !ui.libraryBusy && ui.covers.isNotEmpty()) { Text("Renommer d'après les jaquettes") }
-            if (ui.canUndoRename) TextButton({ vm.undoRename() }, enabled = !ui.libraryBusy) { Text("Annuler le renommage") }
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, placeholder = { Text("🔍 Chercher un jeu") })
+        // Toutes les actions sur une seule ligne qui défile : sur un écran étroit, un bouton écrasé à zéro de large s'étirait en hauteur et
+        // repoussait la liste des jeux tout en bas de l'écran.
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy && !ui.coversBusy) { Text("Actualiser", maxLines = 1, softWrap = false) }
+            OutlinedButton(onFrontEnd) { Text("Mode console", maxLines = 1, softWrap = false) }
+            if (ui.library.isNotEmpty()) {
+                TextButton({ vm.openRomReport(true) }, enabled = !ui.libraryBusy && ui.romChecks.isNotEmpty()) { Text("Analyser les ROMs", maxLines = 1, softWrap = false) }
+                TextButton({ vm.planRename() }, enabled = !ui.libraryBusy && ui.covers.isNotEmpty()) { Text("Renommer d'après les jaquettes", maxLines = 1, softWrap = false) }
+                if (ui.canUndoRename) TextButton({ vm.undoRename() }, enabled = !ui.libraryBusy) { Text("Annuler le renommage", maxLines = 1, softWrap = false) }
+            }
+            if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées", maxLines = 1, softWrap = false) }
         }
         ui.renamePlan?.let { plan ->
             AlertDialog(
@@ -118,7 +125,6 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
             )
         }
         RomReportDialogs(ui, vm)
-        if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées") }
         val req = ui.manualSteps.filter { !it.optional }
         if (req.any { it.done != true }) Text("${req.count { it.done == true }}/${req.size} étapes à la main faites : voir Réglages, « À faire à la main ».", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         if (ui.coversBusy) Text(ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)

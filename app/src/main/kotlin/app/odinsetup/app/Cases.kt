@@ -1,6 +1,7 @@
 package app.odinsetup.app
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,24 +32,20 @@ import coil.compose.AsyncImage
 /** Famille de boîtier : boîtier DVD, boîtier CD cristal à charnière, boîte en carton, coque plastique noire, boîtier fin. */
 internal enum class CaseKind { DVD, JEWEL, CARDBOARD, CLAMSHELL, SLIM }
 
-/** Boîtier d'une console : famille, rapport largeur / hauteur habituel de la jaquette, couleur du plastique. */
-internal class CaseSpec(val kind: CaseKind, val ratio: Float, val plastic: Color)
+/** Boîtier d'une console : famille et rapport largeur / hauteur habituel de la jaquette. */
+internal class CaseSpec(val kind: CaseKind, val ratio: Float)
 
 internal fun caseSpec(system: String): CaseSpec = when (system) {
-    "gc" -> CaseSpec(CaseKind.DVD, 0.71f, Color(0xFF15171B))
-    "wii" -> CaseSpec(CaseKind.DVD, 0.71f, Color(0xFFF1F2F4))
-    "wiiu" -> CaseSpec(CaseKind.DVD, 0.71f, Color(0xFF2A8FD6))
-    "ps2" -> CaseSpec(CaseKind.DVD, 0.71f, Color(0xFF101114))
-    "psx", "dreamcast", "saturn", "pcengine" -> CaseSpec(CaseKind.JEWEL, 1.12f, Color(0xFF1B1D21))
-    "psp" -> CaseSpec(CaseKind.SLIM, 0.59f, Color(0xFFE6E8EB))
-    "switch" -> CaseSpec(CaseKind.SLIM, 0.62f, Color(0xFFD93636))
-    "nds" -> CaseSpec(CaseKind.DVD, 1.1f, Color(0xFF17191D))
-    "n3ds" -> CaseSpec(CaseKind.DVD, 1.1f, Color(0xFFF1F2F4))
-    "megadrive", "mastersystem", "gamegear" -> CaseSpec(CaseKind.CLAMSHELL, 0.72f, Color(0xFF0D0E11))
-    "snes", "n64" -> CaseSpec(CaseKind.CARDBOARD, 1.4f, Color(0xFF2A2D33))
-    "gb", "gbc", "gba" -> CaseSpec(CaseKind.CARDBOARD, 1f, Color(0xFF2A2D33))
-    "nes", "arcade" -> CaseSpec(CaseKind.CARDBOARD, 0.72f, Color(0xFF2A2D33))
-    else -> CaseSpec(CaseKind.DVD, 0.71f, Color(0xFF15171B))
+    "gc", "wii", "wiiu", "ps2" -> CaseSpec(CaseKind.DVD, 0.71f)
+    "psx", "dreamcast", "saturn", "pcengine" -> CaseSpec(CaseKind.JEWEL, 1.12f)
+    "psp" -> CaseSpec(CaseKind.SLIM, 0.59f)
+    "switch" -> CaseSpec(CaseKind.SLIM, 0.62f)
+    "nds", "n3ds" -> CaseSpec(CaseKind.DVD, 1.1f)
+    "megadrive", "mastersystem", "gamegear" -> CaseSpec(CaseKind.CLAMSHELL, 0.72f)
+    "snes", "n64" -> CaseSpec(CaseKind.CARDBOARD, 1.4f)
+    "gb", "gbc", "gba" -> CaseSpec(CaseKind.CARDBOARD, 1f)
+    "nes", "arcade" -> CaseSpec(CaseKind.CARDBOARD, 0.72f)
+    else -> CaseSpec(CaseKind.DVD, 0.71f)
 }
 
 /**
@@ -65,14 +62,13 @@ internal fun GameCase(
     var sized by remember(url) { mutableStateOf(false) }
     val w = if (height * ratio > maxWidth) maxWidth else height * ratio
     val h = w / ratio
-    val border = when (spec.kind) { CaseKind.CARDBOARD -> 0.dp; CaseKind.JEWEL -> h * 0.018f; else -> h * 0.026f }
-    val spine = when (spec.kind) { CaseKind.JEWEL -> h * 0.09f; CaseKind.CARDBOARD -> h * 0.012f; else -> h * 0.035f }
-    val corner = when (spec.kind) { CaseKind.CARDBOARD -> 2.dp; CaseKind.JEWEL -> 3.dp; else -> 6.dp }
-    Box(modifier.width(w).height(h).shadow(12.dp, RoundedCornerShape(corner), clip = false).clip(RoundedCornerShape(corner)).background(spec.plastic)) {
-        Box(
-            Modifier.fillMaxSize().padding(start = spine + border, top = border, end = border, bottom = border).clip(RoundedCornerShape(2.dp)).background(Color(0xFF242932)),
-            contentAlignment = Alignment.Center,
-        ) {
+    // Boîtier en plastique transparent : pas de cadre noir autour de la jaquette, seulement une arête claire et, pour un boîtier CD,
+    // la charnière translucide à gauche.
+    val hinge = if (spec.kind == CaseKind.JEWEL) h * 0.085f else 0.dp
+    val corner = when (spec.kind) { CaseKind.CARDBOARD -> 2.dp; CaseKind.JEWEL -> 3.dp; else -> 5.dp }
+    val shape = RoundedCornerShape(corner)
+    Box(modifier.width(w).height(h).shadow(12.dp, shape, clip = false).clip(shape)) {
+        Box(Modifier.fillMaxSize().padding(start = hinge).background(Color(0xFF242932)), contentAlignment = Alignment.Center) {
             Text(title, color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 5, modifier = Modifier.padding(8.dp))
             if (url != null) AsyncImage(
                 url, title, Modifier.fillMaxSize(), contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
@@ -87,15 +83,17 @@ internal fun GameCase(
                 onError = { e -> onCoverError(e.result.throwable.toString()) },
             )
         }
-        // Tranche du boîtier (charnière striée d'un boîtier CD, tranche plus sombre d'un boîtier DVD, arête d'une boîte en carton).
-        val edge = if (spec.plastic.red + spec.plastic.green + spec.plastic.blue > 2f) Color(0x33000000) else Color(0x55000000)
-        if (spec.kind == CaseKind.JEWEL) {
-            // Charnière d'un boîtier CD : bande noire à gauche, avec deux nervures plus claires.
-            Box(Modifier.width(spine + border).fillMaxHeight().background(Color(0xFF0B0C0E))) {
-                Box(Modifier.padding(start = spine * 0.28f).width(spine * 0.12f).fillMaxHeight().background(Color(0xFF2E3138)))
-                Box(Modifier.padding(start = spine * 0.66f).width(spine * 0.12f).fillMaxHeight().background(Color(0xFF2E3138)))
+        when (spec.kind) {
+            CaseKind.JEWEL -> Box(Modifier.width(hinge).fillMaxHeight().background(Color(0x40FFFFFF))) {
+                Box(Modifier.padding(start = hinge * 0.28f).width(hinge * 0.12f).fillMaxHeight().background(Color(0x59FFFFFF)))
+                Box(Modifier.padding(start = hinge * 0.66f).width(hinge * 0.12f).fillMaxHeight().background(Color(0x59FFFFFF)))
             }
-        } else Box(Modifier.width(spine + border).fillMaxHeight().background(Brush.horizontalGradient(listOf(edge, Color.Transparent))))
+            CaseKind.CARDBOARD -> Box(Modifier.width(h * 0.012f).fillMaxHeight().background(Color(0x33000000)))
+            else -> Box(Modifier.width(h * 0.035f).fillMaxHeight().background(Brush.horizontalGradient(listOf(Color(0x47FFFFFF), Color.Transparent))))
+        }
+        if (spec.kind != CaseKind.CARDBOARD) Box(
+            Modifier.fillMaxSize().border(if (h * 0.008f > 1.dp) h * 0.008f else 1.dp, Brush.linearGradient(listOf(Color(0x99FFFFFF), Color(0x26FFFFFF), Color(0x59FFFFFF))), shape),
+        )
         // Brillance du plastique : une bande claire en biais, qui glisse un peu avec l'inclinaison.
         Box(
             Modifier.fillMaxSize().background(
