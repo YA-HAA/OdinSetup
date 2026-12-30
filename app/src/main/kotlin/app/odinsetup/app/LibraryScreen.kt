@@ -55,7 +55,9 @@ import coil.compose.AsyncImage
 fun LibraryScreen(vm: AppViewModel = viewModel()) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var frontEnd by remember { mutableStateOf(Prefs(ctx).frontEnd) }
-    if (frontEnd) {
+    // Captures de l'auto-test : le mode console s'affiche le temps des captures, sans changer le réglage.
+    val demo = vm.ui.collectAsState().value.demo != null
+    if (frontEnd || demo) {
         FrontEndScreen(onList = { Prefs(ctx).frontEnd = false; frontEnd = false }, vm = vm)
         return
     }

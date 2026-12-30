@@ -50,6 +50,17 @@ def nocrash(what):
         ko(f"appli bloquée, ANR ({what})"); subprocess.run(["adb", "logcat", "-c"]); return False
     if not sh(f"pidof {PKG}").strip(): ko(f"l'appli ne tourne plus ({what})"); return False
     ok(f"pas de plantage ({what})"); return True
+def snap(label):
+    """Capture d'écran réduite, écrite dans le journal en base64 (ligne @@IMG) : c'est le seul moyen de voir l'écran depuis le CI."""
+    try:
+        import base64, io
+        from PIL import Image
+        png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout
+        im = Image.open(io.BytesIO(png)).convert("RGB"); im.thumbnail((760, 760))
+        b = io.BytesIO(); im.save(b, "JPEG", quality=55)
+        print(f"@@IMG {label}|" + base64.b64encode(b.getvalue()).decode(), flush=True)
+    except Exception as e:
+        print("  · capture impossible :", e, flush=True)
 def hide_ime():
     # Clavier à l'écran ouvert : Retour le ferme (sans clavier, Retour quitterait les outils : on ne l'envoie donc que s'il est là).
     if "mInputShown=true" in sh("dumpsys input_method"): key("BACK"); time.sleep(1)
@@ -99,7 +110,7 @@ if has(ns, "jeux trouvés") and has(ns, "^Ma Bibliothèque$"): ok("la croix et R
 else: ko("la manette agit derrière l'écran de bienvenue")
 log = sh(f"run-as {PKG} sh -c 'cat files/frontend.log 2>/dev/null'")
 if "ouvre la console" in log: ko("une console s'est ouverte derrière l'écran de bienvenue")
-key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban des consoles)")
+key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban des consoles)"); snap("ruban")
 if has(ns, "jeux trouvés"): ko("B ne ferme pas l'écran de bienvenue")
 elif has(ns, r"jeu\(x\)"): ok("B passe l'écran de bienvenue, le ruban s'affiche")
 else: ko("après B : ni bienvenue ni ruban")
@@ -114,7 +125,7 @@ info(f"consoles vues en parcourant le ruban : {sorted(labels)}")
 if len(labels) < 6: ko(f"seulement {len(labels)} consoles vues sur 7 attendues")
 else: ok(f"{len(labels)} consoles dans le ruban")
 key("DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT"); key("BUTTON_A"); time.sleep(2)
-ns = scr("(console ouverte par A)")
+ns = scr("(console ouverte par A)"); snap("console-carrousel")
 t1 = title(ns)
 if t1: ok(f"A a ouvert « {t1} »")
 else: ko("A n'a pas ouvert de console")
@@ -305,8 +316,23 @@ for i in range(22):
         if s: tapn(s[0]); time.sleep(1)
     b = has(ns, "^Lancer l'auto-test$")
     if b and "autotest" not in globals():
-        autotest = True; tapn(b[0]); info("auto-test lancé")
-        if ui.wait("Test de la manette", 300): ok("l'auto-test arrive au test de manette")
+        autotest = True
+        c = has(ns, "^Joindre des captures")
+        if c: sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); info("case « captures » cochée")
+        else: ko("case « Joindre des captures » introuvable")
+        tapn(b[0]); info("auto-test lancé")
+        # Pendant la phase « captures », l'appli montre le ruban, les vues et l'insertion au ralenti : on photographie l'écran toutes les 2 s.
+        seen_demo = False
+        for k in range(45):
+            snap(f"demo-{k:02d}")
+            if k % 3 == 2:
+                cur = scr()
+                if has(cur, "Test de la manette"): break
+                if has(cur, "Insertion"): seen_demo = True
+            time.sleep(1.2)
+        if seen_demo: ok("la démonstration d'insertion s'est jouée pendant les captures")
+        else: info("écran « Insertion » non vu pendant les captures (entre deux relevés ?)")
+        if ui.wait("Test de la manette", 120): ok("l'auto-test arrive au test de manette")
         else: ko("l'auto-test n'arrive pas au test de manette"); scr("(auto-test bloqué)")
         key("BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", pause=0.1)
         if ui.wait("Question 1", 15): ok("tous les boutons reçus : passage aux questions")
