@@ -221,6 +221,8 @@ data class AppUi(
     val diagReport: String? = null,
     val selfTest: SelfTestUi = SelfTestUi(),
     val demo: Demo? = null,
+    /** Mode console affiché : l'en-tête et les onglets des outils s'effacent pour lui laisser tout l'écran. */
+    val immersive: Boolean = false,
     val selfUpdateRunning: Boolean = false,
     val selfUpdateProgress: Float? = null,
     val selfUpdateMsg: String? = null,
@@ -1371,6 +1373,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var lastGamePkg: String? = null
     private var lastGameAt = 0L
 
+    fun setImmersive(v: Boolean) { if (_ui.value.immersive != v) _ui.update { it.copy(immersive = v) } }
+
     /** Réglage « Fermer l'émulateur au retour dans la bibliothèque ». */
     fun setCloseOnReturn(v: Boolean) { prefs.closeOnReturn = v; _ui.update { it.copy(closeOnReturn = v) } }
 
@@ -1670,7 +1674,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val missing = games.filter { it.path !in covers && it.system != RomSystems.PORTS }
             val urls = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { steamGrid.match(missing) }
             // Jeux de « Ports & Natif » : l'icône de l'appli sert de jaquette.
-            _ui.update { it.copy(coverUrls = urls + it.portIcons) }
+            // Jaquette de secours choisie par l'utilisateur (OdinSetup/Assets/jaquette_defaut.png) pour les jeux restés sans jaquette.
+            val def = File("${_ui.value.storageBase}/OdinSetup/Assets/jaquette_defaut.png").takeIf { f -> runCatching { f.isFile && f.canRead() }.getOrDefault(false) }?.path
+            val fallback = if (def == null) emptyMap() else games.filter { g -> g.path !in covers && g.path !in urls && g.system != RomSystems.PORTS }.associate { g -> g.path to def }
+            _ui.update { it.copy(coverUrls = fallback + urls + it.portIcons) }
         } finally { _ui.update { it.copy(coversBusy = false) } }
     }
 

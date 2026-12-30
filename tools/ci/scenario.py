@@ -44,7 +44,8 @@ def expect(pat, secs=12, what=None):
     return f
 def nocrash(what):
     c = subprocess.run(["adb", "logcat", "-d", "-b", "crash"], capture_output=True, text=True, errors="replace").stdout
-    if "FATAL EXCEPTION" in c:
+    # Seuls les plantages de l'appli comptent : l'outil de lecture d'écran (uiautomator) plante parfois tout seul quand l'écran change pendant qu'il le lit.
+    if "FATAL EXCEPTION" in c and f"Process: {PKG}" in c:
         ko(f"plantage ({what})"); print("\n".join(c.splitlines()[:45])); subprocess.run(["adb", "logcat", "-c", "-b", "crash"]); return False
     if f"ANR in {PKG}" in subprocess.run(["adb", "logcat", "-d", "-s", "ActivityManager:E"], capture_output=True, text=True, errors="replace").stdout:
         ko(f"appli bloquée, ANR ({what})"); subprocess.run(["adb", "logcat", "-c"]); return False
@@ -55,7 +56,24 @@ def shot_ci(label):
     try:
         import base64, io
         from PIL import Image
-        png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout
+        r = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30)
+        png = r.stdout
+        if not png.startswith(b"\x89PNG"):
+            global shot_fails
+            shot_fails = globals().get("shot_fails", 0) + 1
+            print(f"  · capture impossible ({len(png)} octets) : {png[:120]!r} {r.stderr[:200]!r}", flush=True)
+            if shot_fails == 2:
+                # L'émulateur ne répond plus : on montre ses derniers messages (journal Android tenu en continu) et ceux de la machine.
+                try:
+                    tail = open("/tmp/logcat.txt", errors="replace").read().splitlines()[-400:]
+                    keep = [l for l in tail if re.search(r"Fatal|FATAL|signal|SIG|died|crash|OutOfMemory|lowmemory|lmkd|Abort|abort|E/|swiftshader|EGL|gralloc|" + PKG, l)]
+                    print("  --- derniers messages Android :\n" + "\n".join(l[:260] for l in keep[-70:]), flush=True)
+                    print("  --- toute fin du journal :\n" + "\n".join(l[:260] for l in tail[-25:]), flush=True)
+                except Exception as e: print("  · journal Android illisible :", e)
+                try: print("  --- machine :\n" + subprocess.run("sudo dmesg | tail -n 25; free -m | head -3", shell=True, capture_output=True, text=True, timeout=20).stdout[-3000:], flush=True)
+                except Exception as e: print("  · dmesg illisible :", e)
+            if shot_fails >= 3: print("=========== RÉSULTAT : arrêt, l'écran ne répond plus ==========="); sys.exit(1)
+            return
         im = Image.open(io.BytesIO(png)).convert("RGB"); im.thumbnail((760, 760))
         b = io.BytesIO(); im.save(b, "JPEG", quality=55)
         print(f"@@IMG {label}|" + base64.b64encode(b.getvalue()).decode(), flush=True)
@@ -93,20 +111,36 @@ for i in range(1, 9): mk("gba", f"Jeu Test GBA {i} (Europe).gba")
 for i in range(1, 5): mk("snes", f"Super Test {i} (USA).sfc")
 mk("gb", "Pokemon Rouge (France).gb"); mk("n64", "Test 64 (Europe).z64"); mk("megadrive", "Sonic Test (Europe).md"); mk("psx", "Disque Test.cue", 200)
 os.makedirs("/tmp/roms/arcade", exist_ok=True)
-with zipfile.ZipFile("/tmp/roms/arcade/sf2.zip", "w") as z: z.writestr("sf2.rom", os.urandom(4096))
+with zipfile.ZipFile("/tmp/roms/arcade/zzessai.zip", "w") as z: z.writestr("zzessai.rom", os.urandom(4096))
 sh(f"mkdir -p {ROMS} /sdcard/OdinSetup/Musique"); push("/tmp/roms/.", ROMS + "/")
 import math, struct, wave
 with wave.open("/tmp/menu.wav", "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
     w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(i * 440 * 2 * math.pi / 22050))) for i in range(22050 * 40)))
 push("/tmp/menu.wav", "/sdcard/OdinSetup/Musique/menu.wav"); push("/tmp/menu.wav", "/sdcard/OdinSetup/Musique/gba.wav"); music = True
+# Images factices (aucune vraie jaquette dans le CI) : une jaquette de secours pour tous les jeux, et un disque scanné pour le jeu PlayStation.
+try:
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (600, 840), (28, 60, 120)); d = ImageDraw.Draw(im)
+    for i in range(0, 840, 60): d.rectangle([0, i, 600, i + 30], fill=(36 + i // 8, 80, 150))
+    d.ellipse([150, 250, 450, 550], fill=(240, 190, 60)); d.rectangle([40, 40, 560, 140], fill=(200, 40, 50)); d.rectangle([40, 700, 560, 800], fill=(250, 250, 250))
+    im.save("/tmp/jaquette_defaut.png")
+    disc = Image.new("RGBA", (600, 600), (0, 0, 0, 0)); d = ImageDraw.Draw(disc)
+    d.ellipse([4, 4, 596, 596], fill=(70, 30, 120, 255)); d.pieslice([4, 4, 596, 596], 200, 290, fill=(230, 120, 40, 255)); d.rectangle([330, 250, 560, 300], fill=(255, 255, 255, 255))
+    d.ellipse([225, 225, 375, 375], fill=(200, 200, 210, 255)); d.ellipse([262, 262, 338, 338], fill=(0, 0, 0, 0))
+    disc.save("/tmp/disque.png")
+    sh("mkdir -p /sdcard/OdinSetup/Assets /sdcard/OdinSetup/Supports/support")
+    push("/tmp/jaquette_defaut.png", "/sdcard/OdinSetup/Assets/jaquette_defaut.png")
+    if os.environ.get("SCAN") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "scan")): push("/tmp/disque.png", "/sdcard/OdinSetup/Supports/support/Disque Test.png")
+except Exception as e:
+    info(f"images factices non créées : {e}")
 if not tap("^Actualiser$"): ko("bouton Actualiser introuvable")
 expect(r"17 jeux trouvés", 40, "l'écran de bienvenue avec 17 jeux")
 nocrash("première lecture du dossier de jeux")
 
 step("Écran de bienvenue à la manette")
 key("DPAD_RIGHT", "BUTTON_R1", "DPAD_RIGHT"); ns = scr("(bienvenue après ▶ R1 ▶)")
-if has(ns, "jeux trouvés") and has(ns, "^Ma Bibliothèque$"): ok("la croix et R1 ne font rien derrière l'écran de bienvenue")
+if has(ns, "jeux trouvés"): ok("la croix et R1 ne font rien derrière l'écran de bienvenue")
 else: ko("la manette agit derrière l'écran de bienvenue")
 log = sh(f"run-as {PKG} sh -c 'cat files/frontend.log 2>/dev/null'")
 if "ouvre la console" in log: ko("une console s'est ouverte derrière l'écran de bienvenue")
@@ -115,6 +149,25 @@ if has(ns, "jeux trouvés"): ko("B ne ferme pas l'écran de bienvenue")
 elif has(ns, r"jeu\(x\)"): ok("B passe l'écran de bienvenue, le ruban s'affiche")
 else: ko("après B : ni bienvenue ni ruban")
 nocrash("écran de bienvenue")
+
+if os.environ.get("QUICK") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "quick")):
+    # Passage court : seulement la démonstration visuelle de l'auto-test (ruban, vues, insertion), photographiée toutes les 1,5 s.
+    step("Passage court : démonstration visuelle")
+    tap("^Liste$"); tap("^Réglages$", 8); time.sleep(2)
+    m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
+    for i in range(25):
+        ns = scr(); b = has(ns, "^Lancer l'auto-test$"); c = has(ns, "^Joindre des captures")
+        if b and c:
+            sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); tapn(b[0]); break
+        sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
+    else: ko("bouton d'auto-test introuvable")
+    for k in range(60):
+        shot_ci(f"demo-{k:02d}")
+        if k % 5 == 4 and has(scr(), "Test de la manette"): break
+        time.sleep(0.4)
+    nocrash("démonstration visuelle")
+    print(f"\n=========== RÉSULTAT : {len(fails)} échec(s) en {int(time.time()-T0)} s ===========")
+    sys.exit(1 if fails else 0)
 
 step("Ruban à la manette : ◀ ▶ puis A ouvre, B revient")
 seen = set(n["text"] for n in ns)
@@ -151,7 +204,7 @@ key("BUTTON_Y"); time.sleep(1); ns = scr()
 if has(ns, "Retirer des favoris"): ok("Y met le jeu en favori")
 else: ko("Y n'a pas mis le jeu en favori"); scr("(après Y)")
 if tap("^Vue : ", ns=ns):
-    ns = scr("(vue suivante)")
+    ns = scr("(vue suivante)"); shot_ci("vue-grille")
     v = has(ns, "^Vue : "); info(f"vue affichée : {v[0]['text'] if v else '?'}")
     key("DPAD_RIGHT", "DPAD_DOWN", "DPAD_LEFT", "DPAD_UP", "DPAD_RIGHT"); nocrash("croix dans la grille")
     g = [n for n in scr() if re.match(r"Jeu Test GBA [3-8]$|Super Test [2-4]$", n["text"])]
@@ -163,7 +216,7 @@ if tap("^Vue : ", ns=ns):
     else: ko("aucun message après un lancement impossible")
     nocrash("lancement d'un jeu sans émulateur")
     if tap("^Vue : "):
-        ns = scr("(troisième vue)"); key("DPAD_DOWN", "DPAD_DOWN", "DPAD_UP"); nocrash("croix dans la vue liste")
+        ns = scr("(troisième vue)"); shot_ci("vue-liste"); key("DPAD_DOWN", "DPAD_DOWN", "DPAD_UP"); nocrash("croix dans la vue liste")
         key("BUTTON_Y"); time.sleep(1); key("BUTTON_Y"); time.sleep(1); nocrash("Y deux fois dans la vue liste")
         tap("^Vue : ")
 else: ko("bouton « Vue » introuvable")
@@ -193,7 +246,7 @@ nocrash("favoris")
 step("Rotation de l'écran, mise en arrière-plan, retour")
 key("DPAD_RIGHT", "BUTTON_A"); time.sleep(1.5); ta = title(scr())
 sh("wm size 1080x1920"); time.sleep(3); nocrash("passage en portrait")
-tb = title(scr("(portrait)"))
+tb = title(scr("(portrait)")); shot_ci("portrait-carrousel")
 sh("wm size 1920x1080"); time.sleep(3)
 if ta and ta == tb: ok("la console ouverte est gardée après rotation")
 else: ko(f"rotation : « {ta} » → « {tb} »")
@@ -266,10 +319,10 @@ chip = has(scr(), r"^Game Boy \(1\)$")
 if chip:
     info(f"pastille : {chip[0]}"); tapn(chip[0]); time.sleep(2)
     ns = scr("(filtre Game Boy)")
-    if has(ns, "^sf2$"):
+    if has(ns, "^zzessai$"):
         info("premier appui sans effet, deuxième essai"); c2 = has(ns, r"^Game Boy \(1\)$"); info(f"pastille : {c2[0] if c2 else None}")
         if c2: tapn(c2[0]); time.sleep(2); ns = scr("(filtre Game Boy, 2e appui)")
-    if has(ns, "^Pokemon Rouge$") and not has(ns, "^sf2$"): ok("le filtre par console ne garde que cette console")
+    if has(ns, "^Pokemon Rouge$") and not has(ns, "^zzessai$"): ok("le filtre par console ne garde que cette console")
     else: ko("le filtre « Game Boy (1) » ne filtre pas")
     tap(r"^Game Boy \(1\)$", ns=ns)
 else: ko("filtre « Game Boy (1) » introuvable")
@@ -300,7 +353,7 @@ step("Réglages : tout le contenu, mots de passe masqués, téléchargement sans
 allt = []
 m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1080, 2340)
 info(f"écran : {W} × {H}")
-for i in range(22):
+for i in range(34):
     ns = scr(); new = [n["text"] for n in ns if n["text"] not in allt]; allt += new
     f = has(ns, "Mot de passe développeur")
     if f and "secret" not in globals():
@@ -351,7 +404,9 @@ for i in range(22):
             if w in rep: ok(f"rapport : {w}")
             else: ko(f"rapport sans « {w} »")
         nocrash("auto-test"); new = ["suite"]
-    if i and not new: break
+    # Fin de page : trois relevés de suite sans rien de nouveau (un seul ne suffit pas, la page peut être revenue en haut après l'auto-test).
+    stale = 0 if new else globals().get("stale", 0) + 1
+    if stale >= 3: break
     sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
 print("  --- tout Réglages : " + " | ".join(t[:70].replace("\n", " ⏎ ") for t in allt), flush=True)
 for w, pat in (("lecture directe des fichiers", "Lecture directe des fichiers"), ("musique d'ambiance", "Musique d'ambiance"), ("vidéos d'aperçu", "Vidéos d'aperçu des jeux"), ("crédits", "Crédits")):

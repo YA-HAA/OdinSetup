@@ -87,9 +87,29 @@ internal fun OverlayView(
 /** Image de support scannée (Skraper / ScreenScraper « support-2D ») : le vrai disque ou la vraie cartouche, avec sa jaquette imprimée. Un disque tourne avec [spin]. */
 @Composable
 internal fun ScanView(file: String, disc: Boolean, width: Dp, spin: Float, modifier: Modifier = Modifier) {
-    AsyncImage(
-        java.io.File(file), null,
-        modifier = modifier.size(width).graphicsLayer { rotationZ = if (disc) spin else 0f },
-        imageLoader = svgLoader(), contentScale = ContentScale.Fit,
-    )
+    if (!disc) {
+        AsyncImage(java.io.File(file), null, modifier = modifier.size(width), imageLoader = svgLoader(), contentScale = ContentScale.Fit)
+        return
+    }
+    // Le disque tourne, mais la lumière qui s'y reflète ne tourne pas avec lui : deux éclats fixes, comme sur un vrai disque.
+    Box(modifier.size(width)) {
+        AsyncImage(java.io.File(file), null, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = spin }, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
+        Canvas(Modifier.fillMaxSize()) { discSheen() }
+    }
+}
+
+/** Éclats de lumière fixes sur un disque : deux secteurs clairs opposés, adoucis sur leurs bords, entre le trou central et le bord. */
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.discSheen() {
+    val r = size.minDimension / 2f
+    val c = Offset(size.width / 2f, size.height / 2f)
+    val ring = r * 0.59f
+    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.74f)
+    val box = androidx.compose.ui.geometry.Size(ring * 2f, ring * 2f)
+    val corner = Offset(c.x - ring, c.y - ring)
+    // Trois arcs superposés de plus en plus étroits : le centre de l'éclat est plus lumineux que ses bords.
+    for ((start, strength) in listOf(-62f to 1f, 118f to 0.6f)) {
+        for ((half, alpha) in listOf(17f to 0.06f, 11f to 0.07f, 5f to 0.08f)) {
+            drawArc(Color.White.copy(alpha = alpha * strength), start - half, half * 2f, useCenter = false, topLeft = corner, size = box, style = stroke)
+        }
+    }
 }

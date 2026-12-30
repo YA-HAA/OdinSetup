@@ -57,6 +57,8 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
     var frontEnd by remember { mutableStateOf(Prefs(ctx).frontEnd) }
     // Captures de l'auto-test : le mode console s'affiche le temps des captures, sans changer le réglage.
     val demo = vm.ui.collectAsState().value.demo != null
+    androidx.compose.runtime.LaunchedEffect(frontEnd, demo) { vm.setImmersive(frontEnd || demo) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.setImmersive(false) } }
     if (frontEnd || demo) {
         FrontEndScreen(onList = { Prefs(ctx).frontEnd = false; frontEnd = false }, vm = vm)
         return
