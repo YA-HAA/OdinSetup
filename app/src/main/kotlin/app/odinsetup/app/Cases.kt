@@ -39,7 +39,7 @@ internal fun caseSpec(system: String): CaseSpec = when (system) {
     "wii" -> CaseSpec(CaseKind.DVD, 0.71f, Color(0xFFF1F2F4))
     "wiiu" -> CaseSpec(CaseKind.DVD, 0.71f, Color(0xFF2A8FD6))
     "ps2" -> CaseSpec(CaseKind.DVD, 0.71f, Color(0xFF101114))
-    "psx", "dreamcast", "saturn", "pcengine" -> CaseSpec(CaseKind.JEWEL, 1.12f, Color(0xFF1B1D21))
+    "psx", "dreamcast", "saturn", "pcengine" -> CaseSpec(CaseKind.DVD, 1.12f, Color(0xFF1B1D21))
     "psp" -> CaseSpec(CaseKind.SLIM, 0.59f, Color(0xFFE6E8EB))
     "switch" -> CaseSpec(CaseKind.SLIM, 0.62f, Color(0xFFD93636))
     "nds" -> CaseSpec(CaseKind.DVD, 1.1f, Color(0xFF17191D))
