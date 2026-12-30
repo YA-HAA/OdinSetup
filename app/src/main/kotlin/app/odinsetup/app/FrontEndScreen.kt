@@ -24,7 +24,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -375,23 +380,35 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
             else -> false
         }
     }) {
-        val half = with(density) { maxWidth.toPx() / 2f }
-        val pad = (maxWidth - 250.dp) / 2
-        Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-            LazyRow(
-                state = state, modifier = Modifier.fillMaxWidth().weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
-                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, flingBehavior = rememberSnapFlingBehavior(state),
-            ) {
-                itemsIndexed(games, key = { _, g -> g.path }) { index, g ->
-                    val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
-                    val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
-                    SupportFor(g, ui, vm, dist, selected = index == centered, onTap = {
-                        if (index == centered) { vm.noteFrontEnd("lance ${g.system} · toucher"); onLaunch(g) } else scope.launch { state.animateScrollToItem(index) }
-                    }, onInsert = { vm.noteFrontEnd("lance ${g.system} · glissement (support ${LibrarySystems.media(g.system)})"); onLaunch(g) })
+        // Écran large (console portable, téléphone couché) : les jeux à gauche, le titre et les actions à droite. Écran haut : l'un sous l'autre.
+        val wide = maxWidth > maxHeight * 1.25f
+        val strip: @Composable (Modifier) -> Unit = { m ->
+            BoxWithConstraints(m) {
+                // Les supports sont dessinés en 250 × 320 : on les réduit quand la hauteur manque, au lieu de les couper.
+                val s = (maxHeight / 330.dp).coerceIn(0.45f, 1f)
+                val half = with(density) { maxWidth.toPx() / 2f }
+                val pad = ((maxWidth - 250.dp * s) / 2).coerceAtLeast(0.dp)
+                LazyRow(
+                    state = state, modifier = Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = pad),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically, flingBehavior = rememberSnapFlingBehavior(state),
+                ) {
+                    itemsIndexed(games, key = { _, g -> g.path }) { index, g ->
+                        val info = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                        val dist = if (info == null) 1f else ((info.offset + info.size / 2f) - half) / half
+                        Box(Modifier.size(250.dp * s, 320.dp * s), contentAlignment = Alignment.Center) {
+                            Box(Modifier.requiredSize(250.dp, 320.dp).graphicsLayer { scaleX = s; scaleY = s }, contentAlignment = Alignment.Center) {
+                                SupportFor(g, ui, vm, dist, selected = index == centered, onTap = {
+                                    if (index == centered) { vm.noteFrontEnd("lance ${g.system} · toucher"); onLaunch(g) } else scope.launch { state.animateScrollToItem(index) }
+                                }, onInsert = { vm.noteFrontEnd("lance ${g.system} · glissement (support ${LibrarySystems.media(g.system)})"); onLaunch(g) })
+                            }
+                        }
+                    }
                 }
             }
+        }
+        val details: @Composable () -> Unit = {
             val g = games.getOrNull(centered)
-            Column(Modifier.padding(bottom = 18.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.padding(bottom = if (wide) 4.dp else 18.dp, start = 16.dp, end = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 val fav = g != null && g.path in ui.favorites
                 Text((if (fav) "★ " else "") + g?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 Text("${centered + 1} / ${games.size} · glisser vers le bas ou A pour insérer", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
@@ -411,6 +428,13 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
                 if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
                 if (ui.covers.isNotEmpty()) TextButton(onRename, enabled = !ui.libraryBusy) { Text("Renommer d'après les jaquettes", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
             }
+        }
+        if (wide) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+            strip(Modifier.weight(1f).fillMaxHeight())
+            Box(Modifier.width(320.dp).fillMaxHeight().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) { details() }
+        } else Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            strip(Modifier.fillMaxWidth().weight(1f))
+            details()
         }
     }
 }
@@ -475,6 +499,8 @@ private fun MiniSupport(g: Game, ui: AppUi, vm: AppViewModel, selected: Boolean 
         Box(Modifier.size(112.dp), contentAlignment = Alignment.Center) {
             when {
                 ui.glassStyle -> if (media == "disc" || ov?.disc == true) GlassBubble(url, g.title, 104.dp, 0.5f, 0.5f, Modifier, vm::coverFailed) else GlassTile(url, g.title, 100.dp, 0f, 0.5f, 0.5f, Modifier, vm::coverFailed)
+                // Jaquette reconnue : la grille montre les boîtiers, comme une étagère de jeux.
+                media != "box" && (ui.covers[g.path] != null || ui.coverUrls[g.path] != null) -> GameCase(g.system, g.title, url, 106.dp, maxWidth = 108.dp, onCoverError = vm::coverFailed)
                 scan != null -> ScanView(scan, media == "disc" || ov?.disc == true, 104.dp, 0f, Modifier)
                 ov != null && overlayFile != null -> OverlayView(ov, overlayFile, url, g.title, if (ov.disc) 104.dp else if (ov.ratio > 1f) 78.dp else 104.dp, 0f, 0f, 0.5f, Modifier, vm::coverFailed)
                 media == "disc" -> DiscView(url, null, g.title, 0f, Modifier.size(104.dp))
@@ -564,8 +590,12 @@ private fun ListShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: 
                 )
             }
         }
-        Box(Modifier.weight(0.5f).fillMaxSize(), contentAlignment = Alignment.Center) {
-            if (g != null) SupportFor(g, ui, vm, 0f, true, onTap = { onLaunch(g) }, onInsert = { onLaunch(g) })
+        BoxWithConstraints(Modifier.weight(0.5f).fillMaxSize(), contentAlignment = Alignment.Center) {
+            // Le support garde sa taille de dessin (250 × 320) et il est réduit pour tenir dans la colonne, au lieu de déborder de l'écran.
+            val s = minOf(1f, maxWidth / 280.dp, maxHeight / 340.dp)
+            if (g != null) Box(Modifier.requiredSize(250.dp, 320.dp).graphicsLayer { scaleX = s; scaleY = s }, contentAlignment = Alignment.Center) {
+                SupportFor(g, ui, vm, 0f, true, onTap = { onLaunch(g) }, onInsert = { onLaunch(g) })
+            }
         }
     }
 }
@@ -599,7 +629,8 @@ private fun Support(
         }
     }
     val haloAlpha by androidx.compose.animation.core.animateFloatAsState(if (selected) 0.6f else 0f, tween(400), label = "halo")
-    val spinClock by rememberClock(2600)
+    // Un tour en 9 secondes : le disque tourne doucement, on a le temps de lire son étiquette.
+    val spinClock by rememberClock(9000)
     val spin = spinClock * 360f
     val shineClock by rememberClock(4200)
     val ov = overlayFile?.let { OverlayTable.all[game.system] }
@@ -635,15 +666,26 @@ private fun Support(
         if (haloAlpha > 0f) Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(halo.copy(alpha = haloAlpha), Color.Transparent))))
         if (mode == "gbubble") GlassBubble(url, game.title, 230.dp, near, if (selected) shineClock else 0.5f, Modifier.align(Alignment.Center), onCoverError)
         if (mode == "gtile") GlassTile(url, game.title, 210.dp, tiltY.value, near, if (selected) shineClock else 0.5f, Modifier.align(Alignment.Center), onCoverError)
-        if (mode == "scan" && scanFile != null) ScanView(scanFile, media == "disc" || ov?.disc == true, 240.dp, if (selected) spin else 0f, Modifier.align(Alignment.Center))
+        // Jaquette reconnue : elle est montrée dans son boîtier, et le support (cartouche ou disque) en sort devant, en plus petit.
+        val cased = !glass && media != "box" && (cover != null || coverUrl != null) && (mode == "scan" || mode == "disc" || mode == "cart")
+        val slide by androidx.compose.animation.core.animateDpAsState(if (selected) 66.dp else 44.dp, tween(350), label = "sortie")
+        if (cased) {
+            GameCase(game.system, game.title, url, 228.dp, Modifier.align(Alignment.Center).offset(x = (-30).dp, y = (-12).dp), maxWidth = 176.dp, tiltY = tiltY.value, onCoverError = onCoverError)
+            val front = Modifier.align(Alignment.Center).offset(x = slide, y = 62.dp)
+            val isDisc = media == "disc" || ov?.disc == true
+            if (mode == "scan" && scanFile != null) ScanView(scanFile, isDisc, if (isDisc) 150.dp else 138.dp, if (selected) spin else 0f, front)
+            else if (mode == "disc") DiscView(url, discTexture, game.title, if (selected) spin else 0f, front.size(146.dp).shadow(8.dp, androidx.compose.foundation.shape.CircleShape, clip = false))
+            else if (mode == "cart") CartridgeView(game.system, game.title, url, texture, (cartSpec(game.system).width * 0.6f).dp, tiltY.value, near, front, onCoverError)
+        }
+        if (!cased && mode == "scan" && scanFile != null) ScanView(scanFile, media == "disc" || ov?.disc == true, 240.dp, if (selected) spin else 0f, Modifier.align(Alignment.Center))
         if (mode == "overlay" && ov != null && overlayFile != null) OverlayView(
             ov, overlayFile, url, game.title, if (ov.disc) 240.dp else (if (ov.ratio > 1f) 170.dp else 220.dp), if (selected) spin else 0f, tiltY.value, near, Modifier.align(Alignment.Center), onCoverError,
         )
-        if (mode == "disc") DiscView(
+        if (!cased && mode == "disc") DiscView(
             url, discTexture, game.title, if (selected) spin else 0f,
             Modifier.size(h - 20.dp).align(Alignment.Center).shadow((3f + 17f * near).dp, androidx.compose.foundation.shape.CircleShape, clip = false),
         )
-        if (mode == "cart") CartridgeView(
+        if (!cased && mode == "cart") CartridgeView(
             game.system, game.title, url, texture, cartSpec(game.system).width.dp, tiltY.value, near,
             Modifier.align(Alignment.Center), onCoverError,
         )
@@ -731,40 +773,71 @@ private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** Animation d'insertion : le support descend (ou glisse) dans la console dessinée, un éclair marque le contact, puis le jeu se lance. */
+/**
+ * Animation d'insertion. Cartouche : elle descend au-dessus de la console, s'aligne, puis s'enfonce d'un coup sec dans la fente.
+ * Disque : sur une console à couvercle il se couche et vient se poser sur le dessus ; sur une console à fente il se couche et glisse dedans.
+ * Une lueur s'allume autour de la console (plus d'éclair sur tout l'écran), puis l'écran passe au noir et le jeu se lance.
+ */
 @Composable
 private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, consolePhoto: String?, slow: Int = 1, onDone: () -> Unit) {
     val p = remember { Animatable(0f) }
     val density = LocalDensity.current
     val isDisc = media == "disc"
-    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween((if (isDisc) 2600 else 1700) * slow, easing = FastOutSlowInEasing)) }; onDone() }
-    Box(Modifier.fillMaxSize().background(Color(0xF2000000)).pointerInput(Unit) { detectDragGestures { c, _ -> c.consume() } }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
-        // Le support est dessiné AVANT la console : il descend derrière le dessus de la console, donc il y entre vraiment.
-        val from = with(density) { 230.dp.toPx() }
-        Box(
-            Modifier.graphicsLayer {
-                cameraDistance = 14f * density.density
-                translationY = -from * (1f - p.value)
-                // Le disque s'incline à plat en entrant dans la fente, la cartouche reste droite.
-                rotationX = if (isDisc) 62f * p.value else 0f
-                val sc = 1f - 0.12f * p.value; scaleX = sc; scaleY = sc
-            },
-        ) {
-            // Vrai support scanné s'il existe : le même que sur l'étagère, pas le dessin.
-            if (scanFile != null) ScanView(scanFile, isDisc, if (isDisc) 150.dp else 140.dp, p.value * 150f)
-            else if (isDisc) DiscView(url, null, game.title, p.value * 150f, Modifier.size(130.dp))
-            else if (media == "cart") CartridgeView(game.system, game.title, url, null, (cartSpec(game.system).width * 0.7f).dp, 0f, 0.5f)
-            else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
-                Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
-                url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = if (game.system == RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop) }
+    val topLoad = isDisc && game.system in setOf("gc", "psx", "saturn", "dreamcast", "pcengine")
+    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween((if (isDisc) 3000 else 2100) * slow, easing = LinearEasing)) }; onDone() }
+    fun seg(a: Float, b: Float): Float = ((p.value - a) / (b - a)).coerceIn(0f, 1f)
+    fun ease(x: Float): Float = x * x * (3f - 2f * x)
+    Box(Modifier.fillMaxSize().background(Color(0xF7000000)).pointerInput(Unit) { detectDragGestures { c, _ -> c.consume() } }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
+        val travel = ease(seg(0f, 0.52f))       // descente jusqu'à la console
+        val push = ease(seg(0.60f, 0.74f))      // enfoncement (cartouche) ou pose (disque)
+        val glow = seg(0.74f, 0.92f)            // la console s'allume
+        val fade = seg(0.90f, 1f)               // passage au noir
+        val from = with(density) { 250.dp.toPx() }
+        val dp = density.density
+        val consoleDown = if (consolePhoto != null) 60f * dp else 0f
+        val support: @Composable () -> Unit = {
+            Box(
+                Modifier.graphicsLayer {
+                    cameraDistance = 14f * dp
+                    if (isDisc) {
+                        // Le disque se couche à plat en descendant ; il rétrécit pour prendre la taille du couvercle ou de la fente.
+                        rotationX = 66f * travel
+                        val sc = 1f - 0.42f * travel - 0.06f * push
+                        scaleX = sc; scaleY = sc
+                        translationY = -from * (1f - travel) + consoleDown + (if (topLoad) -52f * dp else -6f * dp) + push * (if (topLoad) 10f * dp else 26f * dp)
+                        alpha = if (topLoad) 1f - 0.92f * ease(seg(0.78f, 0.90f)) else 1f - ease(seg(0.64f, 0.76f))
+                    } else {
+                        // La cartouche reste droite : elle s'arrête au-dessus de la fente, puis s'enfonce d'un coup, avec un léger rebond.
+                        val sc = 1f - 0.12f * travel; scaleX = sc; scaleY = sc
+                        val bounce = if (p.value > 0.74f) kotlin.math.sin(seg(0.74f, 0.84f) * Math.PI).toFloat() * -5f * dp else 0f
+                        translationY = -from * (1f - travel) - 26f * dp + push * 54f * dp + bounce
+                    }
+                },
+            ) {
+                val turn = if (isDisc) p.value * 400f + glow * 500f else 0f
+                // Vrai support scanné s'il existe : le même que sur l'étagère, pas le dessin.
+                if (scanFile != null) ScanView(scanFile, isDisc, if (isDisc) 150.dp else 140.dp, turn)
+                else if (isDisc) DiscView(url, null, game.title, turn, Modifier.size(130.dp))
+                else if (media == "cart") CartridgeView(game.system, game.title, url, null, (cartSpec(game.system).width * 0.7f).dp, 0f, 0.5f)
+                else Box(Modifier.width(110.dp).height(130.dp).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
+                    Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
+                    url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = if (game.system == RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop) }
+                }
             }
         }
-        // Vraie photo de la console si elle a été téléchargée ; sinon le dessin. Le support passe derrière elle.
-        if (consolePhoto != null) AsyncImage(java.io.File(consolePhoto), null, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.04f * p.value; scaleX = sc; scaleY = sc; translationY = 60f * density.density }, contentScale = ContentScale.Fit)
-        else ConsoleArt(game.system, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.04f * p.value; scaleX = sc; scaleY = sc })
-        // Éclair au contact.
-        Box(Modifier.fillMaxSize().alpha(if (p.value > 0.85f) (1f - abs(p.value - 0.92f) / 0.08f).coerceIn(0f, 0.5f) else 0f).background(tint(game.system)))
-        Text("Insertion…", Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp), color = Color.White.copy(alpha = 0.8f), fontSize = 16.sp)
+        // Lueur autour de la console, aux couleurs de la console : elle monte puis retombe.
+        val lit = kotlin.math.sin(glow * Math.PI).toFloat()
+        Box(Modifier.size(420.dp).graphicsLayer { translationY = consoleDown; alpha = lit * 0.55f }.background(Brush.radialGradient(listOf(tint(game.system), Color.Transparent))))
+        // Cartouche, ou disque d'une console à fente : dessiné AVANT la console, il passe derrière elle et y entre vraiment.
+        if (!topLoad) support()
+        // Vraie photo de la console si elle a été téléchargée ; sinon le dessin.
+        val shake = if (p.value in 0.72f..0.80f) kotlin.math.sin(seg(0.72f, 0.80f) * Math.PI * 3).toFloat() * 2f * dp else 0f
+        if (consolePhoto != null) AsyncImage(java.io.File(consolePhoto), null, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.03f * push; scaleX = sc; scaleY = sc; translationY = consoleDown + shake }, contentScale = ContentScale.Fit)
+        else ConsoleArt(game.system, Modifier.width(320.dp).height(260.dp).graphicsLayer { val sc = 1f + 0.03f * push; scaleX = sc; scaleY = sc; translationY = shake })
+        // Disque d'une console à couvercle : dessiné APRÈS la console, il se pose sur le dessus.
+        if (topLoad) support()
+        Text(if (p.value < 0.74f) "Insertion…" else "Démarrage…", Modifier.align(Alignment.BottomCenter).padding(bottom = 48.dp), color = Color.White.copy(alpha = 0.8f * (1f - fade)), fontSize = 16.sp)
+        if (fade > 0f) Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = fade)))
     }
 }
 
@@ -809,8 +882,10 @@ private fun DiscView(url: String?, texture: String?, title: String, spin: Float,
         // Reflet holographique et anneaux par-dessus la jaquette, puis trou central réellement transparent.
         Canvas(Modifier.fillMaxSize()) {
             val r = size.minDimension / 2f; val c = Offset(size.width / 2f, size.height / 2f)
-            rotate(-spin * 1.2f, c) {
-                drawCircle(Brush.sweepGradient(listOf(Color(0x33FF4D9D), Color(0x3344D7FF), Color(0x33B6FF4D), Color(0x33FFD34D), Color(0x33B04DFF), Color(0x33FF4D9D)), c), r * 0.9f, c)
+            // Le calque tourne avec le disque : on annule cette rotation pour que les reflets restent immobiles.
+            rotate(-spin, c) {
+                drawCircle(Brush.sweepGradient(listOf(Color(0x22FF4D9D), Color(0x2244D7FF), Color(0x22B6FF4D), Color(0x22FFD34D), Color(0x22B04DFF), Color(0x22FF4D9D)), c), r * 0.9f, c)
+                discSheen()
             }
             drawCircle(Color.White.copy(alpha = 0.55f), r * 0.2f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(r * 0.12f))
             drawCircle(Color.White.copy(alpha = 0.6f), r * 0.9f, c, style = androidx.compose.ui.graphics.drawscope.Stroke(2f))

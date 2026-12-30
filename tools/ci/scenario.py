@@ -100,6 +100,21 @@ with wave.open("/tmp/menu.wav", "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(22050)
     w.writeframes(b"".join(struct.pack("<h", int(6000 * math.sin(i * 440 * 2 * math.pi / 22050))) for i in range(22050 * 40)))
 push("/tmp/menu.wav", "/sdcard/OdinSetup/Musique/menu.wav"); push("/tmp/menu.wav", "/sdcard/OdinSetup/Musique/gba.wav"); music = True
+# Images factices (aucune vraie jaquette dans le CI) : une jaquette de secours pour tous les jeux, et un disque scanné pour le jeu PlayStation.
+try:
+    from PIL import Image, ImageDraw
+    im = Image.new("RGB", (600, 840), (28, 60, 120)); d = ImageDraw.Draw(im)
+    for i in range(0, 840, 60): d.rectangle([0, i, 600, i + 30], fill=(36 + i // 8, 80, 150))
+    d.ellipse([150, 250, 450, 550], fill=(240, 190, 60)); d.rectangle([40, 40, 560, 140], fill=(200, 40, 50)); d.rectangle([40, 700, 560, 800], fill=(250, 250, 250))
+    im.save("/tmp/jaquette_defaut.png")
+    disc = Image.new("RGBA", (600, 600), (0, 0, 0, 0)); d = ImageDraw.Draw(disc)
+    d.ellipse([4, 4, 596, 596], fill=(70, 30, 120, 255)); d.pieslice([4, 4, 596, 596], 200, 290, fill=(230, 120, 40, 255)); d.rectangle([330, 250, 560, 300], fill=(255, 255, 255, 255))
+    d.ellipse([225, 225, 375, 375], fill=(200, 200, 210, 255)); d.ellipse([262, 262, 338, 338], fill=(0, 0, 0, 0))
+    disc.save("/tmp/disque.png")
+    sh("mkdir -p /sdcard/OdinSetup/Assets /sdcard/OdinSetup/Supports/support")
+    push("/tmp/jaquette_defaut.png", "/sdcard/OdinSetup/Assets/jaquette_defaut.png"); push("/tmp/disque.png", "/sdcard/OdinSetup/Supports/support/Disque Test.png")
+except Exception as e:
+    info(f"images factices non créées : {e}")
 if not tap("^Actualiser$"): ko("bouton Actualiser introuvable")
 expect(r"17 jeux trouvés", 40, "l'écran de bienvenue avec 17 jeux")
 nocrash("première lecture du dossier de jeux")
@@ -151,7 +166,7 @@ key("BUTTON_Y"); time.sleep(1); ns = scr()
 if has(ns, "Retirer des favoris"): ok("Y met le jeu en favori")
 else: ko("Y n'a pas mis le jeu en favori"); scr("(après Y)")
 if tap("^Vue : ", ns=ns):
-    ns = scr("(vue suivante)")
+    ns = scr("(vue suivante)"); shot_ci("vue-grille")
     v = has(ns, "^Vue : "); info(f"vue affichée : {v[0]['text'] if v else '?'}")
     key("DPAD_RIGHT", "DPAD_DOWN", "DPAD_LEFT", "DPAD_UP", "DPAD_RIGHT"); nocrash("croix dans la grille")
     g = [n for n in scr() if re.match(r"Jeu Test GBA [3-8]$|Super Test [2-4]$", n["text"])]
@@ -163,7 +178,7 @@ if tap("^Vue : ", ns=ns):
     else: ko("aucun message après un lancement impossible")
     nocrash("lancement d'un jeu sans émulateur")
     if tap("^Vue : "):
-        ns = scr("(troisième vue)"); key("DPAD_DOWN", "DPAD_DOWN", "DPAD_UP"); nocrash("croix dans la vue liste")
+        ns = scr("(troisième vue)"); shot_ci("vue-liste"); key("DPAD_DOWN", "DPAD_DOWN", "DPAD_UP"); nocrash("croix dans la vue liste")
         key("BUTTON_Y"); time.sleep(1); key("BUTTON_Y"); time.sleep(1); nocrash("Y deux fois dans la vue liste")
         tap("^Vue : ")
 else: ko("bouton « Vue » introuvable")
@@ -193,7 +208,7 @@ nocrash("favoris")
 step("Rotation de l'écran, mise en arrière-plan, retour")
 key("DPAD_RIGHT", "BUTTON_A"); time.sleep(1.5); ta = title(scr())
 sh("wm size 1080x1920"); time.sleep(3); nocrash("passage en portrait")
-tb = title(scr("(portrait)"))
+tb = title(scr("(portrait)")); shot_ci("portrait-carrousel")
 sh("wm size 1920x1080"); time.sleep(3)
 if ta and ta == tb: ok("la console ouverte est gardée après rotation")
 else: ko(f"rotation : « {ta} » → « {tb} »")
