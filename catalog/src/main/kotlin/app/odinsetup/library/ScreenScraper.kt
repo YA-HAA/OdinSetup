@@ -22,6 +22,24 @@ sealed class SupportResult {
     data class Stop(val reason: String) : SupportResult()
 }
 
+/** Ce que la fiche d'un jeu affiche : année, genre, nombre de joueurs, note sur 20, éditeur et résumé (gardés sur l'appareil, lus hors ligne). */
+data class GameInfo(val year: String = "", val genre: String = "", val players: String = "", val note: String = "", val publisher: String = "", val synopsis: String = "") {
+    /** Une ligne de fichier : champs séparés par des tabulations, sans retour à la ligne. */
+    fun line(): String = listOf(year, genre, players, note, publisher, synopsis).joinToString("\t") { it.replace('\t', ' ').replace("\r", "").replace("\n", "\\n") }
+    /** Plus grand nombre de joueurs annoncé (« 1-4 » → 4), 0 si inconnu. */
+    val maxPlayers: Int get() = Regex("\\d+").findAll(players).mapNotNull { it.value.toIntOrNull() }.maxOrNull() ?: 0
+    /** Note sur 20, ou null si elle n'est pas donnée. */
+    val score: Double? get() = note.replace(',', '.').toDoubleOrNull()
+    val isEmpty: Boolean get() = year.isBlank() && genre.isBlank() && players.isBlank() && note.isBlank() && publisher.isBlank() && synopsis.isBlank()
+
+    companion object {
+        fun parse(line: String): GameInfo? {
+            val f = line.split('\t')
+            return if (f.size < 6) null else GameInfo(f[0], f[1], f[2], f[3], f[4], f[5].replace("\\n", "\n"))
+        }
+    }
+}
+
 /** Images « support-2D » (vrai disque ou vraie cartouche scannée) de ScreenScraper, téléchargées une fois puis lues hors ligne. */
 object ScreenScraper {
     private const val API = "https://api.screenscraper.fr/api2/jeuInfos.php"
@@ -92,21 +110,48 @@ object ScreenScraper {
         else -> null
     }
 
-    /** (images et vidéos, numéro du jeu) d'une réponse jeuInfos ; null si elle ne décrit pas un jeu. */
-    fun gameOf(json: String): Pair<JsonArray, String?>? {
+    /** L'objet « jeu » d'une réponse jeuInfos ; null si elle ne décrit pas un jeu. */
+    fun jeuOf(json: String): JsonObject? {
         val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
-        val jeu = runCatching { root["response"]!!.jsonObject["jeu"]!!.jsonObject }.getOrNull() ?: return null
+        return runCatching { root["response"]!!.jsonObject["jeu"]!!.jsonObject }.getOrNull()
+    }
+
+    /** (images et vidéos, numéro du jeu) d'un objet « jeu ». */
+    fun gameOf(jeu: JsonObject): Pair<JsonArray, String?> {
         val medias = runCatching { jeu["medias"]!!.jsonArray }.getOrNull() ?: JsonArray(emptyList())
         return medias to runCatching { jeu["id"]?.jsonPrimitive?.content }.getOrNull()?.takeIf { it.isNotBlank() }
     }
 
+    /** (images et vidéos, numéro du jeu) d'une réponse jeuInfos ; null si elle ne décrit pas un jeu. */
+    fun gameOf(json: String): Pair<JsonArray, String?>? = jeuOf(json)?.let { gameOf(it) }
+
+    /** Année, genre, joueurs, note, éditeur et résumé d'un objet « jeu » : en français quand ScreenScraper l'a, en anglais sinon. */
+    fun infoOf(jeu: JsonObject): GameInfo {
+        fun text(e: Any?): String = runCatching { (e as? JsonObject)?.get("text")?.jsonPrimitive?.content }.getOrNull().orEmpty().trim()
+        fun lang(e: JsonObject): String = runCatching { e["langue"]?.jsonPrimitive?.content }.getOrNull().orEmpty()
+        fun localized(items: List<JsonObject>): String =
+            (items.firstOrNull { lang(it) == "fr" && text(it).isNotBlank() } ?: items.firstOrNull { lang(it) == "en" && text(it).isNotBlank() } ?: items.firstOrNull { text(it).isNotBlank() })?.let { text(it) }.orEmpty()
+        fun objects(key: String): List<JsonObject> = runCatching { jeu[key]!!.jsonArray.mapNotNull { it as? JsonObject } }.getOrDefault(emptyList())
+        val year = objects("dates").mapNotNull { text(it).take(4).takeIf { y -> y.length == 4 && y.all(Char::isDigit) } }.minOrNull().orEmpty()
+        val genres = objects("genres")
+        val mainGenre = genres.firstOrNull { runCatching { it["principale"]?.jsonPrimitive?.content }.getOrNull() == "1" } ?: genres.firstOrNull()
+        val genre = mainGenre?.let { g -> localized(runCatching { g["noms"]!!.jsonArray.mapNotNull { it as? JsonObject } }.getOrDefault(emptyList())) }.orEmpty()
+        return GameInfo(
+            year = year, genre = genre, players = text(jeu["joueurs"]), note = text(jeu["note"]), publisher = text(jeu["editeur"]),
+            synopsis = localized(objects("synopsis")).take(4000),
+        )
+    }
+
     /** Dans une réponse jeuRecherche, le jeu dont un des noms ressemble le plus au titre et qui a ce qu'on cherche ([useful]) ; null si aucun ne ressemble assez. */
-    fun bestFromSearch(json: String, title: String, useful: (JsonArray) -> Boolean): Pair<JsonArray, String?>? {
+    fun bestFromSearch(json: String, title: String, useful: (JsonArray) -> Boolean): Pair<JsonArray, String?>? = bestJeuFromSearch(json, title, useful)?.let { gameOf(it) }
+
+    /** Comme [bestFromSearch], mais renvoie l'objet « jeu » entier (pour en lire aussi la fiche). */
+    fun bestJeuFromSearch(json: String, title: String, useful: (JsonArray) -> Boolean): JsonObject? {
         val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return null
         val jeux = runCatching { root["response"]!!.jsonObject["jeux"]!!.jsonArray }.getOrNull() ?: return null
         val w = CoverMatcher.words(title).toSet()
         if (w.isEmpty()) return null
-        var best: Pair<JsonArray, String?>? = null; var bestSim = 0.0
+        var best: JsonObject? = null; var bestSim = 0.0
         for (j in jeux) {
             val o = j as? JsonObject ?: continue
             val medias = runCatching { o["medias"]!!.jsonArray }.getOrNull() ?: continue
@@ -116,7 +161,7 @@ object ScreenScraper {
                 val inter = w.count { it in cw }
                 if (cw.isEmpty()) 0.0 else inter.toDouble() / (w.size + cw.size - inter)
             } ?: 0.0
-            if (sim > bestSim && useful(medias)) { bestSim = sim; best = medias to runCatching { o["id"]?.jsonPrimitive?.content }.getOrNull()?.takeIf { it.isNotBlank() } }
+            if (sim > bestSim && useful(medias)) { bestSim = sim; best = o }
         }
         return if (bestSim >= 0.6) best else null
     }
@@ -249,6 +294,8 @@ class SupportDownloader(private val http: Http, private val dir: File) {
     private val missFile = File(dir, "missing.txt")
     private val missVideoFile = File(dir, "missing_video.txt")
     private val idFile = File(dir, "ids.tsv")
+    private val infoFile = File(dir, "infos.tsv")
+    private val missInfoFile = File(dir, "missing_info.txt")
 
     private fun key(g: Game) = g.path.hashCode().toString(16)
     /** Premiers octets d'un fichier (vide s'il est illisible). */
@@ -279,6 +326,20 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         return games.mapNotNull { g -> files[key(g)]?.let { g.path to it.absolutePath } }.toMap()
     }
 
+    private fun readInfos(): MutableMap<String, GameInfo> {
+        val out = HashMap<String, GameInfo>()
+        runCatching { infoFile.readLines().forEach { l -> val i = l.indexOf('\t'); if (i > 0) GameInfo.parse(l.substring(i + 1))?.let { out[l.substring(0, i)] = it } } }
+        return out
+    }
+    private fun writeInfos(infos: Map<String, GameInfo>) = infoFile.writeText(infos.entries.joinToString("\n") { it.key + "\t" + it.value.line() })
+
+    /** Fiches (année, genre, joueurs, note, résumé) présentes sur l'appareil pour ces jeux. */
+    fun infos(games: List<Game>): Map<String, GameInfo> {
+        val all = readInfos()
+        if (all.isEmpty()) return emptyMap()
+        return games.mapNotNull { g -> all[key(g)]?.takeIf { !it.isEmpty }?.let { g.path to it } }.toMap()
+    }
+
     /** Vidéos d'aperçu présentes sur l'appareil pour ces jeux. */
     fun savedVideos(games: List<Game>): Map<String, String> {
         val names = dir.list()?.filter { it.startsWith("v_") && it.endsWith(".mp4") }?.toSet() ?: return emptyMap()
@@ -293,7 +354,8 @@ class SupportDownloader(private val http: Http, private val dir: File) {
 
     /** Efface les images (supports, photos de consoles) et ce qu'on sait des jeux sans support ; les vidéos ne sont effacées que si [videos]. */
     fun clear(videos: Boolean) {
-        dir.listFiles()?.forEach { f -> if (f.name == idFile.name) return@forEach; if (isVideoFile(f) && !videos) return@forEach; if (f.name == missVideoFile.name && !videos) return@forEach; f.delete() }
+        // Les numéros des jeux et leurs fiches (quelques lignes de texte) sont gardés : ils évitent de tout redemander.
+        dir.listFiles()?.forEach { f -> if (f.name == idFile.name || f.name == infoFile.name) return@forEach; if (isVideoFile(f) && !videos) return@forEach; if (f.name == missVideoFile.name && !videos) return@forEach; f.delete() }
     }
 
     private fun readSet(f: File): MutableSet<String> = if (f.exists()) runCatching { f.readLines().filter { it.isNotBlank() }.toMutableSet() }.getOrDefault(mutableSetOf()) else mutableSetOf()
@@ -305,11 +367,11 @@ class SupportDownloader(private val http: Http, private val dir: File) {
 
     data class Report(
         val downloaded: Int, val notFound: Int, val stopped: String?, val done: Int, val total: Int, val missBySystem: Map<String, Int> = emptyMap(),
-        val videos: Int = 0, val videosMissing: Int = 0,
+        val videos: Int = 0, val videosMissing: Int = 0, val infos: Int = 0,
     )
 
     private sealed class Lookup {
-        class Found(val medias: JsonArray, val id: String?) : Lookup()
+        class Found(val medias: JsonArray, val id: String?, val info: GameInfo? = null) : Lookup()
         object NotFound : Lookup()
         class Stop(val reason: String) : Lookup()
     }
@@ -331,9 +393,10 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             val r = try { http.get(url, useToken = false) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Lookup.Stop("pas de connexion à ScreenScraper") }
             steps += label + " → " + ScreenScraper.describe(r.code, r.body)
             ScreenScraper.stopReason(r.code)?.let { return Lookup.Stop(it) }
-            val game = if (r.code == 200) ScreenScraper.gameOf(r.body) else null
-            if (game != null) {
-                val found = Lookup.Found(game.first, game.second)
+            val jeu = if (r.code == 200) ScreenScraper.jeuOf(r.body) else null
+            val game = jeu?.let { ScreenScraper.gameOf(it) }
+            if (jeu != null && game != null) {
+                val found = Lookup.Found(game.first, game.second, ScreenScraper.infoOf(jeu))
                 if (useful(game.first)) return found
                 if (fallback == null) fallback = found
             }
@@ -355,7 +418,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         val r = try { http.get(ScreenScraper.searchUrl(login, sys, title), useToken = false) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Lookup.Stop("pas de connexion à ScreenScraper") }
         steps += "titre (${CoverMatcher.words(title).size} mot(s)) → " + ScreenScraper.describe(r.code, r.body, title)
         ScreenScraper.stopReason(r.code)?.let { return Lookup.Stop(it) }
-        if (r.code == 200) ScreenScraper.bestFromSearch(r.body, title, useful)?.let { return Lookup.Found(it.first, it.second) }
+        if (r.code == 200) ScreenScraper.bestJeuFromSearch(r.body, title, useful)?.let { j -> val g2 = ScreenScraper.gameOf(j); return Lookup.Found(g2.first, g2.second, ScreenScraper.infoOf(j)) }
         return fallback ?: Lookup.NotFound
     }
 
@@ -363,7 +426,8 @@ class SupportDownloader(private val http: Http, private val dir: File) {
      * Passe les jeux en revue (un seul appel à la fois, avec une pause : ScreenScraper limite les débits).
      * [onProgress] reçoit (jeux traités, total) ; [onFile] et [onVideo] reçoivent chaque fichier dès qu'il est enregistré.
      * [have] : le jeu a déjà une image de support (venue d'ailleurs). [altName] : nom officiel du jeu. [hashOf] : (taille, empreintes) du fichier.
-     * [serialOf] : numéro de série lu sur le disque.
+     * [serialOf] : numéro de série lu sur le disque. [wantInfos] : garder aussi la fiche de chaque jeu (année, genre, joueurs, note, résumé) ;
+     * elle vient de la même réponse que le support, et coûte une demande pour les jeux qui ont déjà tout le reste.
      */
     suspend fun run(
         login: ScreenScraperLogin, games: List<Game>, have: (Game) -> Boolean,
@@ -372,11 +436,14 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         hashOf: (Game) -> Pair<Long, List<String>>? = { null },
         serialOf: (Game) -> String? = { null },
         wantSupports: Boolean = true, wantVideos: Boolean = false, onVideo: (Game, File) -> Unit = { _, _ -> },
+        wantInfos: Boolean = false, onInfo: (Game, GameInfo) -> Unit = { _, _ -> },
     ): Report {
         dir.mkdirs()
         val missing = readSet(missFile)
         val missingVideo = readSet(missVideoFile)
         val ids = readIds()
+        val infos = readInfos()
+        val missingInfo = readSet(missInfoFile)
         // Arcade : le bandeau de la borne sert désormais de support. Les jeux d'arcade notés « sans support » avant cela sont redemandés une fois.
         val marqueeMark = File(dir, "arcade_bandeau.txt")
         if (wantSupports && !marqueeMark.exists() && games.any { it.system == "arcade" }) {
@@ -395,8 +462,9 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         }
         fun needSupport(g: Game) = wantSupports && !have(g) && key(g) !in missing && key(g) !in present
         fun needVideo(g: Game) = wantVideos && key(g) !in missingVideo && "v_${key(g)}" !in present
-        val todo = games.filter { ScreenScraper.systemIds.containsKey(it.system) && (needSupport(it) || needVideo(it)) }
-        var ok = 0; var nf = 0; var stop: String? = null; var n = 0; var videos = 0; var videosMissing = 0
+        fun needInfo(g: Game) = wantInfos && key(g) !in infos && key(g) !in missingInfo
+        val todo = games.filter { ScreenScraper.systemIds.containsKey(it.system) && (needSupport(it) || needVideo(it) || needInfo(it)) }
+        var ok = 0; var nf = 0; var stop: String? = null; var n = 0; var videos = 0; var videosMissing = 0; var newInfos = 0
         val trace = mutableListOf<String>()
         val missBySystem = sortedMapOf<String, Int>()
         try {
@@ -405,20 +473,26 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             val sys = ScreenScraper.systemIds.getValue(g.system)
             val wantS = needSupport(g)
             val wantV = needVideo(g)
+            val wantI = needInfo(g)
             val types = ScreenScraper.supportTypes(g.system)
             val steps = mutableListOf<String>()
             val h = hashOf(g)
             val hash = h?.second?.firstOrNull { it.length == 32 || it.length == 8 }
             val alt = altName(g)?.takeIf { it.isNotBlank() && !it.equals(g.baseName, ignoreCase = true) }
             // Ce qu'on cherche en priorité : le support quand on le veut, sinon la vidéo.
-            val useful: (JsonArray) -> Boolean = { m -> if (wantS) ScreenScraper.pickMedia(m, g.fileName, types) != null else ScreenScraper.pickMedia(m, g.fileName, ScreenScraper.videoTypes) != null }
+            // Seule la fiche manque : le premier jeu reconnu suffit.
+            val useful: (JsonArray) -> Boolean = { m ->
+                if (wantS) ScreenScraper.pickMedia(m, g.fileName, types) != null else if (wantV) ScreenScraper.pickMedia(m, g.fileName, ScreenScraper.videoTypes) != null else true
+            }
             val found = lookup(login, g, sys, ids[key(g)], hash, h?.first, serialOf(g)?.takeIf { it.isNotBlank() }, alt, useful, steps)
             fun noSupport() { missing.add(key(g)); nf++; missBySystem.merge(g.system, 1, Int::plus); trace += "${g.system} .${g.fileName.substringAfterLast('.')} : " + steps.joinToString(" | ") }
             when (found) {
                 is Lookup.Stop -> { stop = found.reason; break }
-                is Lookup.NotFound -> { if (wantS) noSupport(); if (wantV) { missingVideo.add(key(g)); videosMissing++ } }
+                is Lookup.NotFound -> { if (wantS) noSupport(); if (wantV) { missingVideo.add(key(g)); videosMissing++ }; if (wantI) missingInfo.add(key(g)) }
                 is Lookup.Found -> {
                     found.id?.let { ids[key(g)] = it }
+                    // La fiche est gardée dès qu'on la reçoit, même si elle n'était pas demandée cette fois-ci.
+                    if (wantInfos) found.info?.let { i -> if (key(g) !in infos) newInfos++; infos[key(g)] = i; if (!i.isEmpty) onInfo(g, i) }
                     if (wantS) {
                         val img = ScreenScraper.pickMedia(found.medias, g.fileName, types)
                         if (img == null) noSupport()
@@ -456,10 +530,11 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             runCatching { missFile.writeText(missing.joinToString("\n")) }
             runCatching { missVideoFile.writeText(missingVideo.joinToString("\n")) }
             runCatching { idFile.writeText(ids.entries.joinToString("\n") { it.key + "\t" + it.value }) }
+            if (wantInfos) { runCatching { writeInfos(infos) }; runCatching { missInfoFile.writeText(missingInfo.joinToString("\n")) } }
             runCatching { File(dir, "trace.txt").writeText(trace.joinToString("\n")) }
         }
         onProgress(n, todo.size)
-        return Report(ok, nf, stop, n, todo.size, missBySystem, videos, videosMissing)
+        return Report(ok, nf, stop, n, todo.size, missBySystem, videos, videosMissing, newInfos)
     }
 
     /** Photos de consoles déjà sur l'appareil : console → fichier. */
@@ -501,7 +576,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             val gone = readSet(missFile)
             if (gone.isNotEmpty()) { val ids = readIds(); if (ids.keys.removeAll(gone)) idFile.writeText(ids.entries.joinToString("\n") { it.key + "\t" + it.value }) }
         }
-        runCatching { missFile.delete() }; runCatching { missVideoFile.delete() }
+        runCatching { missFile.delete() }; runCatching { missVideoFile.delete() }; runCatching { missInfoFile.delete() }
     }
 
     /**
@@ -513,6 +588,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         fun k(path: String) = path.hashCode().toString(16)
         val files = dir.listFiles().orEmpty().filter { it.isFile && !isMeta(it) }
         val ids = readIds(); val missing = readSet(missFile); val missingVideo = readSet(missVideoFile)
+        val infos = readInfos(); val missingInfo = readSet(missInfoFile)
         for ((from, to) in moves) {
             val a = k(from); val b = k(to)
             if (a == b) continue
@@ -525,7 +601,11 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             ids.remove(a)?.let { if (b !in ids) ids[b] = it }
             if (missing.remove(a)) missing.add(b)
             if (missingVideo.remove(a)) missingVideo.add(b)
+            infos.remove(a)?.let { if (b !in infos) infos[b] = it }
+            if (missingInfo.remove(a)) missingInfo.add(b)
         }
+        if (infos.isNotEmpty()) runCatching { writeInfos(infos) }
+        if (missingInfo.isNotEmpty()) runCatching { missInfoFile.writeText(missingInfo.joinToString("\n")) }
         runCatching { missFile.writeText(missing.joinToString("\n")) }
         runCatching { missVideoFile.writeText(missingVideo.joinToString("\n")) }
         runCatching { idFile.writeText(ids.entries.joinToString("\n") { it.key + "\t" + it.value }) }

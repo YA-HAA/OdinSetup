@@ -24,8 +24,11 @@ L'appli ne télécharge jamais de jeux du commerce, de BIOS ni de clés.
    temps de jeu compté au retour d'un jeu, Ports (ports installés, lanceurs PC), couvercle GameCube en quatre vues avec appui sur le bouton.
    Testé en ligne : scénario complet, 0 échec. Reste à regarder : le couvercle en quatre vues (passage court avec un jeu GameCube),
    le temps de jeu sur un vrai appareil, L1/R1 et L2/R2 à la manette.
-2. Jeux : collections automatiques et manuelles, recherche partout (Start), fiche du jeu (résumé, sauvegardes, réglages du jeu, mods),
-   changer de jeu, L2/R2 pour la console voisine.
+2. **Fait** — Jeux : sous-menus Consoles / Collections / Recherche (L2/R2 ou pastilles), dix collections automatiques et collections
+   de l'utilisateur, recherche partout (Start), fiche du jeu (X ou « Fiche du jeu ») avec résumé, année, genre, joueurs et note venus de
+   ScreenScraper (réglage « Fiches des jeux »), temps de jeu, parties, état du fichier, émulateur, sauvegardes rapides RetroArch ;
+   « Jouer » depuis la fiche passe par l'insertion ; « Encore ouverts » sur l'accueil pour changer de jeu ; L2/R2 = console voisine,
+   L1/R1 = onglet. Reporté : réglages par jeu (lot 5, avec les profils), badges de mods et de traduction (lot 4), fluidité mesurée.
 3. Ports : catalogue des ports (Recompa, pack Obtainium Recomp-Decomp), assistant « fichiers du jeu », Switch natif, préparation DroidDeck.
 4. Découvrir : homebrew (Homebrew Hub), mods et packs (patchs PCSX2, NXGraphicsPatches, traductions par patch), thèmes, listes GitHub
    avec dépôts à suivre, file de téléchargements, retour en arrière après une mise à jour.

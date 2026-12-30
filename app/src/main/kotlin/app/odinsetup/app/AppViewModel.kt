@@ -100,6 +100,9 @@ data class AppUi(
     /** Vidéos d'aperçu téléchargées : chemin du jeu → fichier. */
     val videos: Map<String, String> = emptyMap(),
     val dlVideos: Boolean = false,
+    val dlInfos: Boolean = true,
+    /** Fiches des jeux gardées sur l'appareil : chemin du jeu → année, genre, joueurs, note, résumé. */
+    val gameInfos: Map<String, app.odinsetup.library.GameInfo> = emptyMap(),
     val previewMode: String = "mute",
     val musicOn: Boolean = true,
     /** Musiques d'ambiance trouvées : console (ou « menu ») → fichier. */
@@ -109,6 +112,20 @@ data class AppUi(
     /** Temps de jeu : par jeu (chemin → secondes) et par jour (date → secondes). */
     val playTotals: Map<String, Long> = emptyMap(),
     val playDays: Map<String, Long> = emptyMap(),
+    /** Nombre de parties et date de la dernière, par jeu. */
+    val playCounts: Map<String, Long> = emptyMap(),
+    val playLast: Map<String, Long> = emptyMap(),
+    /** Jeux marqués « terminé », et collections de l'utilisateur (nom → chemins). */
+    val finished: Set<String> = emptySet(),
+    val collections: Map<String, List<String>> = emptyMap(),
+    /** Fiche de jeu ouverte (chemin du jeu), ou null. */
+    val fiche: String? = null,
+    /** Jeu dont l'insertion se joue par-dessus l'écran avant son lancement (chemin), ou null. */
+    val insertPath: String? = null,
+    /** Console à ouvrir dans l'onglet Jeux (demandée depuis l'accueil), ou null. */
+    val openSystem: String? = null,
+    /** Jeux restés ouverts en arrière-plan : paquet de l'émulateur → chemin du jeu. */
+    val openGames: Map<String, String> = emptyMap(),
     /** Icônes des applis de « Ports & Natif » : chemin du jeu → fichier. */
     val portIcons: Map<String, String> = emptyMap(),
     /** Vrai quand l'appli lit elle-même les fichiers du stockage (sinon tout passe par Shizuku, plus lentement). */
@@ -286,8 +303,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, frontView = prefs.frontView, supportsDir = prefs.supportsDir, frontBg = prefs.frontBg, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
-            libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos,
-            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, playTotals = prefs.playTotals, playDays = prefs.playDays,
+            libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos,
+            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, playTotals = prefs.playTotals, playDays = prefs.playDays, playCounts = prefs.playCounts, playLast = prefs.playLast, finished = prefs.finished, collections = prefs.collections,
             directFilesWanted = prefs.directFiles,
             closeOnReturn = prefs.closeOnReturn,
         ),
@@ -1392,8 +1409,67 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val day = java.time.LocalDate.now().toString()
         val all = prefs.playDays + (day to ((prefs.playDays[day] ?: 0L) + sec))
         val days = all.filterKeys { it in all.keys.sorted().takeLast(60) }
-        prefs.playTotals = totals; prefs.playDays = days
-        _ui.update { it.copy(playTotals = totals, playDays = days) }
+        val counts = prefs.playCounts + (game.path to ((prefs.playCounts[game.path] ?: 0L) + 1L))
+        val lastMap = prefs.playLast + (game.path to System.currentTimeMillis() / 1000L)
+        prefs.playTotals = totals; prefs.playDays = days; prefs.playCounts = counts; prefs.playLast = lastMap
+        _ui.update { it.copy(playTotals = totals, playDays = days, playCounts = counts, playLast = lastMap) }
+    }
+
+    fun openFiche(game: Game) { _ui.update { it.copy(fiche = game.path) }; if (game.path !in _ui.value.gameInfos) loadGameInfos() }
+    fun closeFiche() = _ui.update { it.copy(fiche = null) }
+    /** « Jouer » depuis la fiche : la fiche se ferme, l'insertion se joue, puis le jeu démarre. */
+    fun playWithInsert(game: Game) = _ui.update { it.copy(fiche = null, insertPath = game.path) }
+    fun endInsert() = _ui.update { it.copy(insertPath = null) }
+    fun openConsole(system: String) = _ui.update { it.copy(openSystem = system) }
+    fun consoleOpened() = _ui.update { it.copy(openSystem = null) }
+    /** Ferme un jeu resté ouvert en arrière-plan. */
+    fun closeOpenGame(pkg: String) {
+        if (!app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        viewModelScope.launch { runCatching { closeApp(pkg) }; _ui.update { it.copy(openGames = it.openGames - pkg) } }
+    }
+    fun toggleFinished(game: Game) {
+        val now = prefs.finished.let { if (game.path in it) it - game.path else it + game.path }
+        prefs.finished = now
+        _ui.update { it.copy(finished = now) }
+    }
+    fun createCollection(name: String) {
+        val n = name.replace('\t', ' ').replace('\n', ' ').trim().take(40)
+        if (n.isEmpty() || n in prefs.collections) return
+        val now = prefs.collections + (n to emptyList())
+        prefs.collections = now
+        _ui.update { it.copy(collections = now) }
+    }
+    fun deleteCollection(name: String) {
+        val now = prefs.collections - name
+        prefs.collections = now
+        _ui.update { it.copy(collections = now) }
+    }
+    fun toggleInCollection(name: String, game: Game) {
+        val cur = prefs.collections[name] ?: return
+        val now = prefs.collections + (name to (if (game.path in cur) cur - game.path else cur + game.path))
+        prefs.collections = now
+        _ui.update { it.copy(collections = now) }
+    }
+    /** Nom de l'émulateur qui lancera ce jeu (le premier installé), ou null. */
+    fun emulatorFor(game: Game): String? {
+        val pkg = app.odinsetup.library.GameLauncher.commands(game) { versionOf(listOf(it)) != null }.firstOrNull()
+            ?.let { app.odinsetup.library.GameLauncher.packageOf(it) } ?: return null
+        return _ui.value.emulators.firstOrNull { pkg == it.id || pkg in it.packages }?.name ?: pkg
+    }
+    /** Revient à un jeu resté ouvert en arrière-plan, sans le relancer : son émulateur repasse devant, là où il en était. */
+    fun backToGame(pkg: String) {
+        if (!app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        val game = _ui.value.openGames[pkg]?.let { p -> _ui.value.library.firstOrNull { it.path == p } }
+        viewModelScope.launch {
+            runCatching { shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1") }
+            lastGamePkg = pkg; lastGameAt = System.currentTimeMillis()
+            if (game != null) { playing = game; playingSince = lastGameAt }
+        }
+    }
+    /** Jeux encore ouverts : on ne garde que ceux dont l'émulateur tourne toujours. */
+    private suspend fun refreshOpenGames() {
+        val alive = _ui.value.openGames.filterKeys { runCatching { shizuku.exec("pidof $it").output.trim().isNotEmpty() }.getOrDefault(false) }
+        _ui.update { it.copy(openGames = alive) }
     }
 
     fun onAppResumed() {
@@ -1404,6 +1480,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val sec = (resumedAt - playingSince) / 1000
             if (sec in 20..8 * 3600) recordPlay(g, sec)
         }
+        // Après la fermeture éventuelle de l'émulateur (réglage « fermer en revenant »), on regarde quels jeux tournent encore.
+        if (_ui.value.openGames.isNotEmpty()) viewModelScope.launch { delay(4500); runCatching { refreshOpenGames() } }
         val pkg = lastGamePkg ?: return
         if (!prefs.closeOnReturn || System.currentTimeMillis() - lastGameAt < 15_000L || _ui.value.shizuku != ShizukuShell.State.READY) return
         lastGamePkg = null
@@ -1724,6 +1802,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setDlConsoles(v: Boolean) { prefs.dlConsoles = v; _ui.update { it.copy(dlConsoles = v) } }
     fun finishWelcome() { prefs.libraryWelcomed = true; _ui.update { it.copy(libraryWelcomed = true) } }
     fun setDlVideos(v: Boolean) { prefs.dlVideos = v; _ui.update { it.copy(dlVideos = v) } }
+    fun setDlInfos(v: Boolean) { prefs.dlInfos = v; _ui.update { it.copy(dlInfos = v) } }
+    /** Relit les fiches des jeux gardées sur l'appareil (quelques lignes de texte par jeu). */
+    fun loadGameInfos() {
+        viewModelScope.launch {
+            val games = _ui.value.library
+            val map = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { supportDl.infos(games) }.getOrDefault(emptyMap()) }
+            _ui.update { it.copy(gameInfos = map) }
+        }
+    }
     fun setPreviewMode(v: String) { prefs.previewMode = v; _ui.update { it.copy(previewMode = v) } }
     fun setMusicOn(v: Boolean) {
         prefs.musicOn = v; _ui.update { it.copy(musicOn = v) }
@@ -1750,14 +1837,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val fav = prefs.favorites.map { map[it] ?: it }.toSet()
         val rec = prefs.recents.map { map[it] ?: it }
         val totals = prefs.playTotals.mapKeys { map[it.key] ?: it.key }
-        prefs.playTotals = totals
-        _ui.update { it.copy(playTotals = totals) }
+        val counts = prefs.playCounts.mapKeys { map[it.key] ?: it.key }
+        val lastMap = prefs.playLast.mapKeys { map[it.key] ?: it.key }
+        val fin = prefs.finished.map { map[it] ?: it }.toSet()
+        val cols = prefs.collections.mapValues { e -> e.value.map { map[it] ?: it } }
+        prefs.playTotals = totals; prefs.playCounts = counts; prefs.playLast = lastMap; prefs.finished = fin; prefs.collections = cols
+        _ui.update { it.copy(playTotals = totals, playCounts = counts, playLast = lastMap, finished = fin, collections = cols, gameInfos = it.gameInfos.mapKeys { e -> map[e.key] ?: e.key }) }
         prefs.favorites = fav; prefs.recents = rec
         _ui.update { it.copy(favorites = fav, recents = rec) }
     }
     private fun imagesDir() = File(getApplication<Application>().filesDir, "supports_ss")
     fun refreshImagesCache() {
-        _ui.update { it.copy(libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos) }
+        _ui.update { it.copy(libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos) }
         // Le dossier peut contenir des milliers de fichiers : la place utilisée est comptée hors du fil de l'écran.
         viewModelScope.launch {
             val ko = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { (imagesDir().listFiles()?.sumOf { it.length() } ?: 0L) / 1024 }
@@ -1847,6 +1938,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     altName = { _ui.value.covers[it.path] }, hashOf = { hashes[it.path] }, serialOf = { discSerials[it.path] },
                     wantSupports = prefs.dlSupports, wantVideos = prefs.dlVideos,
                     onVideo = { g, f -> _ui.update { s -> s.copy(videos = s.videos + (g.path to f.absolutePath)) } },
+                    wantInfos = prefs.dlInfos, onInfo = { g, i -> _ui.update { s -> s.copy(gameInfos = s.gameInfos + (g.path to i)) } },
                 )
                 // Photos des consoles (une fois par console), seulement si ScreenScraper n'a pas demandé d'arrêter.
                 val consoles = if (report.stopped == null && prefs.dlConsoles) {
@@ -1855,10 +1947,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } else null
                 _ui.update { it.copy(consolePhotos = supportDl.consolePhotos()) }
                 val msg = buildString {
-                    if (report.total == 0 && report.stopped == null && (prefs.dlSupports || prefs.dlVideos)) append("Jeux : rien de nouveau à télécharger, tout ce qui existe est déjà sur l'appareil.")
+                    if (report.total == 0 && report.stopped == null && (prefs.dlSupports || prefs.dlVideos || prefs.dlInfos)) append("Jeux : rien de nouveau à télécharger, tout ce qui existe est déjà sur l'appareil.")
                     else {
                         if (prefs.dlSupports) append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
                         if (prefs.dlVideos) append(" ${report.videos} vidéo(s) téléchargée(s), ${report.videosMissing} jeu(x) sans vidéo.")
+                        if (prefs.dlInfos && report.infos > 0) append(" ${report.infos} fiche(s) de jeu gardée(s).")
                     }
                     if (report.missBySystem.isNotEmpty()) append(" Sans support par console : " + report.missBySystem.entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
                     consoles?.let { append(" Photos de $it.") }
@@ -2013,7 +2106,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         val alive = shizuku.exec("pidof $pkg").output.trim()
                         last += "\nprocessus après 6 s : ${alive.ifBlank { "arrêté" }}\n" + emulatorLog(pkg).takeLast(7000)
                         // Le jeu tourne et l'utilisateur n'est pas revenu entre-temps : le temps de jeu commence à compter.
-                        if (alive.isNotBlank() && !coreRefused(last) && resumedAt < lastGameAt) { playing = game; playingSince = lastGameAt }
+                        if (alive.isNotBlank() && !coreRefused(last) && resumedAt < lastGameAt) {
+                            playing = game; playingSince = lastGameAt
+                            _ui.update { it.copy(openGames = it.openGames + (pkg to game.path)) }
+                        }
                     }
                     runCatching { File(getApplication<Application>().filesDir, "last_launch.log").writeText(
                         // Pas de nom de jeu dans le diagnostic : le fichier est remplacé par « jeu.ext ».

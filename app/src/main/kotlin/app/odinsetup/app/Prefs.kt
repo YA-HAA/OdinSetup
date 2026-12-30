@@ -111,6 +111,10 @@ class Prefs(context: Context) {
     var dlConsoles: Boolean
         get() = p.getBoolean("dl_consoles", true)
         set(v) { p.edit().putBoolean("dl_consoles", v).apply() }
+    /** Garder aussi la fiche de chaque jeu (année, genre, joueurs, note, résumé). */
+    var dlInfos: Boolean
+        get() = p.getBoolean("dl_infos", true)
+        set(v) { p.edit().putBoolean("dl_infos", v).apply() }
     /** Télécharger aussi les vidéos d'aperçu des jeux depuis ScreenScraper. */
     var dlVideos: Boolean
         get() = p.getBoolean("dl_videos", false)
@@ -146,6 +150,21 @@ class Prefs(context: Context) {
     var playDays: Map<String, Long>
         get() = readCounts("play_days")
         set(v) = writeCounts("play_days", v)
+    /** Nombre de parties par jeu, et date de la dernière (secondes depuis 1970). */
+    var playCounts: Map<String, Long>
+        get() = readCounts("play_counts")
+        set(v) = writeCounts("play_counts", v)
+    var playLast: Map<String, Long>
+        get() = readCounts("play_last")
+        set(v) = writeCounts("play_last", v)
+    /** Jeux marqués « terminé » (chemins). */
+    var finished: Set<String>
+        get() = p.getStringSet("finished", emptySet()).orEmpty().toSet()
+        set(v) { p.edit().putStringSet("finished", v).apply() }
+    /** Collections de l'utilisateur : une par ligne, le nom puis les chemins des jeux, séparés par des tabulations. */
+    var collections: Map<String, List<String>>
+        get() = p.getString("collections", "").orEmpty().lineSequence().filter { it.isNotBlank() }.associate { l -> l.split('\t').let { it[0] to it.drop(1) } }
+        set(v) { p.edit().putString("collections", v.entries.joinToString("\n") { (listOf(it.key) + it.value).joinToString("\t") }).apply() }
     /** Derniers jeux lancés, du plus récent au plus ancien (chemins, un par ligne). */
     var recents: List<String>
         get() = p.getString("recents", "").orEmpty().split('\n').filter { it.isNotEmpty() }

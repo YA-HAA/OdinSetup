@@ -50,7 +50,7 @@ internal val mainTabs = listOf("Accueil", "Jeux", "Ports", "Découvrir", "Atelie
 /** Sous-menus de chaque onglet (vide : un seul écran). */
 internal val subTabs = listOf(
     emptyList(),
-    emptyList(),
+    listOf("Consoles", "Collections", "Recherche"),
     emptyList(),
     listOf("Émulateurs", "Mes applis"),
     listOf("Installation", "Optimisation", "Réglages"),

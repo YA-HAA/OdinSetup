@@ -9,6 +9,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.foundation.focusable
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
@@ -62,6 +65,7 @@ class MainActivity : ComponentActivity() {
 }
 
 /** Cinq onglets (Accueil, Jeux, Ports, Découvrir, Atelier) ; les écrans d'avant sont rangés dans leurs sous-menus. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 private fun Root() {
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -71,28 +75,43 @@ private fun Root() {
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if (Prefs(context).startOnLibrary) 0 else 4) }
     var subs by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(IntArray(mainTabs.size)) }
     val sub = subs[tab]
-    val pickSub: (Int) -> Unit = { i -> subs = subs.copyOf().also { it[tab] = i } }
+    val goto: (Int, Int) -> Unit = { t, s -> subs = subs.copyOf().also { it[t] = s }; tab = t }
+    val pickSub: (Int) -> Unit = { i -> goto(tab, i) }
     // Captures de l'auto-test : la bibliothèque passe à l'écran, puis on revient où l'on était.
     val demoOn = ui.demo != null
     var tabBeforeDemo by remember { mutableIntStateOf(-1) }
     androidx.compose.runtime.LaunchedEffect(demoOn) {
-        if (demoOn) { tabBeforeDemo = tab; tab = 1 } else if (tabBeforeDemo >= 0) { tab = tabBeforeDemo; tabBeforeDemo = -1 }
+        if (demoOn) { tabBeforeDemo = tab; goto(1, 0) } else if (tabBeforeDemo >= 0) { tab = tabBeforeDemo; tabBeforeDemo = -1 }
     }
     // L'accueil et les ports ont besoin de la bibliothèque dès l'ouverture, sans attendre un passage par l'onglet Jeux.
     androidx.compose.runtime.LaunchedEffect(Unit) { if (Prefs(context).startOnLibrary && !ui.libraryScanned) vm.scanLibrary() }
     // Mode console de la bibliothèque : tout l'écran est pour lui (le bouton « Liste » ramène les onglets).
-    val immersive = tab == 1 && ui.immersive
+    val immersive = tab == 1 && sub == 0 && ui.immersive
+    // La racine garde le focus quand l'écran affiché n'en demande pas : sans lui, la manette ne ferait rien sur l'accueil.
+    val rootFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val playFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    androidx.compose.runtime.LaunchedEffect(tab, sub) { runCatching { rootFocus.requestFocus() } }
+    // Fiche de jeu : on retient où était le focus avant de l'ouvrir, pour le rendre à la fermeture (la console reprend la manette).
+    var ficheWasOpen by remember { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(ui.fiche != null) {
+        if (ui.fiche != null) { runCatching { rootFocus.saveFocusedChild() }; ficheWasOpen = true }
+        else if (ficheWasOpen) { ficheWasOpen = false; if (runCatching { rootFocus.restoreFocusedChild() }.getOrDefault(false) != true) runCatching { rootFocus.requestFocus() } }
+    }
+    val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     BackHandler(enabled = tab != 0) { tab = 0 }
     Column(
-        Modifier.fillMaxSize().background(Skin.bg).onKeyEvent { e ->
-            // L1 / R1 : onglet précédent / suivant ; L2 / R2 : sous-menu. Dans une console de la bibliothèque, ces boutons servent à la console.
-            if (e.type != KeyEventType.KeyUp || immersive) return@onKeyEvent false
+        // Pendant une insertion jouée par-dessus l'écran, la manette ne touche à rien dessous.
+        Modifier.fillMaxSize().background(Skin.bg).focusRequester(rootFocus).focusable().onPreviewKeyEvent { ui.insertPath != null }.onKeyEvent { e ->
+            // L1 / R1 : onglet précédent / suivant ; L2 / R2 : sous-menu (dans une console, la bibliothèque les prend pour la console voisine) ;
+            // Start : recherche. Rien de tout cela pendant l'auto-test, qui écoute lui-même la manette.
+            if (e.type != KeyEventType.KeyUp || ui.selfTest.stage != 0 || ui.fiche != null) return@onKeyEvent false
             val n = subTabs[tab].size
             when (e.key) {
                 Key.ButtonL1 -> { tab = (tab + mainTabs.size - 1) % mainTabs.size; true }
                 Key.ButtonR1 -> { tab = (tab + 1) % mainTabs.size; true }
                 Key.ButtonL2 -> if (n > 1) { pickSub((sub + n - 1) % n); true } else false
                 Key.ButtonR2 -> if (n > 1) { pickSub((sub + 1) % n); true } else false
+                Key.ButtonStart -> { goto(1, 2); true }
                 else -> false
             }
         },
@@ -102,14 +121,23 @@ private fun Root() {
             if (subTabs[tab].size > 1) SubBar(subTabs[tab], sub, pickSub)
         }
         androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
-            when (tab) {
-                0 -> AccueilScreen(vm, ui, onOpenGames = { tab = 1 }, onOpenAtelier = { tab = 4 })
-                1 -> LibraryScreen()
-                2 -> PortsScreen(vm, ui, onDiscover = { tab = 3 })
-                3 -> if (sub == 0) CatalogScreen() else AppsScreen()
-                else -> when (sub) { 0 -> HomeScreen(onOpenTools = { tab = 0 }); 1 -> BoosterScreen(); else -> SettingsScreen() }
+            // Chaque écran garde son état quand on change d'onglet : on retrouve la console où l'on était.
+            holder.SaveableStateProvider("$tab-$sub") {
+                when (tab) {
+                    0 -> AccueilScreen(vm, ui, onOpenGames = { goto(1, 0) }, onOpenAtelier = { tab = 4 })
+                    1 -> when (sub) { 0 -> LibraryScreen(vm, goto); 1 -> CollectionsScreen(vm, ui); else -> SearchScreen(vm, ui, goto) }
+                    2 -> PortsScreen(vm, ui, onDiscover = { tab = 3 })
+                    3 -> if (sub == 0) CatalogScreen() else AppsScreen()
+                    else -> when (sub) { 0 -> HomeScreen(onOpenTools = { tab = 0 }); 1 -> BoosterScreen(); else -> SettingsScreen() }
+                }
             }
         }
+    }
+    ui.fiche?.let { path -> ui.library.firstOrNull { it.path == path }?.let { GameFiche(vm, ui, it, playFocus) } }
+    ui.insertPath?.let { path ->
+        val g = ui.library.firstOrNull { it.path == path }
+        if (g != null) androidx.compose.runtime.key(path) { PlayWithInsert(g, ui, vm) { vm.endInsert() } }
+        else androidx.compose.runtime.LaunchedEffect(path) { vm.endInsert() }
     }
 }
 

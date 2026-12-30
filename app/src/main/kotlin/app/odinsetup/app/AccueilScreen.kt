@@ -66,13 +66,33 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
                 WeekCard(ui, byPath, Modifier.fillMaxWidth())
             }
         }
+        // Changer de jeu : ceux dont l'émulateur tourne encore en arrière-plan ; on y revient sans rien relancer.
+        val open = ui.openGames.mapNotNull { (pkg, path) -> byPath[path]?.let { pkg to it } }
+        if (open.isNotEmpty()) {
+            SectionTitle("Encore ouverts")
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(open, key = { it.first }) { (pkg, g) ->
+                    Row(
+                        Modifier.clip(RoundedCornerShape(12.dp)).background(Skin.surface).padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(Modifier.width(170.dp)) {
+                            Text(g.title, color = Skin.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(g.systemLabel, color = Skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        SkinButton("Revenir au jeu", primary = true) { vm.backToGame(pkg) }
+                        SkinButton("Fermer") { vm.closeOpenGame(pkg) }
+                    }
+                }
+            }
+        }
         if (recents.size > 1) {
             SectionTitle("Joués récemment")
             LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 items(recents.drop(1).take(12), key = { it.path }) { g ->
                     val shape = RoundedCornerShape(12.dp)
                     Column(
-                        Modifier.width(124.dp).focusRing(shape).clip(shape).clickable(role = Role.Button) { vm.launchGame(g) }.padding(6.dp),
+                        Modifier.width(124.dp).focusRing(shape).clip(shape).clickable(role = Role.Button) { vm.openFiche(g) }.padding(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Box(Modifier.fillMaxWidth().height(124.dp), contentAlignment = Alignment.BottomCenter) { GameCase(g.system, g.title, cover(g), 118.dp, maxWidth = 112.dp) }
@@ -89,7 +109,7 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
                 items(consoles, key = { it.key }) { (sys, n) ->
                     val shape = RoundedCornerShape(12.dp)
                     Row(
-                        Modifier.focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button, onClick = onOpenGames).padding(horizontal = 14.dp, vertical = 12.dp),
+                        Modifier.focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button) { vm.openConsole(sys); onOpenGames() }.padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         Text(RomSystems.label(sys), color = Skin.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)

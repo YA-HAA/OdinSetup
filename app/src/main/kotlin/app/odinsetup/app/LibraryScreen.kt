@@ -53,7 +53,7 @@ import coil.compose.AsyncImage
 
 /** Onglet « Ma Bibliothèque » : les jeux du dossier de jeux, par console, avec jaquette ; un appui lance le jeu. */
 @Composable
-fun LibraryScreen(vm: AppViewModel = viewModel()) {
+fun LibraryScreen(vm: AppViewModel = viewModel(), onGoto: (Int, Int) -> Unit = { _, _ -> }) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     var frontEnd by remember { mutableStateOf(Prefs(ctx).frontEnd) }
     // Captures de l'auto-test : le mode console s'affiche le temps des captures, sans changer le réglage.
@@ -61,7 +61,7 @@ fun LibraryScreen(vm: AppViewModel = viewModel()) {
     androidx.compose.runtime.LaunchedEffect(frontEnd, demo) { vm.setImmersive(frontEnd || demo) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.setImmersive(false) } }
     if (frontEnd || demo) {
-        FrontEndScreen(onList = { Prefs(ctx).frontEnd = false; frontEnd = false }, vm = vm)
+        FrontEndScreen(onList = { Prefs(ctx).frontEnd = false; frontEnd = false }, vm = vm, onGoto = onGoto)
         return
     }
     LibraryList(vm, onFrontEnd = { Prefs(ctx).frontEnd = true; frontEnd = true })
@@ -79,6 +79,8 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     val found = remember(ui.library, query) { ui.library.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) } }
     val counts = remember(found) { found.groupingBy { it.system }.eachCount() }
     if (system != null && system !in counts) system = null
+    // Console demandée depuis l'accueil (« Tes consoles »).
+    LaunchedEffect(ui.openSystem, counts) { ui.openSystem?.let { s -> if (s in counts) { system = s; vm.consoleOpened() } } }
     val shown = remember(found, system) { found.filter { system == null || it.system == system } }
     Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, placeholder = { Text("🔍 Chercher un jeu") })
