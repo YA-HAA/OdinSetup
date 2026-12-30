@@ -147,6 +147,17 @@ try:
     d.polygon([(40, 150), (420, 40), (660, 150), (660, 330), (300, 430), (40, 320)], fill=(34, 34, 38, 255))
     d.ellipse([230, 60, 560, 250], fill=(52, 52, 58, 255)); d.rectangle([290, 118, 500, 136], fill=(8, 8, 10, 255))
     md.save("/tmp/console_megadrive.png")
+    # Vues détourées factices (face, dos, tranche d'une portable ; fermée et ouverte d'une console à couvercle), là où l'utilisateur pose les siennes.
+    def view(name, size, draw):
+        im = Image.new("RGBA", size, (0, 0, 0, 0)); draw(ImageDraw.Draw(im)); im.save(f"/tmp/{name}.png"); push(f"/tmp/{name}.png", f"/sdcard/OdinSetup/Assets/Consoles/{name}.png")
+    sh("mkdir -p /sdcard/OdinSetup/Assets/Consoles")
+    def gb_face(d): d.rounded_rectangle([0, 0, 609, 999], 40, fill=(205, 203, 195, 255)); d.rectangle([139, 137, 473, 425], fill=(110, 120, 60, 255)); d.ellipse([400, 600, 480, 680], fill=(160, 40, 90, 255))
+    def gb_dos(d): d.rounded_rectangle([0, 0, 609, 999], 40, fill=(190, 188, 180, 255)); d.rectangle([110, 0, 500, 232], fill=(150, 148, 142, 255)); d.rectangle([120, 160, 490, 225], fill=(40, 40, 44, 255)); d.rectangle([80, 540, 530, 950], fill=(170, 168, 160, 255))
+    def gb_tr(d): d.rounded_rectangle([0, 0, 204, 999], 30, fill=(180, 178, 170, 255)); d.rectangle([110, 180, 150, 300], fill=(30, 30, 32, 255))
+    def gc_f(d): d.polygon([(0, 300), (450, 60), (900, 250), (900, 800), (450, 999), (0, 820)], fill=(92, 74, 170, 255)); d.ellipse([261, 281, 621, 471], fill=(20, 20, 24, 255))
+    def gc_o(d): gc_f(d); d.ellipse([230, 262, 652, 490], fill=(8, 8, 10, 255)); d.ellipse([421, 361, 461, 391], fill=(170, 170, 180, 255)); d.pieslice([200, 20, 700, 420], 180, 360, fill=(120, 100, 200, 255))
+    view("gb_face", (610, 1000), gb_face); view("gb_dos", (610, 1000), gb_dos); view("gb_tranche", (205, 1000), gb_tr)
+    view("gc_fermee", (901, 1000), gc_f); view("gc_ouverte", (901, 1000), gc_o)
     for n in ("gc", "gba", "megadrive"):
         push(f"/tmp/console_{n}.png", f"/data/local/tmp/console_{n}.png"); sh(f"chmod 644 /data/local/tmp/console_{n}.png")
         sh(f"run-as {PKG} sh -c 'mkdir -p files/supports_ss; cp /data/local/tmp/console_{n}.png files/supports_ss/console_{n}.png'")
@@ -374,7 +385,7 @@ step("Réglages : tout le contenu, mots de passe masqués, téléchargement sans
 allt = []
 m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1080, 2340)
 info(f"écran : {W} × {H}")
-for i in range(34):
+for i in range(60):
     ns = scr(); new = [n["text"] for n in ns if n["text"] not in allt]; allt += new
     f = has(ns, "Mot de passe développeur")
     if f and "secret" not in globals():

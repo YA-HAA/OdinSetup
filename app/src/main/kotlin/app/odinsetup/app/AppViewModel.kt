@@ -1991,7 +1991,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ("${game.system} · ${cmds.joinToString("\n")}\n→ ${last.take(7000)}")
                             .replace(game.baseName, "jeu").replace(java.net.URLEncoder.encode(game.baseName, "UTF-8").replace("+", "%20"), "jeu"),
                     ) }
-                    if (ok) null else "Lancement de « ${game.title} » refusé par l'émulateur : ${last.lines().firstOrNull { it.contains("Error") }.orEmpty().take(120)}"
+                    val core = Regex("cores/([A-Za-z0-9_]+_libretro_android\\.so)").find(used)?.groupValues?.get(1)
+                    if (ok && coreRefused(last)) "RetroArch n'a pas le cœur de ${game.systemLabel} (${core ?: "cœur"}). Dans RetroArch : Charger un cœur → Installer ou restaurer un cœur → dossier RetroArch/cores → touche ce fichier. À faire une fois par cœur : Android réserve ce dossier à RetroArch."
+                    else if (ok) null else "Lancement de « ${game.title} » refusé par l'émulateur : ${last.lines().firstOrNull { it.contains("Error") }.orEmpty().take(120)}"
                 }
             }
             _ui.update { it.copy(libraryMsg = msg) }
@@ -2207,6 +2209,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Ce que l'émulateur a dit en démarrant : d'abord ses propres messages (RetroArch écrit sous son nom), puis les plantages et fermetures
      * qui le concernent. Les messages du système qui citent seulement son nom (Xiaomi en écrit des dizaines) noyaient tout : ils sont écartés.
      */
+    /** RetroArch a refusé de démarrer faute de cœur dans son dossier interne. */
+    private fun coreRefused(log: String): Boolean = log.contains("is not a file, core name or directory") || log.contains("path is not set. Cannot continue")
+
     private suspend fun emulatorLog(pkg: String): String {
         val own = shizuku.exec("logcat -d -t 9000 -s RetroArch:V 2>/dev/null | grep -v -e '^-----' | tail -n 45").output.trim()
         val pid = shizuku.exec("pidof $pkg").output.trim().substringBefore(' ')
@@ -2368,6 +2373,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 if (t >= 2 && !alive) break
                             }
                             shown = alive && focus.contains(pkg)
+                            // RetroArch reste ouvert sur son menu quand il lui manque le cœur : l'écran est bien le sien, mais le jeu n'a pas démarré.
+                            val noCore = pkg.contains("retroarch") && coreRefused(shizuku.exec("logcat -d -t 4000 -s RetroArch:V 2>/dev/null | grep -E 'Cannot continue|is not a file, core name' | tail -n 3").output)
+                            if (noCore) shown = false
                             if (!shown && attempt == 2) {
                                 val g = firstBySystem[sys]
                                 var ev = emulatorLog(pkg).takeLast(3500)
@@ -2376,7 +2384,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             }
                             if (!shown) {
                                 val top = Regex("u0 ([A-Za-z0-9_.]+)/").find(focus)?.groupValues?.get(1)
-                                why = if (!alive) "s'est fermé tout seul (jeu ou cœur refusé)" else "ouvert mais pas à l'écran (au premier plan : ${top ?: "inconnu"})"
+                                why = if (noCore) "cœur pas installé dans RetroArch (Charger un cœur → Installer ou restaurer un cœur)" else if (!alive) "s'est fermé tout seul (jeu ou cœur refusé)" else "ouvert mais pas à l'écran (au premier plan : ${top ?: "inconnu"})"
                             }
                             // Retour par l'intention « icône de l'appli » (elle ramène l'écran existant) : l'émulateur quitte l'écran, enregistre
                             // ses fichiers, puis il est fermé pour de bon. Rien ne reste ouvert en arrière-plan.
@@ -2522,10 +2530,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         // Insertion au ralenti ×3 sur chaque console dont la vraie photo s'anime : cinq images réparties sur toute l'animation,
                         // pour contrôler que le couvercle, la fente et l'écran tombent au bon endroit.
                         val photos = _ui.value.consolePhotos.keys
+                        val views = scanConsoleViews()
                         for (sys in _ui.value.library.map { it.system }.distinct().sorted()) {
-                            val zone = photoZone(sys)?.takeIf { sys in photos } ?: continue
+                            val mode = viewMode(sys, views[sys])
+                            val zone = photoZone(sys)?.takeIf { sys in photos }
+                            if (mode == null && zone == null) continue
                             val name = RomSystems.label(sys)
-                            val total = 3L * ((if (zone.kind == ZoneKind.FLIP) 4600 else if (zone.kind == ZoneKind.LID) 3900 else 2900) + (if (zone.screen != null) 900 else 0))
+                            val total = 3L * when {
+                                mode == "portable" -> 5500
+                                mode == "couvercle" -> 3900
+                                else -> (if (zone!!.kind == ZoneKind.FLIP) 4600 else if (zone.kind == ZoneKind.LID) 3900 else 2900) + (if (zone.screen != null) 900 else 0)
+                            }
                             show(sys, "carousel"); delay(1800)
                             show(sys, "carousel", insert = true)
                             val t0 = android.os.SystemClock.elapsedRealtime()

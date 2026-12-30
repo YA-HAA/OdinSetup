@@ -234,7 +234,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
         if (welcoming) WelcomeOverlay(ui, vm, bySystem, welcomeStep) { welcomeStep = it }
         ui.demo?.takeIf { it.board >= 0 }?.let { ConsoleBoard(ui.consolePhotos, it.board) }
         inserting?.let { g ->
-            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system], slow = if (demoInsert) 3 else 1) {
+            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system], slow = if (demoInsert) 3 else 1, views = remember(g.system) { scanConsoleViews()[g.system] }) {
                 if (demoInsert) { demoInsert = false; inserting = null } else { hush = true; vm.launchGame(g); inserting = null }
             }
         }
@@ -787,7 +787,7 @@ private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
  * Le gros plan rentre ensuite dans la console, qui s'allume, puis l'écran passe au noir et le jeu se lance.
  */
 @Composable
-private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, consolePhoto: String?, slow: Int = 1, onDone: () -> Unit) {
+private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, consolePhoto: String?, slow: Int = 1, views: Map<String, String>? = null, onDone: () -> Unit) {
     val p = remember { Animatable(0f) }
     val isDisc = media == "disc"
     val topLoad = isDisc && game.system in setOf("gc", "psx", "saturn", "dreamcast", "pcengine")
@@ -795,9 +795,11 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
     // Photo de la console et emplacement connu du couvercle ou de la fente : c'est la vraie console qui s'ouvre. Sinon, gros plan dessiné.
     val frame = remember(consolePhoto) { consolePhoto?.let { photoFrame(it) } }
     val zone = photoZone(game.system)?.takeIf { z -> if (z.kind == ZoneKind.LID) isDisc else media == "cart" }
-    val real = consolePhoto != null && frame != null && zone != null
-    val flips = real && zone?.kind == ZoneKind.FLIP
-    val screened = real && zone?.screen != null
+    // Vues détourées fournies pour cette console (face, dos, tranche ou fermée, ouverte) : elles passent avant la photo unique.
+    val mode = viewMode(game.system, views)?.takeIf { if (it == "couvercle") isDisc else media == "cart" }
+    val real = mode == null && consolePhoto != null && frame != null && zone != null
+    val flips = mode == "portable" || (real && zone?.kind == ZoneKind.FLIP)
+    val screened = mode == "portable" || (real && zone?.screen != null)
     val length = (if (flips) 4600 else if (isDisc) 3900 else 2900) + (if (screened) 900 else 0)
     LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(length * slow, easing = LinearEasing)) }; onDone() }
     fun seg(a: Float, b: Float): Float = ((p.value - a) / (b - a)).coerceIn(0f, 1f)
@@ -833,15 +835,18 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
             // Lueur autour de la console quand elle démarre.
             Box(Modifier.align(Alignment.BottomCenter).size(380.dp).offset(y = 50.dp).graphicsLayer { alpha = lit * 0.6f }.background(Brush.radialGradient(listOf(color, Color.Transparent))))
             val shake = if (p.value in 0.56f..0.66f) kotlin.math.sin(click * Math.PI * 3).toFloat() * 3f else 0f
+            val stage = Modifier.align(Alignment.Center).offset(y = 20.dp).size(336.dp, 470.dp).graphicsLayer { translationY = shake * density }
+            if (mode == "portable") HandheldInsert(views!!, handheldSpec(game.system)!!, open, drop, click, close, boot, fade, game.title, url, stage, support)
+            if (mode == "couvercle") LidInsert(views!!, lidSpec(game.system)!!, open, drop, click, close, fade, stage, support)
             if (real) PhotoInsert(
                 consolePhoto!!, frame!!, zone!!, open, drop, click, close, boot, fade, game.title, url,
                 Modifier.align(Alignment.Center).offset(y = 30.dp).size(336.dp, 380.dp).graphicsLayer { translationY = shake * density; val sc = 1f + 0.03f * lit; scaleX = sc; scaleY = sc },
                 support,
             )
             val consoleBox = Modifier.align(Alignment.BottomCenter).padding(bottom = 34.dp).width(300.dp).height(232.dp).graphicsLayer { translationY = shake * density; val sc = 1f + 0.03f * lit; scaleX = sc; scaleY = sc }
-            if (!real) { if (consolePhoto != null) AsyncImage(java.io.File(consolePhoto), null, consoleBox, contentScale = ContentScale.Fit) else ConsoleArt(game.system, consoleBox) }
+            if (!real && mode == null) { if (consolePhoto != null) AsyncImage(java.io.File(consolePhoto), null, consoleBox, contentScale = ContentScale.Fit) else ConsoleArt(game.system, consoleBox) }
             // Gros plan rond sur le mécanisme.
-            if (!real) Box(
+            if (!real && mode == null) Box(
                 Modifier.align(Alignment.TopCenter).padding(top = 18.dp).size(290.dp)
                     .graphicsLayer { val sc = pop * (1f - 0.75f * merge); scaleX = sc; scaleY = sc; translationY = merge * 300f * density; alpha = 1f - merge }
                     .clip(CircleShape).background(Brush.radialGradient(listOf(Color(0xFF303644), Color(0xFF0D0F13)))).border(2.dp, color.copy(alpha = 0.85f), CircleShape),
