@@ -165,7 +165,13 @@ object GameLauncher {
                 }
             }
         }
-        return cmds.filter { isInstalled(it.first) }.map { it.second }
+        // Émulateurs qui reçoivent le jeu par lien « -d » (Eden, Flycast, PPSSPP, Azahar) : on essaie d'abord en leur accordant la lecture de ce
+        // lien, pour que le jeu démarre même si son dossier n'a jamais été choisi dans l'émulateur (sinon : « Permission denied », écran vide).
+        // Si Android refuse cet accord, la commande échoue et la suivante, sans accord, est essayée comme avant.
+        val withGrant = cmds.flatMap { (pkg, c) ->
+            if (c.endsWith(" -d $saf")) listOf(pkg to c.removeSuffix(" -d $saf") + " --grant-read-uri-permission -d $saf", pkg to c) else listOf(pkg to c)
+        }
+        return withGrant.filter { isInstalled(it.first) }.map { it.second }
     }
 
     /** Paquet visé par une commande de lancement (« am start -n paquet/activité »). */
