@@ -379,6 +379,16 @@ g = [l.strip() for l in sh("dumpsys activity permissions").splitlines() if "Roms
 info(f"accords enregistrés : {g[:6]}")
 nocrash("lien de jeu reçu par l'appli")
 
+step("Fermeture d'une appli en arrière-plan, comme en la balayant des applis récentes")
+sh("am start -n com.android.settings/.Settings"); time.sleep(3); front(); time.sleep(1.5)
+before = sh("am stack list")
+info("avant : " + str(re.findall(r"taskId=\\d+: com.android.settings/[^ ]*", before)))
+sh("for t in $(am stack list 2>/dev/null | grep -E 'taskId=[0-9]+: com.android.settings/' | sed -E 's/.*taskId=([0-9]+).*/\\1/'); do am stack remove $t; done; am force-stop com.android.settings")
+time.sleep(1.5); after = sh("am stack list")
+if re.search(r"taskId=\\d+: com.android.settings/", before) and not re.search(r"taskId=\\d+: com.android.settings/", after) and not sh("pidof com.android.settings").strip(): ok("l'appli est retirée des tâches et arrêtée")
+else: ko("l'appli n'a pas été retirée des tâches"); print(before[:600]); print(after[:600])
+nocrash("fermeture d'une autre appli")
+
 step("Journaux")
 print(sh(f"run-as {PKG} sh -c 'tail -25 files/frontend.log 2>/dev/null'"))
 pid = sh(f"pidof {PKG}").strip()

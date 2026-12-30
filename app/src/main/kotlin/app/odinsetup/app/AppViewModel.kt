@@ -112,6 +112,8 @@ data class AppUi(
     val directFiles: Boolean = false,
     /** Réglage « Lecture directe des fichiers » (ce que l'utilisateur veut ; [directFiles] dit si Android l'a réellement accordée). */
     val directFilesWanted: Boolean = true,
+    /** Réglage : fermer l'émulateur du jeu quitté quand on revient dans l'appli. */
+    val closeOnReturn: Boolean = false,
     val supportsMsg: String? = null,
     val ssBusy: Boolean = false,
     val libraryWelcomed: Boolean = true,
@@ -281,6 +283,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos,
             previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents,
             directFilesWanted = prefs.directFiles,
+            closeOnReturn = prefs.closeOnReturn,
         ),
     )
     val ui: StateFlow<AppUi> = _ui.asStateFlow()
@@ -883,9 +886,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     _ui.update { it.copy(firstLaunchItem = "Ouverture de $name…") }
                     shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
                     delay(7000)
-                    shizuku.exec("am force-stop $pkg")
+                    // Retour d'abord (l'émulateur enregistre ses fichiers en quittant l'écran), puis fermeture complète.
                     shizuku.exec(back)
-                    delay(800)
+                    delay(1500)
+                    closeApp(pkg)
                 }
                 for ((name, pk) in manual) {
                     val pkg = pk.firstOrNull { versionOf(listOf(it)) != null } ?: continue
@@ -905,7 +909,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         if (inside) { seen = true; away = 0 } else if (seen) away++ else if (System.currentTimeMillis() - t0 > 25_000L) away = 3
                         if (away >= 3) break
                     }
-                    shizuku.exec("am force-stop $pkg")
+                    closeApp(pkg)
                     _ui.update { it.copy(firstLaunchWait = null) }
                     delay(800)
                 }
@@ -1082,7 +1086,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     report.appendLine("$core → ${if (verdict) "chargé" else "non chargé"} (jeu : ${game.system}${if (inHistory) ", historique" else ""})")
                     if (!verdict) report.appendLine(log.lines().takeLast(8).joinToString("\n") { "    " + it.take(170) })
                 }
-                shizuku.exec("am force-stop $ra; rm -f /data/local/tmp/odinsetup-core-mark")
+                closeApp(ra); shizuku.exec("rm -f /data/local/tmp/odinsetup-core-mark")
                 // Seuls les cœurs testés comptent : un cœur supprimé du dossier sort de la liste.
                 // Un cœur vérifié une fois reste vérifié (il est installé dans RetroArch) : RetroArch se bloque au hasard sur Xiaomi,
                 // un échec isolé ne doit pas effacer un succès précédent. « Marquer à refaire » remet tout à zéro.
@@ -1349,6 +1353,37 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { shizuku.exec("appops set --uid $pkg MANAGE_EXTERNAL_STORAGE allow 2>/dev/null; appops set $pkg MANAGE_EXTERNAL_STORAGE allow 2>/dev/null") }
         }
         _ui.update { it.copy(directFiles = wanted && granted(), directFilesWanted = wanted) }
+    }
+
+    /**
+     * Ferme une appli dont on n'a plus besoin, comme si on la balayait des applis récentes : sa carte est retirée, puis elle est arrêtée.
+     * À appeler quand elle n'est plus à l'écran depuis un instant (elle a eu le temps d'enregistrer ses réglages).
+     */
+    private suspend fun closeApp(pkg: String) {
+        if (!app.odinsetup.booster.Cmd.validPackage(pkg) || pkg == getApplication<Application>().packageName) return
+        shizuku.exec(
+            "for t in $(am stack list 2>/dev/null | grep -E 'taskId=[0-9]+: $pkg/' | sed -E 's/.*taskId=([0-9]+).*/\\1/'); do am stack remove \$t >/dev/null 2>&1; done; am force-stop $pkg",
+        )
+    }
+
+    /** Émulateur du dernier jeu lancé depuis la bibliothèque, et quand. */
+    private var lastGamePkg: String? = null
+    private var lastGameAt = 0L
+
+    /** Réglage « Fermer l'émulateur au retour dans la bibliothèque ». */
+    fun setCloseOnReturn(v: Boolean) { prefs.closeOnReturn = v; _ui.update { it.copy(closeOnReturn = v) } }
+
+    /** L'appli revient à l'écran : si le réglage le demande, l'émulateur du jeu qu'on vient de quitter est fermé (il n'occupe plus la mémoire). */
+    fun onAppResumed() {
+        val pkg = lastGamePkg ?: return
+        if (!prefs.closeOnReturn || System.currentTimeMillis() - lastGameAt < 15_000L || _ui.value.shizuku != ShizukuShell.State.READY) return
+        lastGamePkg = null
+        viewModelScope.launch {
+            delay(2500)
+            // Reparti dans le jeu entre-temps : on ne touche à rien.
+            if (shizuku.exec("dumpsys activity activities 2>/dev/null | grep -E 'topResumedActivity|mResumedActivity' | head -n 2").output.contains(pkg)) { lastGamePkg = pkg; return@launch }
+            closeApp(pkg)
+        }
     }
 
     /** Réglage « Lecture directe des fichiers ». Coupé, l'appli n'utilise plus cet accès ; l'autorisation Android elle-même se retire dans les paramètres du système. */
@@ -1938,6 +1973,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     // Ce que l'émulateur a dit en démarrant (erreurs seulement) : sert au diagnostic quand l'écran reste noir.
                     val pkg = app.odinsetup.library.GameLauncher.packageOf(used)
                     if (ok && pkg != null && app.odinsetup.booster.Cmd.validPackage(pkg)) {
+                        lastGamePkg = pkg; lastGameAt = System.currentTimeMillis()
                         delay(6000)
                         val alive = shizuku.exec("pidof $pkg").output.trim()
                         last += "\nprocessus après 6 s : ${alive.ifBlank { "arrêté" }}\n" + emulatorLog(pkg).takeLast(7000)
@@ -2310,13 +2346,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                                 val top = Regex("u0 ([A-Za-z0-9_.]+)/").find(focus)?.groupValues?.get(1)
                                 why = if (!alive) "s'est fermé tout seul (jeu ou cœur refusé)" else "ouvert mais pas à l'écran (au premier plan : ${top ?: "inconnu"})"
                             }
-                            shizuku.exec("am force-stop $pkg")
+                            // Retour par l'intention « icône de l'appli » (elle ramène l'écran existant) : l'émulateur quitte l'écran, enregistre
+                            // ses fichiers, puis il est fermé pour de bon. Rien ne reste ouvert en arrière-plan.
+                            shizuku.exec("monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1")
+                            delay(1500)
+                            closeApp(pkg)
                             if (shown) break
-                            delay(1200)
+                            delay(800)
                         }
-                        // Retour par l'intention « icône de l'appli » : elle ramène l'écran existant.
-                        shizuku.exec("monkey -p ${ctx.packageName} -c android.intent.category.LAUNCHER 1")
-                        delay(1500)
                         if (shown) good += RomSystems.label(sys) else bad += "${RomSystems.label(sys)} : $why"
                     }
                     } finally { _ui.update { it.copy(selfTest = it.selfTest.copy(launching = false)) } }
