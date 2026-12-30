@@ -220,6 +220,7 @@ data class AppUi(
     val diagItem: String? = null,
     val diagReport: String? = null,
     val selfTest: SelfTestUi = SelfTestUi(),
+    val demo: Demo? = null,
     val selfUpdateRunning: Boolean = false,
     val selfUpdateProgress: Float? = null,
     val selfUpdateMsg: String? = null,
@@ -2214,6 +2215,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // --- Auto-test ------------------------------------------------------------------------------
     /** Détail des lancements ratés du dernier auto-test (messages de l'émulateur, sans nom de jeu). */
     private var selfLaunchDetails = ""
+    /** Captures du dernier auto-test : légende et image JPEG en base64. */
+    private var selfCaptures: List<Pair<String, String>> = emptyList()
+
+    /** Réduit une capture pour qu'elle tienne dans un message GitHub (moins de 58 000 caractères en base64). */
+    private fun encodeCapture(f: File): String? = runCatching {
+        val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeFile(f.path, o)
+        val big = maxOf(o.outWidth, o.outHeight)
+        if (big <= 0) return null
+        val src = android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = if (big >= 2400) 2 else 1 }) ?: return null
+        var side = 800
+        var q = 55
+        while (true) {
+            val sc = side.toFloat() / maxOf(src.width, src.height)
+            val bmp = if (sc < 1f) android.graphics.Bitmap.createScaledBitmap(src, (src.width * sc).toInt().coerceAtLeast(1), (src.height * sc).toInt().coerceAtLeast(1), true) else src
+            val bos = java.io.ByteArrayOutputStream()
+            bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, bos)
+            val b64 = android.util.Base64.encodeToString(bos.toByteArray(), android.util.Base64.NO_WRAP)
+            if (b64.length <= 58_000 || side <= 360) return b64
+            if (q > 35) q -= 10 else side -= 120
+        }
+        @Suppress("UNREACHABLE_CODE") null
+    }.getOrNull()
     private var selfTestJob: Job? = null
 
     private fun selfAdd(name: String, mark: TestMark, detail: String) {
@@ -2226,13 +2250,14 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Auto-test : l'appli vérifie elle-même, sur l'appareil, ce qui se teste d'habitude à la main. Lecture seule, sauf [launchGames] qui ouvre
      * un jeu par console quelques secondes. Aucune ligne ne contient de nom de jeu.
      */
-    fun runSelfTest(launchGames: Boolean) {
+    fun runSelfTest(launchGames: Boolean, captures: Boolean = false) {
         if (_ui.value.selfTest.running) return
         selfLaunchDetails = ""
+        selfCaptures = emptyList()
         _ui.update { it.copy(selfTest = SelfTestUi(stage = 1, item = "Préparation", fraction = 0f)) }
         selfTestJob = viewModelScope.launch {
             val ctx = getApplication<Application>()
-            val total = 9
+            val total = 10
             suspend fun part(i: Int, title: String, block: suspend () -> Unit) {
                 _ui.update { it.copy(selfTest = it.selfTest.copy(item = title, fraction = i / total.toFloat())) }
                 try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { selfAdd(title, TestMark.KO, "erreur ${e.javaClass.simpleName} ${e.message.orEmpty().take(80)}") }
@@ -2460,6 +2485,49 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     selfAdd("Manettes détectées", if (pads.isEmpty()) TestMark.INFO else TestMark.OK, pads.joinToString().ifEmpty { "aucune" })
                     _ui.update { it.copy(selfTest = it.selfTest.copy(padFound = pads.isNotEmpty())) }
                 }
+                part(9, "Captures d'écran") {
+                    if (!captures) { selfAdd("Captures", TestMark.INFO, "non demandées (case non cochée)"); return@part }
+                    if (!ready) { selfAdd("Captures", TestMark.WARN, "impossibles : Shizuku n'est pas prêt"); return@part }
+                    val present = _ui.value.library.map { it.system }.distinct()
+                    fun pick(order: List<String>, media: String) = order.firstOrNull { it in present } ?: present.firstOrNull { app.odinsetup.library.LibrarySystems.media(it) == media }
+                    val cart = pick(listOf("gba", "snes", "gb", "gbc", "nes", "megadrive", "n64", "nds"), "cart")
+                    val disc = pick(listOf("gc", "psx", "saturn", "dreamcast", "ps2", "wii"), "disc")
+                    val dir = "/storage/emulated/0/OdinSetup/.captures"
+                    val shots = ArrayList<Pair<String, String>>()
+                    suspend fun shot(label: String) { val f = "$dir/c${shots.size}.png"; shizuku.exec("screencap -p $f"); shots += label to f }
+                    val oldView = _ui.value.frontView
+                    var seq = 0
+                    fun show(system: String?, view: String, insert: Boolean = false) { val d = Demo(system, insert, ++seq); _ui.update { it.copy(frontView = view, demo = d) } }
+                    shizuku.exec("rm -rf $dir; mkdir -p $dir")
+                    _ui.update { it.copy(selfTest = it.selfTest.copy(capturing = true)) }
+                    try {
+                        show(null, oldView); delay(2000); shot("ruban des consoles")
+                        for (sys in listOfNotNull(cart, disc)) {
+                            val name = RomSystems.label(sys)
+                            show(sys, "carousel"); delay(2500); shot("$name · carrousel")
+                            if (sys == disc) { delay(350); shot("$name · carrousel, un instant plus tard (rotation du disque)") }
+                            show(sys, "grid"); delay(1500); shot("$name · grille")
+                            show(sys, "list"); delay(1500); shot("$name · liste")
+                            show(sys, "carousel", insert = true); delay(500)
+                            for (i in 1..6) { shot("$name · insertion au ralenti ×3, image $i/6"); delay(if (sys == disc) 900 else 500) }
+                            delay(1500)
+                        }
+                    } finally {
+                        _ui.update { it.copy(frontView = oldView, demo = null, selfTest = it.selfTest.copy(capturing = false)) }
+                    }
+                    val out = ArrayList<Pair<String, String>>()
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        for ((label, f) in shots) {
+                            val local = File(ctx.cacheDir, "capture.png")
+                            if (fileAccess.copyTo(f, local, 60_000_000L)) encodeCapture(local)?.let { out += label to it }
+                            local.delete()
+                        }
+                    }
+                    shizuku.exec("rm -rf $dir")
+                    selfCaptures = out
+                    selfAdd("Captures", if (out.isNotEmpty()) TestMark.OK else TestMark.WARN,
+                        if (out.isNotEmpty()) "${out.size} image(s) jointe(s) à l'envoi (publiques sur GitHub)" else "aucune image n'a pu être prise")
+                }
                 _ui.update { it.copy(selfTest = it.selfTest.copy(stage = 2, item = null, fraction = null)) }
             } catch (e: CancellationException) {
                 selfAdd("Auto-test", TestMark.WARN, "arrêté avant la fin")
@@ -2516,7 +2584,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val s = _ui.value
             val title = "Auto-test ${s.info.marketName.ifBlank { s.info.model }} · ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.FRANCE).format(java.util.Date())}"
-            val msg = when (val r = DiagnosticUploader(client, prefs.githubToken).send(title, note, selfTestReport())) {
+            val msg = when (val r = DiagnosticUploader(client, prefs.githubToken).send(title, note, selfTestReport(), selfCaptures)) {
                 is DiagnosticUploader.Result.Sent -> "Envoyé : diagnostic n° ${r.number}. Dis simplement « fait » à Claude."
                 is DiagnosticUploader.Result.Failed -> r.message
             }

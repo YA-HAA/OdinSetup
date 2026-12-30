@@ -140,12 +140,22 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
         extra + ui.library.groupBy { it.system }
     }
     // Récents et Favoris d'abord, puis Ports & Natif, puis les consoles par ordre alphabétique.
+    // Auto-test avec captures : il choisit la console affichée et joue l'insertion au ralenti, sans lancer le jeu.
+    var demoInsert by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.demo) {
+        val d = ui.demo ?: return@LaunchedEffect
+        system = d.system; selectedGame = null
+        if (d.insert && d.system != null) {
+            kotlinx.coroutines.delay(300)
+            bySystem[d.system].orEmpty().minByOrNull { it.title.lowercase() }?.let { demoInsert = true; inserting = it }
+        }
+    }
     val systems = remember(bySystem) { bySystem.keys.sortedBy { when (it) { SYS_RECENTS -> " 0"; SYS_FAVORITES -> " 1"; RomSystems.PORTS -> " 2"; else -> RomSystems.label(it) } } }
     // Une console ouverte qui se vide (dernier favori retiré…) : retour au ruban.
     if (system != null && system !in bySystem) system = null
     val focus = remember { FocusRequester() }
     LaunchedEffect(system) { runCatching { focus.requestFocus() } }
-    val welcoming = !ui.libraryWelcomed && ui.library.isNotEmpty() && !ui.libraryBusy
+    val welcoming = !ui.libraryWelcomed && ui.library.isNotEmpty() && !ui.libraryBusy && ui.demo == null
     var welcomeStep by remember { mutableStateOf(0) }
 
     // Musique d'ambiance : celle de la console ouverte, sinon celle du menu. Coupée pendant un lancement, quand une vidéo a le son, et quand l'appli n'est plus à l'écran.
@@ -215,7 +225,9 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel()) {
         }
         if (welcoming) WelcomeOverlay(ui, vm, bySystem, welcomeStep) { welcomeStep = it }
         inserting?.let { g ->
-            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system]) { hush = true; vm.launchGame(g); inserting = null }
+            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system], slow = if (demoInsert) 3 else 1) {
+                if (demoInsert) { demoInsert = false; inserting = null } else { hush = true; vm.launchGame(g); inserting = null }
+            }
         }
     }
 }
@@ -721,11 +733,11 @@ private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
 
 /** Animation d'insertion : le support descend (ou glisse) dans la console dessinée, un éclair marque le contact, puis le jeu se lance. */
 @Composable
-private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, consolePhoto: String?, onDone: () -> Unit) {
+private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, consolePhoto: String?, slow: Int = 1, onDone: () -> Unit) {
     val p = remember { Animatable(0f) }
     val density = LocalDensity.current
     val isDisc = media == "disc"
-    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(if (isDisc) 2600 else 1700, easing = FastOutSlowInEasing)) }; onDone() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween((if (isDisc) 2600 else 1700) * slow, easing = FastOutSlowInEasing)) }; onDone() }
     Box(Modifier.fillMaxSize().background(Color(0xF2000000)).pointerInput(Unit) { detectDragGestures { c, _ -> c.consume() } }.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}, contentAlignment = Alignment.Center) {
         // Le support est dessiné AVANT la console : il descend derrière le dessus de la console, donc il y entre vraiment.
         val from = with(density) { 230.dp.toPx() }

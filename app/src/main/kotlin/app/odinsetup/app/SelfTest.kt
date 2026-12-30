@@ -43,6 +43,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+/** Pilotage de la bibliothèque par l'auto-test, pour les captures : console à afficher (null : le ruban), insertion à jouer sans lancer le jeu. */
+data class Demo(val system: String?, val insert: Boolean = false, val seq: Int = 0)
+
 enum class TestMark(val sign: String) { OK("✓"), WARN("⚠"), KO("✗"), INFO("·") }
 
 /** Une ligne de résultat de l'auto-test. Jamais de nom de jeu dedans : le rapport part sur un dépôt public. */
@@ -64,6 +67,8 @@ data class SelfTestUi(
     val padFound: Boolean = true,
     /** Des émulateurs sont en train d'être ouverts : l'écran noir passe par-dessus eux. */
     val launching: Boolean = false,
+    /** Captures d'écran en cours : le plein écran de l'auto-test s'efface pour laisser voir la bibliothèque. */
+    val capturing: Boolean = false,
 ) {
     val running: Boolean get() = stage in 1..3
     val failures: Int get() = lines.count { it.mark == TestMark.KO }
@@ -101,6 +106,7 @@ private fun markColor(m: TestMark): Color = when (m) {
 fun SelfTestCard(vm: AppViewModel, ui: AppUi) {
     val st = ui.selfTest
     var launch by remember { mutableStateOf(false) }
+    var captures by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Auto-test", style = MaterialTheme.typography.titleMedium)
@@ -113,7 +119,11 @@ fun SelfTestCard(vm: AppViewModel, ui: AppUi) {
             Checkbox(launch, { launch = it }, enabled = !st.running)
             Text("Lancer aussi un jeu par console (chaque émulateur s'ouvre quelques secondes)", style = MaterialTheme.typography.bodySmall)
         }
-        Button({ vm.runSelfTest(launch) }, enabled = !st.running && !ui.diagRunning && !ui.running) { Text(if (st.running) "Auto-test en cours…" else "Lancer l'auto-test") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(captures, { captures = it }, enabled = !st.running)
+            Text("Joindre des captures d'écran de la bibliothèque (ruban, vues, insertion). Elles sont publiques sur GitHub, avec tes jaquettes et titres : ne touche pas l'écran pendant qu'elles se font.", style = MaterialTheme.typography.bodySmall)
+        }
+        Button({ vm.runSelfTest(launch, captures) }, enabled = !st.running && !ui.diagRunning && !ui.running) { Text(if (st.running) "Auto-test en cours…" else "Lancer l'auto-test") }
         if (st.stage == 4) {
             Text("Résultat : ${st.lines.count { it.mark == TestMark.OK }} réussi(s), ${st.warnings} à regarder, ${st.failures} échec(s)", style = MaterialTheme.typography.titleSmall)
             st.lines.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall, color = markColor(it.mark)) }
@@ -129,7 +139,7 @@ fun SelfTestCard(vm: AppViewModel, ui: AppUi) {
 fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.viewModel()) {
     val ui by vm.ui.collectAsState()
     val st = ui.selfTest
-    if (!st.running && !st.showResult) return
+    if ((!st.running && !st.showResult) || st.capturing) return
     val focus = remember { FocusRequester() }
     var pressed by remember(st.stage) { mutableStateOf(setOf<Key>()) }
     var left by remember(st.stage) { mutableIntStateOf(if (st.padFound) PadTest.SECONDS else PadTest.SECONDS_NO_PAD) }

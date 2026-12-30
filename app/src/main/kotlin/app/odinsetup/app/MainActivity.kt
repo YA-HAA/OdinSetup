@@ -68,12 +68,19 @@ private val tabs = listOf("Ma Bibliothèque", "Émulateurs", "Mes applis", "Opti
 private fun Root() {
     val context = androidx.compose.ui.platform.LocalContext.current
     var tools by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Prefs(context).startOnLibrary) }
+    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+    // Captures de l'auto-test : la bibliothèque passe à l'écran, puis on revient où l'on était.
+    val demoVm: AppViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
+    val demoOn = demoVm.ui.collectAsState().value.demo != null
+    var tabBeforeDemo by remember { mutableIntStateOf(-1) }
+    androidx.compose.runtime.LaunchedEffect(demoOn) {
+        if (demoOn) { tabBeforeDemo = tab; tools = true; tab = 0 } else if (tabBeforeDemo >= 0) { tab = tabBeforeDemo; tabBeforeDemo = -1 }
+    }
     if (!tools) {
         HomeScreen(onOpenTools = { tools = true })
         return
     }
     BackHandler { tools = false }
-    var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
     Column(
         Modifier.fillMaxSize().onKeyEvent { e ->
             // L1 / R1 : onglet précédent / suivant. Écoute après l'écran affiché : dans une console de la bibliothèque, ces boutons changent de console.

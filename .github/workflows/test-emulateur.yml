@@ -26,6 +26,9 @@ jobs:
           chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace
 
+      - name: Outil de captures
+        run: python3 -m pip install --quiet pillow
+
       # L'émulateur x86 a besoin de KVM (accélération matérielle), absent par défaut sur le runner.
       - name: Activer KVM
         run: |

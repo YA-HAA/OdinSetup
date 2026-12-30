@@ -57,7 +57,8 @@ class DiagnosticUploader(private val client: OkHttpClient, private val token: St
         return client.newCall(req).execute().use { it.code to it.body?.string().orEmpty() }
     }
 
-    suspend fun send(title: String, note: String, report: String): Result = withContext(Dispatchers.IO) {
+    /** [attachments] : images (légende, JPEG en base64), une par commentaire ; chacune doit tenir sous la limite d'un message. */
+    suspend fun send(title: String, note: String, report: String, attachments: List<Pair<String, String>> = emptyList()): Result = withContext(Dispatchers.IO) {
         if (token.isBlank()) return@withContext Result.Failed("Aucun jeton GitHub : colle-le dans Réglages (droit « Issues : lecture et écriture » sur le dépôt).")
         try {
             val parts = chunks(scrubGameNames(report))
@@ -74,6 +75,7 @@ class DiagnosticUploader(private val client: OkHttpClient, private val token: St
             val number = o["number"]!!.jsonPrimitive.content.toInt()
             val url = o["html_url"]!!.jsonPrimitive.content
             for (p in parts.drop(1)) post("issues/$number/comments", buildJsonObject { put("body", fence(p)) }.toString())
+            for ((label, b64) in attachments) if (b64.length <= CHUNK) post("issues/$number/comments", buildJsonObject { put("body", "Capture : $label\n" + fence(b64)) }.toString())
             Result.Sent(number, url)
         } catch (e: Exception) {
             Result.Failed("Envoi impossible : ${e.message}")
