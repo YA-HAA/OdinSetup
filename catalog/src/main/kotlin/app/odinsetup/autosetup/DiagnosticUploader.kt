@@ -75,7 +75,15 @@ class DiagnosticUploader(private val client: OkHttpClient, private val token: St
             val number = o["number"]!!.jsonPrimitive.content.toInt()
             val url = o["html_url"]!!.jsonPrimitive.content
             for (p in parts.drop(1)) post("issues/$number/comments", buildJsonObject { put("body", fence(p)) }.toString())
-            for ((label, b64) in attachments) if (b64.length <= CHUNK) post("issues/$number/comments", buildJsonObject { put("body", "Capture : $label\n" + fence(b64)) }.toString())
+            // Une image par message, espacés : GitHub refuse les messages envoyés en rafale (19 captures sur 20 perdues sans cette pause).
+            for ((label, b64) in attachments) if (b64.length <= CHUNK) {
+                kotlinx.coroutines.delay(1400)
+                val json = buildJsonObject { put("body", "Capture : $label\n" + fence(b64)) }.toString()
+                if (post("issues/$number/comments", json).first !in 200..299) {
+                    kotlinx.coroutines.delay(12_000)
+                    post("issues/$number/comments", json)
+                }
+            }
             Result.Sent(number, url)
         } catch (e: Exception) {
             Result.Failed("Envoi impossible : ${e.message}")
