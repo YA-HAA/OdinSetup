@@ -129,7 +129,8 @@ try:
     d.ellipse([225, 225, 375, 375], fill=(200, 200, 210, 255)); d.ellipse([262, 262, 338, 338], fill=(0, 0, 0, 0))
     disc.save("/tmp/disque.png")
     sh("mkdir -p /sdcard/OdinSetup/Assets /sdcard/OdinSetup/Supports/support")
-    push("/tmp/jaquette_defaut.png", "/sdcard/OdinSetup/Assets/jaquette_defaut.png"); push("/tmp/disque.png", "/sdcard/OdinSetup/Supports/support/Disque Test.png")
+    push("/tmp/jaquette_defaut.png", "/sdcard/OdinSetup/Assets/jaquette_defaut.png")
+    if os.environ.get("SCAN") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "scan")): push("/tmp/disque.png", "/sdcard/OdinSetup/Supports/support/Disque Test.png")
 except Exception as e:
     info(f"images factices non créées : {e}")
 if not tap("^Actualiser$"): ko("bouton Actualiser introuvable")
