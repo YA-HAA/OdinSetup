@@ -175,6 +175,13 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                         " L'autorisation se retire dans Paramètres Android > Applis > Odin Setup.",
                     ui.directFilesWanted, vm::setDirectFiles,
                 )
+                SwitchRow(
+                    "Fermer l'émulateur quand je reviens dans la bibliothèque",
+                    "Quand tu quittes un jeu et reviens ici, son émulateur est fermé au lieu de rester ouvert en arrière-plan. " +
+                        "Attention : sauvegarde dans le jeu avant de le quitter, une partie non enregistrée est perdue (comme en balayant l'appli à la main). " +
+                        "Les émulateurs ouverts par l'appli elle-même (auto-test, test des cœurs, premier lancement) sont toujours refermés.",
+                    ui.closeOnReturn, vm::setCloseOnReturn,
+                )
             }
         }
         item { SelfTestCard(vm, ui) }

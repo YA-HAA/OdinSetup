@@ -127,6 +127,10 @@ class Prefs(context: Context) {
     var directFiles: Boolean
         get() = p.getBoolean("direct_files", true)
         set(v) { p.edit().putBoolean("direct_files", v).apply() }
+    /** Fermer l'émulateur du jeu quitté quand on revient dans l'appli. Coupé par défaut : une partie non sauvegardée dans le jeu serait perdue. */
+    var closeOnReturn: Boolean
+        get() = p.getBoolean("close_on_return", false)
+        set(v) { p.edit().putBoolean("close_on_return", v).apply() }
     /** Jeux favoris (chemins). */
     var favorites: Set<String>
         get() = p.getStringSet("favorites", emptySet()).orEmpty().toSet()

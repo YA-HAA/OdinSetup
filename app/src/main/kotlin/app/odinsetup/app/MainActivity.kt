@@ -42,6 +42,11 @@ private val OledDark = darkColorScheme(
 )
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        runCatching { androidx.lifecycle.ViewModelProvider(this)[AppViewModel::class.java].onAppResumed() }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Écran 120 Hz (ou plus) : Android laisse souvent les applis à 60 Hz tant qu'elles ne demandent rien. On demande le mode le plus rapide
