@@ -98,15 +98,18 @@ internal fun ScanView(file: String, disc: Boolean, width: Dp, spin: Float, modif
     }
 }
 
-/** Éclats de lumière fixes sur un disque (anneau entre le trou central et le bord). */
+/** Éclats de lumière fixes sur un disque : deux secteurs clairs opposés, adoucis sur leurs bords, entre le trou central et le bord. */
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.discSheen() {
     val r = size.minDimension / 2f
     val c = Offset(size.width / 2f, size.height / 2f)
-    drawCircle(
-        Brush.sweepGradient(
-            0f to Color.Transparent, 0.06f to Color.White.copy(alpha = 0.26f), 0.13f to Color.Transparent,
-            0.5f to Color.Transparent, 0.57f to Color.White.copy(alpha = 0.16f), 0.64f to Color.Transparent, 1f to Color.Transparent, center = c,
-        ),
-        radius = r * 0.59f, center = c, style = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.74f),
-    )
+    val ring = r * 0.59f
+    val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = r * 0.74f)
+    val box = androidx.compose.ui.geometry.Size(ring * 2f, ring * 2f)
+    val corner = Offset(c.x - ring, c.y - ring)
+    // Trois arcs superposés de plus en plus étroits : le centre de l'éclat est plus lumineux que ses bords.
+    for ((start, strength) in listOf(-62f to 1f, 118f to 0.6f)) {
+        for ((half, alpha) in listOf(17f to 0.06f, 11f to 0.07f, 5f to 0.08f)) {
+            drawArc(Color.White.copy(alpha = alpha * strength), start - half, half * 2f, useCenter = false, topLeft = corner, size = box, style = stroke)
+        }
+    }
 }
