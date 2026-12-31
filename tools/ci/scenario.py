@@ -611,9 +611,14 @@ if tap("^Atelier$", 6):
         f, cur = find_scroll("^Partager sans les jeux$", 6)
         if f:
             tapn(f[0]); time.sleep(4); f2, cur = find_scroll("^PARTAGE OUVERT$", 3); shot_ci("partage")
-            names = [n["text"] for n in cur]
-            addr = names[names.index("Adresse") + 1] if "Adresse" in names and names.index("Adresse") + 1 < len(names) else ""
-            code = names[names.index("Code") + 1] if "Code" in names and names.index("Code") + 1 < len(names) else ""
+            # L'adresse et le code peuvent être sous le bas de l'écran : on descend un peu tant qu'ils ne sont pas lus tous les deux.
+            addr = code = ""
+            for _ in range(3):
+                names = [n["text"] for n in cur]
+                addr = next((t for t in names if re.fullmatch(r"\d+\.\d+\.\d+\.\d+:\d+", t)), "")
+                code = next((t for t in names if re.fullmatch(r"\d{6}", t)), "")
+                if addr and code: break
+                sh("input swipe 960 800 960 620 300"); time.sleep(1.2); cur = scr()
             if f2 and re.fullmatch(r"\d+\.\d+\.\d+\.\d+:\d+", addr) and re.fullmatch(r"\d{6}", code):
                 ok("le partage s'ouvre avec une adresse locale et un code à 6 chiffres")
                 host, port = addr.split(":")
