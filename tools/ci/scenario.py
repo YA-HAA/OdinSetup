@@ -253,7 +253,12 @@ if has(ns, "^Temps de jeu$"): ko("B ne ferme pas la fiche")
 elif title(ns) == t1: ok("B ferme la fiche, la console est toujours ouverte")
 else: ko(f"après B : titre « {title(ns)} » au lieu de « {t1} »")
 p0 = pos(ns); key("DPAD_RIGHT"); p1 = pos(scr())
-if p0 and p1 and (p1[0] != p0[0] or p0[1] == 1): ok(f"la manette pilote de nouveau l'étagère ({p0} → {p1})")
+if p0 and p1 and p1[0] != p0[0]: ok(f"la manette pilote de nouveau l'étagère ({p0} → {p1})")
+elif p0 and p0[1] == 1:
+    # Un seul jeu dans cette console : la croix ne peut rien montrer, on vérifie avec Y (favori), puis on le retire.
+    key("BUTTON_Y"); time.sleep(1); fav = has(scr(), "Retirer des favoris"); key("BUTTON_Y"); time.sleep(1)
+    if fav: ok("la manette pilote de nouveau l'étagère (Y met le jeu en favori)")
+    else: ko("après la fiche, l'étagère ne reçoit plus la manette (Y sans effet)")
 else: ko(f"après la fiche, la croix ne change plus de jeu ({p0} → {p1})")
 if tap(r"^Fiche du jeu \(X\)$", 4):
     ns = scr()
