@@ -53,6 +53,21 @@ L'appli ne télécharge jamais de jeux du commerce, de BIOS ni de clés.
    Non fait : réglages rapides par-dessus un jeu, profil par jeu, fréquence d'écran et ventilation dans les profils, copie des
    sauvegardes internes des émulateurs.
 
+## Lot 6 — retours du premier essai sur téléphone (rapport 192)
+
+Fait : menu de l'Atelier à la place de la rangée d'onglets, réglages rangés en neuf catégories, thème commun aux anciens écrans,
+installateur avec rangée d'étapes, Optimisation et Mes applis refaits, mode liste refait (insertion au lancement, fiche par « i »),
+logos des consoles sur l'accueil (ScreenScraper, ou `OdinSetup/Assets/Logos`), écran-titre du jeu sur l'écran de la console pendant
+l'insertion, émulateur au choix pour un jeu précis, homebrew NES.
+Garde-fous : installation silencieuse bornée dans le temps, bouton « Annuler » sur tous les écrans, plus de plein écran pendant une
+installation, bouton de sortie sur l'écran d'attente, question avant de fermer un jeu resté ouvert.
+Homebrew Hub : les fichiers se téléchargent sous `/static/<dossier>/entries/<jeu>/<fichier>` (la route de la documentation répond 404).
+
+Non fait : réglages rapides par-dessus un jeu, sauvegardes listées dans la fiche, fluidité mesurée, « Préparer » automatique des
+ports, liste des jeux DroidDeck, mods par émulateur, téléchargement de patchs, thèmes en mode console, fréquence d'écran et
+ventilation dans les profils, sauvegardes internes des émulateurs dans la copie. Vues de console à fournir pour les consoles
+autres que Game Boy et GameCube (chaque jeu de vues demande ses mesures).
+
 ## À vérifier avant de coder le lot concerné
 
 - Homebrew Hub : API documentée dans gbdev/homebrewhub (API.md) ; chaque jeu garde sa licence, affichée sur sa ligne.
