@@ -85,4 +85,22 @@ class FileAccessTests {
         assertEquals("switch", games.first { it.fileName == "Jeu B" }.system)
         assertEquals("$root/switch", games.first { it.fileName == "Jeu B" }.dir)
     }
+
+    @Test fun unreadArchivesAreCountedPerConsole() {
+        val root = "/storage/emulated/0/Roms"
+        val skipped = app.odinsetup.library.LibrarySystems.skippedArchives(listOf(
+            "$root/gba/Jeu A.zip", "$root/gba/Jeu B.rar", "$root/snes/Jeu C.7z",
+            "$root/ps2/Jeu D.zip", "$root/ps2/Jeu E.rar", "$root/ps2/Jeu F.RAR", "$root/ps2/Jeu G.iso",
+            "$root/switch/Jeu H.7z", "$root/inconnu/Jeu I.zip", "$root/ps2/.cache.zip", "/ailleurs/ps2/Jeu J.zip",
+        ), root)
+        // Game Boy Advance et Super Nintendo lisent zip et 7z : seul le .rar est à extraire.
+        assertEquals(mapOf("rar" to 1), skipped["gba"])
+        assertEquals(null, skipped["snes"])
+        // PS2 : aucune archive n'est lue, la casse de l'extension ne compte pas, les fichiers cachés sont ignorés.
+        assertEquals(mapOf("zip" to 1, "rar" to 2), skipped["ps2"])
+        assertEquals(mapOf("7z" to 1), skipped["switch"])
+        assertEquals(setOf("gba", "ps2", "switch"), skipped.keys)
+        assertTrue(app.odinsetup.library.LibrarySystems.readsArchives("megadrive"))
+        assertTrue(!app.odinsetup.library.LibrarySystems.readsArchives("dreamcast"))
+    }
 }

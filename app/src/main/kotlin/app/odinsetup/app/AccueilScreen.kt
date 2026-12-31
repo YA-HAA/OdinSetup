@@ -69,6 +69,8 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
                 WeekCard(ui, byPath, Modifier.fillMaxWidth())
             }
         }
+        // Des jeux compressés que l'appli ne lit pas : on le dit dès l'accueil, avec le détail à un appui. Une fois lu, le bandeau se retire.
+        ui.archivesToTell.takeIf { it > 0 }?.let { n -> ArchivesBanner(n) { vm.showArchives(true) } }
         // Changer de jeu : ceux dont l'émulateur tourne encore en arrière-plan ; on y revient sans rien relancer.
         val open = ui.openGames.mapNotNull { (pkg, path) -> byPath[path]?.let { pkg to it } }
         if (open.isNotEmpty()) {
@@ -182,7 +184,7 @@ internal fun ConsoleTile(sys: String, count: Int, logo: String?, photo: String?,
     ) {
         Box(
             Modifier.fillMaxWidth().height(70.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (dark) Color(0xFFE9ECF2) else tint(sys).copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 9.dp),
+                .background(if (dark) Color(0xFFE9ECF2) else Skin.line).padding(horizontal = 12.dp, vertical = 9.dp),
             contentAlignment = Alignment.Center,
         ) {
             val img = logo ?: photo
@@ -212,7 +214,7 @@ private fun WeekCard(ui: AppUi, byPath: Map<String, Game>, modifier: Modifier) {
             days.forEachIndexed { i, d ->
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val h = (6f + 58f * values[i] / max).dp
-                    Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(6.dp)).background(if (i == 6) Skin.accent else Color(0xFF2A3142)))
+                    Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(6.dp)).background(if (i == 6) Skin.accent else Skin.line))
                     Text(letters[d.dayOfWeek.value - 1], color = Skin.muted, fontSize = 11.5.sp)
                 }
             }

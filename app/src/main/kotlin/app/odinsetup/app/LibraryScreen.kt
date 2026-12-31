@@ -93,7 +93,7 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
         (system?.let { listOf(it) } ?: order).map { k -> k to ui.library.filter { it.system == k }.sortedBy { it.title.lowercase() } }
     }
     val busy = ui.libraryBusy || ui.coversBusy
-    val skipped = ui.skippedArchives.values.sumOf { it.values.sum() }
+    val skipped = ui.archivesToTell
     Column(Modifier.fillMaxSize()) {
         // Une seule rangée en haut : le mode console, les consoles, et le menu des outils. La recherche est la loupe de la barre du haut.
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -151,25 +151,29 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
             )
         }
         RomReportDialogs(ui, vm)
-        // Ce qui est en cours, seulement tant que ça dure : rien ne reste affiché en permanence au-dessus des jeux.
-        if (busy) {
-            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-            Text(
-                if (ui.coversBusy) ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…" else "Lecture du dossier de jeux…",
-                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = Skin.muted, style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        ui.libraryMsg?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        if (skipped > 0) ArchivesBanner(skipped, Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp)) { vm.showArchives(true) }
         // Une ligne par jeu ; sur un écran large, les lignes se rangent en colonnes.
         LazyVerticalGrid(
             GridCells.Adaptive(330.dp), Modifier.fillMaxSize().padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
+            // Ce qui est en cours (seulement tant que ça dure) et l'annonce des fichiers compressés : en tête de liste, ils partent avec elle quand on la fait défiler.
+            if (busy || ui.libraryMsg != null || skipped > 0) item(key = "entête", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (busy) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            if (ui.coversBusy) ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…" else "Lecture du dossier de jeux…",
+                            color = Skin.muted, style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    ui.libraryMsg?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    if (skipped > 0) ArchivesBanner(skipped) { vm.showArchives(true) }
+                }
+            }
             groups.forEach { (k, games) ->
                 if (system == null) item(key = "titre:$k", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
-                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 1.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(label(k), color = Skin.accent, style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
                         Text("${games.size} jeu(x)", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
                     }
@@ -209,10 +213,10 @@ private fun GameRow(
     ).joinToString(" · ").ifEmpty { if (showSystem) game.systemLabel else "Jamais lancé" }
     Row(
         Modifier.fillMaxWidth().focusRing(shape).clip(shape).background(Skin.surface)
-            .combinedClickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onLongClick = onFiche, onClick = onClick).padding(start = 6.dp, top = 5.dp, bottom = 5.dp, end = 4.dp),
+            .combinedClickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onLongClick = onFiche, onClick = onClick).padding(start = 5.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.size(width = 40.dp, height = 52.dp).clip(RoundedCornerShape(7.dp)).background(Skin.surface2), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width = 34.dp, height = 44.dp).clip(RoundedCornerShape(6.dp)).background(Skin.surface2), contentAlignment = Alignment.Center) {
             // L'initiale reste dessous : si la jaquette n'existe pas, c'est elle qu'on voit.
             Text(game.title.take(1).uppercase(), color = Skin.muted, style = MaterialTheme.typography.titleMedium)
             (coverUrl ?: LibrarySystems.coverUrl(game, cover))?.let {
