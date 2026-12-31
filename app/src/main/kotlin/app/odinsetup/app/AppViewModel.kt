@@ -119,6 +119,26 @@ data class AppUi(
     /** Jeux marqués « terminé », et collections de l'utilisateur (nom → chemins). */
     val finished: Set<String> = emptySet(),
     val collections: Map<String, List<String>> = emptyMap(),
+    /** Nom du thème de couleurs. */
+    val theme: String = "Ambre",
+    /** Catalogue homebrew : la page affichée, et les jeux déjà installés (identifiant du site → chemin du fichier). */
+    val hb: HbUi = HbUi(),
+    val hbInstalled: Map<String, String> = emptyMap(),
+    /** Dépôts suivis, et leur dernière vérification. */
+    val followed: List<Followed> = emptyList(),
+    val reposBusy: Boolean = false,
+    val reposMsg: String? = null,
+    /** Ce que l'appli a installé, mis à jour ou appliqué, du plus récent au plus ancien. */
+    val history: List<HistoryLine> = emptyList(),
+    /** Patchs posés dans le dossier OdinSetup/Patchs, et copies de jeux déjà patchées (chemin de la copie → nom du patch). */
+    val patches: List<PatchFile> = emptyList(),
+    val patchBusy: Boolean = false,
+    val patchMsg: String? = null,
+    val patched: Map<String, String> = emptyMap(),
+    /** Version d'avant gardée pour chaque appli mise à jour (paquet → version), et mises à jour ignorées après un retour en arrière (appli → version). */
+    val rollbacks: Map<String, String> = emptyMap(),
+    val held: Map<String, String> = emptyMap(),
+    val keepPrevious: Boolean = true,
     /** Appareil prêt pour les jeux PC (DroidDeck) ? null tant que rien n'a été vérifié. */
     val pcCheck: PcCheck? = null,
     val pcChecking: Boolean = false,
@@ -284,6 +304,23 @@ data class JournalSummary(val packages: List<String>, val files: Int, val dirs: 
     val isEmpty get() = packages.isEmpty() && files == 0 && dirs == 0 && !romMoves && !systemBackup
 }
 
+/** Page du catalogue homebrew affichée. [installing] : identifiant du jeu en cours de téléchargement. */
+data class HbUi(
+    val platform: String = "GB", val type: String = "game", val query: String = "", val entries: List<app.odinsetup.catalog.Homebrew> = emptyList(),
+    val page: Int = 0, val pages: Int = 0, val total: Int = 0, val loading: Boolean = false, val error: String? = null, val installing: String? = null,
+)
+
+/** Dépôt suivi : [seen] est la version déjà vue par l'utilisateur, [latest] la dernière publiée (vide si pas encore vérifiée). */
+data class Followed(val key: String, val seen: String, val latest: String, val checkedAt: Long) {
+    val isNew: Boolean get() = latest.isNotEmpty() && latest != seen
+    val label: String get() = key.substringAfter('/')
+}
+
+data class HistoryLine(val at: Long, val text: String, val error: Boolean)
+
+/** Patch trouvé dans le dossier de l'utilisateur. [target] : chemin du jeu reconnu pour ce patch, ou null. */
+data class PatchFile(val path: String, val name: String, val format: String, val sourceSize: Long?, val sourceCrc: Long?, val target: String?)
+
 /**
  * Ce que l'appli a relevé sur l'appareil pour les jeux PC. [childLimitOff] : la limite Android des « processus enfants » est levée
  * (null : pas lisible ou sans objet). [sdk] : niveau d'API Android.
@@ -322,7 +359,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
             libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos,
-            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, playTotals = prefs.playTotals, playDays = prefs.playDays, playCounts = prefs.playCounts, playLast = prefs.playLast, finished = prefs.finished, collections = prefs.collections,
+            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, theme = prefs.theme, keepPrevious = prefs.keepPrevious, history = readHistory(prefs), followed = readFollowed(prefs),
+            hbInstalled = readMap(prefs, "homebrew"), patched = readMap(prefs, "patched"), held = readMap(prefs, "held"),
+            playTotals = prefs.playTotals, playDays = prefs.playDays, playCounts = prefs.playCounts, playLast = prefs.playLast, finished = prefs.finished, collections = prefs.collections,
             directFilesWanted = prefs.directFiles,
             closeOnReturn = prefs.closeOnReturn,
         ),
@@ -719,6 +758,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun appHasUpdate(e: EmuChoice): Boolean {
         val remote = _ui.value.appsRemote[e.id] ?: return false
         val local = e.installedVersion ?: return false
+        // Après un retour en arrière, cette mise à jour-là est mise de côté jusqu'à ce que l'utilisateur la redemande ou qu'une plus récente sorte.
+        if (_ui.value.held[e.id] == remote) return false
         return InstalledTags.state(e.id, local, remote) == UpdateState.UPDATE_AVAILABLE
     }
 
@@ -762,6 +803,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     fun note(t: String, err: Boolean = false) {
                         if (err) app.odinsetup.catalog.RecentErrors.add("Mise à jour · $t")
                         _ui.update { it.copy(appsLog = it.appsLog + LogLine(t, err)) }
+                        remember(t, err)
                     }
                     try {
                         _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : recherche", appsItemProgress = null, appsProgress = base) }
@@ -774,6 +816,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         if (apk == null || pkg == null) { note("${e.name} : APK refusé (paquet inattendu : $pkg)", true); return@forEachIndexed }
                         _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : installation, ne touche à rien", appsItemProgress = null, appsProgress = base + 0.7f / targets.size) }
+                        keepPrevious(pkg, e.installedVersion)
                         when (val r = installer.install(apk)) {
                             InstallResult.Success -> {
                                 InstalledTags.mark(e.id, versionOf(e.packages), rel.version)
@@ -789,6 +832,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsItemProgress = null, appsSel = emptySet()) }
                 loadEmulators()
+                loadRollbacks()
                 checkAppUpdates()
             }
         }
@@ -818,6 +862,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     fun note(t: String, err: Boolean = false) {
                         if (err) app.odinsetup.catalog.RecentErrors.add("Installation · $t")
                         _ui.update { it.copy(appsLog = it.appsLog + LogLine(t, err)) }
+                        remember(t, err)
                     }
                     try {
                         _ui.update { it.copy(appsItem = "$label : recherche de la dernière version chez son auteur", appsItemProgress = null, appsProgress = base) }
@@ -828,6 +873,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         ) { f -> _ui.update { it.copy(appsItem = "$label : téléchargement", appsItemProgress = f, appsProgress = base + 0.6f * f / targets.size) } }
                         if (apk == null || pkg == null) { note("$label : APK refusé (paquet inattendu : $pkg)", true); return@forEachIndexed }
                         _ui.update { it.copy(appsItem = "$label : installation, ne touche à rien", appsItemProgress = null, appsProgress = base + 0.7f / targets.size) }
+                        keepPrevious(pkg, e.installedVersion)
                         when (val r = installer.install(apk)) {
                             InstallResult.Success -> {
                                 installed++
@@ -847,6 +893,306 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 // Un port de plus : il prend sa place dans Jeux et sur l'accueil.
                 if (installed > 0) scanLibrary()
             }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Découvrir : thèmes, historique, retour en arrière, homebrew, patchs, dépôts suivis
+    // ---------------------------------------------------------------------------------------------
+
+    fun setTheme(name: String) { prefs.theme = name; _ui.update { it.copy(theme = name) } }
+
+    private fun remember(text: String, error: Boolean = false) {
+        val now = (listOf(HistoryLine(System.currentTimeMillis(), text.replace('\t', ' ').replace('\n', ' '), error)) + _ui.value.history).take(40)
+        prefs.setLines("history", now.map { "${it.at}\t${if (it.error) 1 else 0}\t${it.text}" })
+        _ui.update { it.copy(history = now) }
+    }
+    fun clearHistory() { prefs.setLines("history", emptyList()); _ui.update { it.copy(history = emptyList()) } }
+
+    private fun saveMap(key: String, map: Map<String, String>) = prefs.setLines(key, map.map { it.key + "\t" + it.value })
+
+    /** Dossier où l'appli garde, avant chaque mise à jour, la version installée (une seule par appli). */
+    private val rollbackDir: String get() = "${_ui.value.storageBase}/OdinSetup/Retour"
+
+    /** Copie l'APK installé avant de le remplacer : c'est lui qui servira au retour en arrière. Seulement pour une appli faite d'un seul fichier. */
+    private suspend fun keepPrevious(pkg: String, version: String?) {
+        if (!prefs.keepPrevious || version.isNullOrBlank() || !app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        val v = version.replace(Regex("[^A-Za-z0-9._-]"), "_").take(40)
+        runCatching {
+            val dir = app.odinsetup.booster.Cmd.quote(rollbackDir)
+            shizuku.exec("p=\$(pm path $pkg | sed 's/^package://'); n=\$(echo \"\$p\" | grep -c .); if [ \"\$n\" = 1 ] && [ -f \"\$p\" ]; then mkdir -p $dir && rm -f $dir/${pkg}__*.apk && cp \"\$p\" $dir/${pkg}__$v.apk; fi")
+        }
+    }
+
+    /** Relit les versions d'avant gardées sur l'appareil. */
+    fun loadRollbacks() {
+        viewModelScope.launch {
+            val map = runCatching {
+                shizuku.exec("ls ${app.odinsetup.booster.Cmd.quote(rollbackDir)} 2>/dev/null").output.lineSequence()
+                    .mapNotNull { Regex("^(.+)__(.+)\\.apk$").find(it.trim())?.let { m -> m.groupValues[1] to m.groupValues[2] } }.toMap()
+            }.getOrDefault(emptyMap())
+            _ui.update { it.copy(rollbacks = map) }
+        }
+    }
+
+    fun setKeepPrevious(v: Boolean) { prefs.keepPrevious = v; _ui.update { it.copy(keepPrevious = v) } }
+
+    /** Efface les versions d'avant gardées (elles prennent de la place). */
+    fun clearRollbacks() {
+        if (!requireReady()) return
+        viewModelScope.launch {
+            runCatching { shizuku.exec("rm -f ${app.odinsetup.booster.Cmd.quote(rollbackDir)}/*__*.apk") }
+            loadRollbacks()
+        }
+    }
+
+    /** Version d'avant gardée pour cette appli, si elle diffère de celle installée. */
+    fun previousOf(e: EmuChoice): String? = e.packages.firstNotNullOfOrNull { _ui.value.rollbacks[it] }?.takeIf { it != e.installedVersion?.replace(Regex("[^A-Za-z0-9._-]"), "_")?.take(40) }
+
+    /**
+     * Retour en arrière : réinstalle par-dessus la version gardée avant la dernière mise à jour, sans désinstaller, donc sans toucher aux données
+     * de l'appli. Si Android refuse (certaines versions l'interdisent), rien n'est modifié et le message le dit.
+     */
+    fun rollback(e: EmuChoice) {
+        if (job?.isActive == true || _ui.value.appsBusy != null || !requireReady()) return
+        val pkg = e.packages.firstOrNull { it in _ui.value.rollbacks } ?: return
+        val v = _ui.value.rollbacks.getValue(pkg)
+        val label = e.name.substringBefore(" (")
+        if (!app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        _ui.update { it.copy(appsBusy = "Retour en arrière", appsProgress = 0.3f, appsLog = emptyList(), appsItem = "$label : retour à la version $v, ne touche à rien", appsItemProgress = null) }
+        job = viewModelScope.launch {
+            try {
+                val f = app.odinsetup.booster.Cmd.quote("$rollbackDir/${pkg}__$v.apk")
+                shizuku.exec("am force-stop $pkg")
+                val r = shizuku.exec("s=\$(stat -c %s $f) && cat $f | pm install -r -d -S \$s")
+                val ok = r.output.contains("Success")
+                val msg = when {
+                    ok -> "$label : revenu à la version $v"
+                    r.output.contains("DOWNGRADE") -> "$label : Android refuse de revenir en arrière sans désinstaller l'appli. Rien n'a été modifié."
+                    else -> "$label : retour impossible (${r.output.trim().takeLast(160).ifBlank { "aucune réponse" }})"
+                }
+                if (ok) {
+                    shizuku.exec("rm -f $f")
+                    // La mise à jour qu'on vient de quitter n'est plus proposée d'office.
+                    _ui.value.appsRemote[e.id]?.let { remote -> val held = _ui.value.held + (e.id to remote); saveMap("held", held); _ui.update { it.copy(held = held) } }
+                }
+                _ui.update { it.copy(appsLog = listOf(LogLine(msg, !ok))) }
+                remember(msg, !ok)
+            } finally {
+                _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsItemProgress = null) }
+                loadEmulators()
+                loadRollbacks()
+            }
+        }
+    }
+
+    /** Propose de nouveau la mise à jour mise de côté après un retour en arrière. */
+    fun unhold(id: String) { val held = _ui.value.held - id; saveMap("held", held); _ui.update { it.copy(held = held) } }
+
+    // ---- Homebrew ----
+
+    /** Charge une page du catalogue homebrew. [more] : la page suivante, ajoutée à la liste. */
+    fun hbSearch(platform: String = _ui.value.hb.platform, type: String = _ui.value.hb.type, query: String = _ui.value.hb.query, more: Boolean = false) {
+        val cur = _ui.value.hb
+        if (cur.loading) return
+        val page = if (more) cur.page + 1 else 1
+        _ui.update { it.copy(hb = cur.copy(platform = platform, type = type, query = query, loading = true, error = null, entries = if (more) cur.entries else emptyList())) }
+        viewModelScope.launch {
+            val res = runCatching {
+                val r = http.get(app.odinsetup.catalog.HomebrewHub.searchUrl(platform, type, query, page), useToken = false)
+                if (r.code !in 200..299) throw IllegalStateException("le site a répondu ${r.code}")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { app.odinsetup.catalog.HomebrewHub.parsePage(r.body) }
+            }
+            _ui.update { s ->
+                val h = s.hb
+                res.fold(
+                    { p -> s.copy(hb = h.copy(loading = false, entries = (if (more) h.entries else emptyList()) + p.entries.filter { n -> h.entries.none { it.slug == n.slug } || !more }, page = page, pages = p.pages, total = p.total)) },
+                    { e -> s.copy(hb = h.copy(loading = false, error = "Catalogue injoignable : ${e.message ?: "pas de réponse"}. Vérifie la connexion puis réessaie.")) },
+                )
+            }
+        }
+    }
+
+    /** Dossier de jeux d'une console : celui que la bibliothèque utilise déjà, sinon le dossier prévu par l'installation. */
+    private fun romDir(system: String): String =
+        _ui.value.library.firstOrNull { it.system == system }?.dir ?: "${_ui.value.romsRoot}/${_ui.value.destFolders[system] ?: system}"
+
+    /** Télécharge un homebrew chez Homebrew Hub et le range dans le dossier de jeux de sa console. */
+    fun hbInstall(h: app.odinsetup.catalog.Homebrew) {
+        val system = h.system ?: return
+        if (_ui.value.hb.installing != null || !requireReady()) return
+        _ui.update { it.copy(hb = it.hb.copy(installing = h.slug, error = null)) }
+        viewModelScope.launch {
+            val tmp = File(getApplication<Application>().cacheDir, "hb_${System.currentTimeMillis()}.rom")
+            try {
+                val dest = "${romDir(system)}/${app.odinsetup.catalog.HomebrewHub.fileName(h)}"
+                // Une cartouche de ces consoles ne dépasse pas 32 Mo.
+                val ok = http.getToFile(h.fileUrl, tmp, 33L * 1024 * 1024) && app.odinsetup.booster.Cmd.validPath(dest) &&
+                    shizuku.exec("mkdir -p ${app.odinsetup.booster.Cmd.quote(dest.substringBeforeLast('/'))}").ok &&
+                    shizuku.exec("cat > ${app.odinsetup.booster.Cmd.quote(dest)}", stdin = tmp).ok
+                if (ok) {
+                    val map = _ui.value.hbInstalled + (h.slug to dest)
+                    saveMap("homebrew", map)
+                    _ui.update { it.copy(hbInstalled = map) }
+                    remember("Homebrew « ${h.title} » rangé dans ${app.odinsetup.autosetup.RomSystems.label(system)}")
+                    scanLibrary()
+                } else {
+                    _ui.update { it.copy(hb = it.hb.copy(error = "« ${h.title} » : téléchargement ou copie impossible.")) }
+                    remember("Homebrew « ${h.title} » : échec", true)
+                }
+            } catch (c: CancellationException) { throw c } catch (x: Exception) {
+                _ui.update { it.copy(hb = it.hb.copy(error = "« ${h.title} » : ${x.message}")) }
+            } finally {
+                tmp.delete()
+                _ui.update { it.copy(hb = it.hb.copy(installing = null)) }
+            }
+        }
+    }
+
+    /** Retire un homebrew installé par l'appli (son fichier seulement). */
+    fun hbRemove(slug: String) {
+        val path = _ui.value.hbInstalled[slug] ?: return
+        if (!requireReady() || !app.odinsetup.booster.Cmd.validPath(path)) return
+        viewModelScope.launch {
+            runCatching { shizuku.exec("rm -f ${app.odinsetup.booster.Cmd.quote(path)}") }
+            val map = _ui.value.hbInstalled - slug
+            saveMap("homebrew", map)
+            _ui.update { it.copy(hbInstalled = map) }
+            scanLibrary()
+        }
+    }
+
+    // ---- Patchs (traductions, corrections) ----
+
+    val patchDir: String get() = "${_ui.value.storageBase}/OdinSetup/Patchs"
+
+    /** Liste les patchs posés dans OdinSetup/Patchs et cherche le jeu de chacun : par son empreinte (BPS, UPS), sinon par son nom. */
+    fun loadPatches() {
+        if (_ui.value.patchBusy) return
+        if (!_ui.value.directFiles) { _ui.update { it.copy(patches = emptyList(), patchMsg = "Active « Lecture directe des fichiers » dans Atelier › Réglages : l'appli en a besoin pour lire tes patchs et écrire la copie du jeu.") }; return }
+        _ui.update { it.copy(patchBusy = true, patchMsg = null) }
+        viewModelScope.launch {
+            val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val dir = File(patchDir).also { it.mkdirs() }
+                    val games = _ui.value.library.filter { it.system != app.odinsetup.autosetup.RomSystems.PORTS }
+                    dir.listFiles().orEmpty().filter { it.isFile && it.extension.lowercase() in setOf("ips", "bps", "ups") && it.length() <= 64L * 1024 * 1024 }.sortedBy { it.name.lowercase() }.mapNotNull { f ->
+                        val info = app.odinsetup.library.RomPatch.info(f.readBytes()) ?: return@mapNotNull null
+                        // Jeu attendu : même taille puis même empreinte ; à défaut, le jeu dont le titre ressemble le plus au nom du patch.
+                        val exact = if (info.sourceSize != null && info.sourceCrc != null)
+                            games.asSequence().filter { g -> File(g.path).let { it.isFile && it.length() == info.sourceSize } }.take(60).firstOrNull { g -> crcOfFile(File(g.path)) == info.sourceCrc }
+                        else null
+                        val words = f.nameWithoutExtension.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.toSet()
+                        val byName = if (exact != null || info.sourceSize != null) null else games.map { g -> g to g.title.lowercase().split(Regex("[^a-z0-9]+")).count { it in words } }.filter { it.second >= 2 }.maxByOrNull { it.second }?.first
+                        PatchFile(f.absolutePath, f.name, info.format.name, info.sourceSize, info.sourceCrc, (exact ?: byName)?.path)
+                    }
+                }.getOrDefault(emptyList())
+            }
+            _ui.update { it.copy(patches = found, patchBusy = false) }
+        }
+    }
+
+    /** Applique un patch à une copie du jeu : l'original ne bouge pas, la copie est rangée à côté avec le nom du patch entre crochets. */
+    fun applyPatch(patch: PatchFile, gamePath: String) {
+        if (_ui.value.patchBusy || !_ui.value.directFiles) return
+        val game = _ui.value.library.firstOrNull { it.path == gamePath } ?: return
+        _ui.update { it.copy(patchBusy = true, patchMsg = "Application de ${patch.name}…") }
+        viewModelScope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val src = File(game.path)
+                    if (!src.isFile || src.length() > app.odinsetup.library.RomPatch.MAX_SIZE) throw app.odinsetup.library.RomPatch.PatchException("ce jeu est trop gros ou illisible pour être patché ici")
+                    val out = app.odinsetup.library.RomPatch.apply(src.readBytes(), File(patch.path).readBytes())
+                    val tag = patch.name.substringBeforeLast('.').replace(Regex("[\\\\/:*?\"<>|\\[\\]\\p{Cntrl}]"), " ").replace(Regex("\\s+"), " ").trim().take(40).ifEmpty { "patch" }
+                    val dest = File(src.parentFile, "${src.nameWithoutExtension} [$tag].${src.extension}")
+                    if (dest.exists()) throw app.odinsetup.library.RomPatch.PatchException("la copie « ${dest.name} » existe déjà")
+                    dest.writeBytes(out)
+                    dest
+                }
+            }
+            result.fold(
+                { dest ->
+                    val map = _ui.value.patched + (dest.absolutePath to patch.name)
+                    saveMap("patched", map)
+                    _ui.update { it.copy(patched = map, patchBusy = false, patchMsg = "Fait : « ${dest.name} » est rangé à côté de l'original, qui n'a pas bougé.") }
+                    remember("Patch ${patch.name} appliqué à une copie de « ${game.title} »")
+                    scanLibrary()
+                },
+                { e -> _ui.update { it.copy(patchBusy = false, patchMsg = "${patch.name} : ${e.message ?: "échec"}. Rien n'a été modifié.") } },
+            )
+        }
+    }
+
+    /** Retire une copie patchée (jamais l'original). */
+    fun removePatched(path: String) {
+        if (path !in _ui.value.patched || !_ui.value.directFiles) return
+        viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { File(path).delete() } }
+            val map = _ui.value.patched - path
+            saveMap("patched", map)
+            _ui.update { it.copy(patched = map, patchMsg = "Copie retirée.") }
+            scanLibrary()
+        }
+    }
+
+    // ---- Dépôts suivis ----
+
+    private fun saveFollowed(list: List<Followed>) {
+        prefs.setLines("followed", list.map { "${it.key}\t${it.seen}\t${it.latest}\t${it.checkedAt}" })
+        _ui.update { it.copy(followed = list) }
+    }
+
+    private suspend fun latestOf(ref: app.odinsetup.catalog.RepoRef): Result<String?> = runCatching {
+        val r = http.get(ref.latestUrl)
+        when {
+            r.code == 404 -> null
+            r.code == 403 || r.code == 429 -> throw IllegalStateException("limite de demandes atteinte, réessaie plus tard")
+            r.code !in 200..299 -> throw IllegalStateException("réponse ${r.code}")
+            else -> app.odinsetup.catalog.Repos.latestTag(r.body)
+        }
+    }
+
+    /** Suit un dépôt (« auteur/depot » ou son adresse) : l'appli retient sa dernière version et signalera la suivante. */
+    fun followRepo(input: String) {
+        val ref = app.odinsetup.catalog.Repos.parse(input)
+        if (ref == null) { _ui.update { it.copy(reposMsg = "Dépôt non reconnu. Écris « auteur/depot » ou colle son adresse GitHub ou Codeberg.") }; return }
+        if (_ui.value.followed.any { it.key == ref.key }) { _ui.update { it.copy(reposMsg = "${ref.label} est déjà suivi.") }; return }
+        if (_ui.value.reposBusy) return
+        _ui.update { it.copy(reposBusy = true, reposMsg = null) }
+        viewModelScope.launch {
+            val res = latestOf(ref)
+            val msg = res.fold(
+                { tag ->
+                    if (tag == null) "${ref.label} ne publie pas de versions : il n'y a rien à suivre. Tu peux toujours ouvrir sa page."
+                    else { saveFollowed(_ui.value.followed + Followed(ref.key, tag, tag, System.currentTimeMillis())); "${ref.label} suivi. Dernière version : $tag." }
+                },
+                { e -> "${ref.label} : ${e.message ?: "pas de réponse"}." },
+            )
+            _ui.update { it.copy(reposBusy = false, reposMsg = msg) }
+        }
+    }
+
+    fun unfollowRepo(key: String) = saveFollowed(_ui.value.followed.filter { it.key != key })
+
+    /** L'utilisateur a vu la nouvelle version : elle n'est plus signalée. */
+    fun markRepoSeen(key: String) = saveFollowed(_ui.value.followed.map { if (it.key == key) it.copy(seen = it.latest) else it })
+
+    /** Regarde si les dépôts suivis ont sorti une version. Sans [force], pas plus d'une fois toutes les six heures. */
+    fun checkRepos(force: Boolean = false) {
+        val list = _ui.value.followed
+        if (list.isEmpty() || _ui.value.reposBusy) return
+        val now = System.currentTimeMillis()
+        if (!force && list.all { now - it.checkedAt < 6 * 3600_000L }) return
+        _ui.update { it.copy(reposBusy = true, reposMsg = null) }
+        viewModelScope.launch {
+            var failed = 0
+            val out = list.map { f ->
+                val ref = app.odinsetup.catalog.Repos.parse(f.key) ?: return@map f
+                latestOf(ref).fold({ tag -> f.copy(latest = tag ?: f.latest, checkedAt = now) }, { failed++; f })
+            }
+            saveFollowed(out)
+            val fresh = out.count { it.isNew }
+            _ui.update { it.copy(reposBusy = false, reposMsg = when { failed > 0 -> "$failed dépôt(s) n'ont pas répondu."; fresh > 0 -> "$fresh nouvelle(s) version(s)."; else -> "Rien de nouveau." }) }
         }
     }
 
@@ -3062,3 +3408,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+private fun readMap(prefs: Prefs, key: String): Map<String, String> =
+    prefs.lines(key).mapNotNull { l -> val i = l.indexOf('\t'); if (i <= 0) null else l.substring(0, i) to l.substring(i + 1) }.toMap()
+
+private fun readHistory(prefs: Prefs): List<HistoryLine> = prefs.lines("history").mapNotNull { l ->
+    val f = l.split('\t', limit = 3)
+    if (f.size < 3) null else f[0].toLongOrNull()?.let { HistoryLine(it, f[2], f[1] == "1") }
+}
+
+private fun readFollowed(prefs: Prefs): List<Followed> = prefs.lines("followed").mapNotNull { l ->
+    val f = l.split('\t')
+    if (f.size < 4) null else Followed(f[0], f[1], f[2], f[3].toLongOrNull() ?: 0L)
+}
+
+/** Empreinte CRC32 d'un fichier, lue par morceaux. */
+private fun crcOfFile(f: File): Long = runCatching {
+    val crc = java.util.zip.CRC32()
+    f.inputStream().use { input -> val buf = ByteArray(1 shl 16); while (true) { val n = input.read(buf); if (n < 0) break; crc.update(buf, 0, n) } }
+    crc.value
+}.getOrDefault(-1L)

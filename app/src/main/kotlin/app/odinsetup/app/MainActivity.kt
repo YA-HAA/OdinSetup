@@ -71,6 +71,8 @@ private fun Root() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val vm: AppViewModel = androidx.lifecycle.viewmodel.compose.viewModel()
     val ui by vm.ui.collectAsState()
+    // Thème de couleurs : appliqué avant le premier dessin, puis à chaque changement.
+    remember(ui.theme) { Skin.use(ui.theme); ui.theme }
     // Première ouverture (rien d'installé) : l'installateur, rangé dans l'Atelier. Ensuite : l'accueil.
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if (Prefs(context).startOnLibrary) 0 else 4) }
     var subs by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(IntArray(mainTabs.size)) }
@@ -126,8 +128,16 @@ private fun Root() {
                 when (tab) {
                     0 -> AccueilScreen(vm, ui, onOpenGames = { goto(1, 0) }, onOpenAtelier = { tab = 4 })
                     1 -> when (sub) { 0 -> LibraryScreen(vm, goto); 1 -> CollectionsScreen(vm, ui); else -> SearchScreen(vm, ui, goto) }
-                    2 -> PortsScreen(vm, ui, sub, onDiscover = { tab = 3 })
-                    3 -> if (sub == 0) CatalogScreen() else AppsScreen()
+                    2 -> PortsScreen(vm, ui, sub, onDiscover = { goto(3, 1) })
+                    3 -> when (sub) {
+                        0 -> DecouvrirHub(vm, ui) { goto(3, it) }
+                        1 -> CatalogScreen()
+                        2 -> AppsScreen()
+                        3 -> HomebrewScreen(vm, ui)
+                        4 -> ModsScreen(vm, ui)
+                        5 -> ThemesScreen(vm, ui)
+                        else -> ReposScreen(vm, ui)
+                    }
                     else -> when (sub) { 0 -> HomeScreen(onOpenTools = { tab = 0 }); 1 -> BoosterScreen(); else -> SettingsScreen() }
                 }
             }

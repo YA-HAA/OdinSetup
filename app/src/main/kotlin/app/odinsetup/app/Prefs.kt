@@ -111,6 +111,17 @@ class Prefs(context: Context) {
     var dlConsoles: Boolean
         get() = p.getBoolean("dl_consoles", true)
         set(v) { p.edit().putBoolean("dl_consoles", v).apply() }
+    /** Couleurs de l'interface (nom du thème). */
+    var theme: String
+        get() = p.getString("theme", "Ambre").orEmpty()
+        set(v) { p.edit().putString("theme", v).apply() }
+    /** Garder, avant chaque mise à jour d'une appli, la version installée pour pouvoir y revenir. */
+    var keepPrevious: Boolean
+        get() = p.getBoolean("keep_previous", true)
+        set(v) { p.edit().putBoolean("keep_previous", v).apply() }
+    /** Texte libre sur plusieurs lignes : dépôts suivis, historique, homebrew installés, copies patchées, mises à jour ignorées. */
+    fun lines(key: String): List<String> = p.getString(key, "").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
+    fun setLines(key: String, v: List<String>) { p.edit().putString(key, v.joinToString("\n")).apply() }
     /** Garder aussi la fiche de chaque jeu (année, genre, joueurs, note, résumé). */
     var dlInfos: Boolean
         get() = p.getBoolean("dl_infos", true)

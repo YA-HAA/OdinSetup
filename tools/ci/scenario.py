@@ -539,6 +539,73 @@ if tap("^Jeux PC$", 5):
     nocrash("jeux PC")
 else: ko("sous-menu Jeux PC introuvable")
 tap("^Recomp et décomp$", 5)
+# ---- Découvrir : à la une, thèmes, listes GitHub, patchs, homebrew
+if tap("^Découvrir$", 6):
+    time.sleep(1.5); ns = scr("(Découvrir, à la une)"); shot_ci("decouvrir")
+    if has(ns, "^Nouveau pour toi$") and has(ns, "^Téléchargements$") and has(ns, "^Homebrew$"): ok("Découvrir s'ouvre sur « À la une »")
+    else: ko("« À la une » incomplet dans Découvrir")
+    if tap("^Thèmes$", 5):
+        ns = scr("(thèmes)")
+        if has(ns, "^Thème actuel$") and len(has(ns, "^Appliquer$")) >= 3: ok("les thèmes sont proposés, l'actuel est indiqué")
+        else: ko("écran Thèmes incomplet")
+        # Le premier « Appliquer » est celui du deuxième thème (le premier est l'actuel) ; on l'applique, on regarde, puis on remet celui d'origine.
+        if tap("^Appliquer$", 4, ns=ns):
+            time.sleep(1); shot_ci("theme-change"); ns = scr("(thème changé)")
+            names = [n["text"] for n in ns]
+            if "Thème actuel" in names and names.index("Thème actuel") > names.index("Appliquer"): ok("un appui change de thème")
+            else: ko("le thème n'a pas changé")
+            tap("^Appliquer$", 4, ns=ns); time.sleep(1)
+        nocrash("thèmes")
+    else: ko("sous-menu Thèmes introuvable")
+    if tap("^Listes GitHub$", 5):
+        ns = scr("(listes GitHub)"); shot_ci("listes-github")
+        if has(ns, "^kalasyan/recompa$") and has(ns, "^Ajouter un dépôt$") and has(ns, "^Suivre$"): ok("les projets à connaître sont listés, avec « Suivre »")
+        else: ko("écran Listes GitHub incomplet")
+        if tap("^Ajouter un dépôt$", 4, ns=ns):
+            tap("^auteur/depot ou adresse$", 4); sh("input text abc"); time.sleep(1); hide_ime()
+            tap("^Suivre$", 5); time.sleep(1)
+            if has(scr("(dépôt refusé)"), "Dépôt non reconnu"): ok("un dépôt mal écrit est refusé avec une explication")
+            else: ko("aucun message pour un dépôt mal écrit")
+        nocrash("listes GitHub")
+    else: ko("sous-menu Listes GitHub introuvable")
+    # Patch : un vrai fichier IPS posé dans OdinSetup/Patchs, appliqué sur une copie du jeu factice, puis la copie retirée.
+    sh("mkdir -p /sdcard/OdinSetup/Patchs && printf 'PATCH\\000\\000\\000\\000\\002ZZEOF' > '/sdcard/OdinSetup/Patchs/Sonic Test FR.ips'")
+    if tap("^Mods et packs$", 5):
+        time.sleep(2); ns = scr("(mods et packs)"); shot_ci("mods")
+        if has(ns, r"^Sonic Test FR\.ips$") and has(ns, "^Pour : Sonic Test"): ok("le patch posé dans le dossier est trouvé et rattaché à son jeu")
+        else: ko("le patch posé dans OdinSetup/Patchs n'est pas reconnu")
+        if tap("^Appliquer$", 4, ns=ns):
+            time.sleep(4); ns = scr("(après le patch)")
+            made = sh("ls /sdcard/Gaming/Roms/megadrive/").strip().splitlines()
+            copy = [f for f in made if "[Sonic Test FR]" in f]
+            head = sh(f"head -c 2 '/sdcard/Gaming/Roms/megadrive/{copy[0]}'") if copy else ""
+            orig = sh("head -c 2 '/sdcard/Gaming/Roms/megadrive/Sonic Test (Europe).md'")
+            if has(ns, "^Fait : ") and copy and head == "ZZ" and orig != "ZZ": ok(f"patch appliqué sur une copie ({copy[0]}), original intact")
+            else: ko(f"patch : message ou fichiers inattendus (copies {copy}, début de la copie {head!r}, de l'original {orig!r})")
+            f, cur = find_scroll("^Retirer$", 4)
+            if f:
+                tapn(f[0]); time.sleep(4)
+                left = [x for x in sh("ls /sdcard/Gaming/Roms/megadrive/").splitlines() if "[Sonic Test FR]" in x]
+                if not left: ok("la copie patchée se retire, l'original reste")
+                else: ko("la copie patchée n'a pas été retirée")
+            else: ko("bouton « Retirer » de la copie patchée introuvable")
+            for _ in range(3): swipe_down()
+        f, cur = find_scroll("^PCSX2/pcsx2_patches$", 4)
+        if f: ok("les sources à connaître sont listées")
+        else: ko("les sources à connaître manquent dans Mods et packs")
+        for _ in range(4): swipe_down()
+        nocrash("mods et packs")
+    else: ko("sous-menu Mods et packs introuvable")
+    sh("rm -rf /sdcard/OdinSetup/Patchs")
+    if tap("^Homebrew$", 5):
+        time.sleep(6); ns = scr("(homebrew)"); shot_ci("homebrew")
+        if has(ns, "^Des jeux gratuits, proposés par leurs auteurs$") and has(ns, "^Game Boy Advance$") and has(ns, "^Chercher$"): ok("l'écran Homebrew est là")
+        else: ko("écran Homebrew incomplet")
+        got = has(ns, "^Installer$"); err = has(ns, "Catalogue injoignable")
+        info(f"catalogue en ligne : {len(got)} jeu(x) proposés à l'écran" + (f", message : {err[0]['text'][:120]}" if err else "") + "".join(f" | {n['text'][:60]}" for n in ns if "résultat(s)" in n["text"]))
+        nocrash("homebrew")
+    else: ko("sous-menu Homebrew introuvable")
+else: ko("onglet Découvrir introuvable")
 for m, t in (("Découvrir", "Émulateurs"), ("Découvrir", "Mes applis"), ("Atelier", "Optimisation"), ("Atelier", "Réglages")):
     tap(f"^{m}$", 6)
     if tap(f"^{t}$", 6): time.sleep(2); scr(f"({m} : {t})"); nocrash(f"sous-menu {t}")

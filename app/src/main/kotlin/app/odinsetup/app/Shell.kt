@@ -28,20 +28,37 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Couleurs de la nouvelle interface (maquette validée) : fond sombre, un seul accent ambre. */
+/** Un jeu de couleurs : le fond, les surfaces, et l'accent (avec la couleur du texte posé dessus). */
+internal class Palette(val name: String, val about: String, val bg: Color, val surface: Color, val surface2: Color, val line: Color, val accent: Color, val onAccent: Color)
+
+/** Thèmes proposés dans Découvrir › Thèmes. Le premier est celui de la maquette validée. */
+internal val palettes = listOf(
+    Palette("Ambre", "Sombre, accent ambre : celui d'origine", Color(0xFF0C0E13), Color(0xFF151922), Color(0xFF171B24), Color(0xFF232836), Color(0xFFFFB547), Color(0xFF14110A)),
+    Palette("Néon", "Noir profond, accent rose vif", Color(0xFF08080D), Color(0xFF14121C), Color(0xFF181624), Color(0xFF2A2440), Color(0xFFFF4FA3), Color(0xFF16040D)),
+    Palette("Menthe", "Vert nuit, accent menthe", Color(0xFF0A1110), Color(0xFF121C1A), Color(0xFF15211F), Color(0xFF21322E), Color(0xFF5FE0B0), Color(0xFF04150F)),
+    Palette("Océan", "Bleu nuit, accent cyan", Color(0xFF0A0F16), Color(0xFF121A26), Color(0xFF15202E), Color(0xFF213044), Color(0xFF5CC8FF), Color(0xFF03121C)),
+    Palette("Console grise", "Gris anthracite, accent rouge", Color(0xFF111214), Color(0xFF1B1D21), Color(0xFF1F2126), Color(0xFF2E3138), Color(0xFFFF5A52), Color(0xFF180403)),
+)
+
+/** Couleurs de l'interface. Elles changent d'un coup quand l'utilisateur choisit un thème : tous les écrans qui les lisent se redessinent. */
 internal object Skin {
-    val bg = Color(0xFF0C0E13)
-    val surface = Color(0xFF151922)
-    val surface2 = Color(0xFF171B24)
-    val line = Color(0xFF232836)
+    var bg by mutableStateOf(palettes[0].bg); private set
+    var surface by mutableStateOf(palettes[0].surface); private set
+    var surface2 by mutableStateOf(palettes[0].surface2); private set
+    var line by mutableStateOf(palettes[0].line); private set
+    var accent by mutableStateOf(palettes[0].accent); private set
+    var onAccent by mutableStateOf(palettes[0].onAccent); private set
     val text = Color(0xFFEEF0F4)
     val muted = Color(0xFFB5BAC6)
     val soft = Color(0xFFC9CEDA)
-    val accent = Color(0xFFFFB547)
-    val onAccent = Color(0xFF14110A)
     val ok = Color(0xFF6FD08C)
     val warn = Color(0xFFF2994A)
     val blue = Color(0xFF7CC4F2)
+
+    fun use(name: String) {
+        val p = palettes.firstOrNull { it.name == name } ?: palettes[0]
+        bg = p.bg; surface = p.surface; surface2 = p.surface2; line = p.line; accent = p.accent; onAccent = p.onAccent
+    }
 }
 
 /** Les cinq onglets, dans l'ordre : jouer à gauche, installer au milieu, régler à droite. */
@@ -52,7 +69,7 @@ internal val subTabs = listOf(
     emptyList(),
     listOf("Consoles", "Collections", "Recherche"),
     listOf("Recomp et décomp", "Switch natif", "Jeux PC"),
-    listOf("Émulateurs", "Mes applis"),
+    listOf("À la une", "Émulateurs", "Mes applis", "Homebrew", "Mods et packs", "Thèmes", "Listes GitHub"),
     listOf("Installation", "Optimisation", "Réglages"),
 )
 

@@ -183,7 +183,8 @@ private fun NameDialog(title: String, onDismiss: () -> Unit, onOk: (String) -> U
 /** Endroits de l'appli que la recherche sait ouvrir : libellé, onglet, sous-menu. */
 private val places = listOf(
     Triple("Installation des émulateurs", 4, 0), Triple("Optimisation de l'appareil", 4, 1), Triple("Réglages", 4, 2), Triple("Auto-test", 4, 2),
-    Triple("Diagnostic", 4, 2), Triple("Jaquettes et compte ScreenScraper", 4, 2), Triple("Catalogue des émulateurs", 3, 0), Triple("Mes applis installées", 3, 1),
+    Triple("Diagnostic", 4, 2), Triple("Jaquettes et compte ScreenScraper", 4, 2), Triple("Catalogue des émulateurs", 3, 1), Triple("Mes applis installées et retour en arrière", 3, 2), Triple("Homebrew : jeux gratuits", 3, 3),
+    Triple("Mods, patchs et traductions", 3, 4), Triple("Thèmes et couleurs", 3, 5), Triple("Listes GitHub et dépôts suivis", 3, 6),
     Triple("Collections", 1, 1), Triple("Ports : recomp et décomp", 2, 0), Triple("Switch natif (Peanuts Native)", 2, 1), Triple("Jeux PC avec DroidDeck", 2, 2),
 )
 
@@ -212,7 +213,7 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
                         e.id == app.odinsetup.catalog.CatalogExtras.PEANUTS -> onGoto(2, 1)
                         e.group == app.odinsetup.catalog.ConsoleGroup.PORTS -> onGoto(2, 0)
                         e.group == app.odinsetup.catalog.ConsoleGroup.PC -> onGoto(2, 2)
-                        else -> onGoto(3, if (e.installedVersion != null) 1 else 0)
+                        else -> onGoto(3, if (e.installedVersion != null) 2 else 1)
                     }
                 }
             }

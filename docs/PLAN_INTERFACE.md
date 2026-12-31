@@ -36,18 +36,21 @@ L'appli ne télécharge jamais de jeux du commerce, de BIOS ni de clés.
    processus enfants levée ou remise par Shizuku. Le catalogue de Recompa n'est pas repris (géré en privé, aucune autorisation de
    réutilisation) : Recompa s'installe et s'ouvre depuis la liste. `tools/ci/check_ports.py` vérifie les dépôts à chaque test en ligne.
    Reporté : liste des jeux de DroidDeck (non vérifiable), profil pour les jeux PC (lot 5).
-4. Découvrir : homebrew (Homebrew Hub), mods et packs (patchs PCSX2, NXGraphicsPatches, traductions par patch), thèmes, listes GitHub
-   avec dépôts à suivre, file de téléchargements, retour en arrière après une mise à jour.
+4. **Fait** — Découvrir : sous-menus À la une / Émulateurs / Mes applis / Homebrew / Mods et packs / Thèmes / Listes GitHub.
+   Homebrew : catalogue public de Homebrew Hub lu page par page (`HomebrewHub.kt`, API hh3.gbdev.io), jamais de « hackrom », le jeu est
+   rangé dans le dossier de sa console. Patchs IPS / BPS / UPS (`RomPatch.kt`) posés dans `OdinSetup/Patchs`, appliqués sur une copie.
+   Cinq thèmes de couleurs (`Skin`). Dépôts à connaître et dépôts suivis (GitHub, Codeberg), avec signalement des nouvelles versions.
+   Historique des installations. Retour en arrière : l'APK installé est gardé dans `OdinSetup/Retour` avant chaque mise à jour, puis
+   réinstallé par-dessus (`pm install -r -d`) ; la mise à jour quittée est mise de côté.
+   Reporté : installation automatique des mods propres à chaque émulateur (écran large PS2, 60 i/s Switch, textures HD, codes) — à faire
+   avec des essais sur l'appareil ; sous-menu Outils (déjà dans le catalogue des émulateurs) ; pause de la file de téléchargements.
 5. Atelier : à régler (chaque souci avec son bouton), diagnostic de lancement, appareil et profils (Éco, Équilibré, Max), mode Salon,
    copie de l'installation vers un autre appareil.
 
 ## À vérifier avant de coder le lot concerné
 
-- Lot 4, déjà relevé : Homebrew Hub (gbdev/database) est en GPLv3 pour le projet, mais chaque jeu garde sa propre licence : ne proposer
-  que les entrées dont la licence autorise la redistribution, et lire le schéma (`schemas/`) pour le champ exact. Game Boy et Game Boy Color
-  seulement dans ce dépôt (GBA et NES ont leurs propres bases). PCSX2/pcsx2_patches : aucune licence affichée, patchs faits pour être
-  livrés avec PCSX2 ; vérifier d'abord ce que NetherSX2 embarque déjà avant d'en télécharger.
-- Lot 4, reste à vérifier : NXGraphicsPatches (licence), GameBanana (conditions de l'API), sources de thèmes.
+- Homebrew Hub : API documentée dans gbdev/homebrewhub (API.md) ; chaque jeu garde sa licence, affichée sur sa ligne.
+- Mods par émulateur : PCSX2/pcsx2_patches n'affiche pas de licence ; vérifier ce que NetherSX2 embarque déjà avant tout téléchargement.
 
 ## Vues de console (insertion réaliste)
 
