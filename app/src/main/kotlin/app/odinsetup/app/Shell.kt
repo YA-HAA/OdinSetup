@@ -23,30 +23,45 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Un jeu de couleurs : le fond, les surfaces, et l'accent (avec la couleur du texte posé dessus). */
-internal class Palette(val name: String, val about: String, val bg: Color, val surface: Color, val surface2: Color, val line: Color, val accent: Color, val onAccent: Color)
+/**
+ * Un thème : le fond (du haut [top] vers le bas [bg], avec une lueur [glow] dans un coin), les surfaces posées dessus, et l'accent
+ * (avec la couleur du texte posé dessus).
+ */
+internal class Palette(
+    val name: String, val about: String, val top: Color, val bg: Color, val glow: Color,
+    val surface: Color, val surface2: Color, val line: Color, val accent: Color, val onAccent: Color,
+)
 
-/** Thèmes proposés dans Découvrir › Thèmes. Le premier est celui de la maquette validée. */
+/** Thèmes proposés dans Découvrir › Thèmes. Le premier est celui de la maquette validée. Chacun a son fond, pas seulement son accent. */
 internal val palettes = listOf(
-    Palette("Ambre", "Sombre, accent ambre : celui d'origine", Color(0xFF0C0E13), Color(0xFF151922), Color(0xFF171B24), Color(0xFF232836), Color(0xFFFFB547), Color(0xFF14110A)),
-    Palette("Néon", "Noir profond, accent rose vif", Color(0xFF08080D), Color(0xFF14121C), Color(0xFF181624), Color(0xFF2A2440), Color(0xFFFF4FA3), Color(0xFF16040D)),
-    Palette("Menthe", "Vert nuit, accent menthe", Color(0xFF0A1110), Color(0xFF121C1A), Color(0xFF15211F), Color(0xFF21322E), Color(0xFF5FE0B0), Color(0xFF04150F)),
-    Palette("Océan", "Bleu nuit, accent cyan", Color(0xFF0A0F16), Color(0xFF121A26), Color(0xFF15202E), Color(0xFF213044), Color(0xFF5CC8FF), Color(0xFF03121C)),
-    Palette("Console grise", "Gris anthracite, accent rouge", Color(0xFF111214), Color(0xFF1B1D21), Color(0xFF1F2126), Color(0xFF2E3138), Color(0xFFFF5A52), Color(0xFF180403)),
+    Palette("Ambre", "Bleu nuit réchauffé d'ambre : celui d'origine", Color(0xFF211A0C), Color(0xFF0C0E13), Color(0x38FFB547), Color(0xFF171A22), Color(0xFF1C2029), Color(0xFF282E3C), Color(0xFFFFB547), Color(0xFF14110A)),
+    Palette("Néon", "Violet profond, lueur rose", Color(0xFF34104F), Color(0xFF09060F), Color(0x55FF4FA3), Color(0xFF1A1230), Color(0xFF21183B), Color(0xFF3A2A63), Color(0xFFFF4FA3), Color(0xFF16040D)),
+    Palette("Menthe", "Vert sapin, lueur menthe", Color(0xFF0C4038), Color(0xFF06100E), Color(0x405FE0B0), Color(0xFF0F211D), Color(0xFF142A25), Color(0xFF214239), Color(0xFF5FE0B0), Color(0xFF04150F)),
+    Palette("Océan", "Bleu des grands fonds, lueur cyan", Color(0xFF0E3A66), Color(0xFF050A13), Color(0x405CC8FF), Color(0xFF0F1D30), Color(0xFF14263C), Color(0xFF213A57), Color(0xFF5CC8FF), Color(0xFF03121C)),
+    Palette("Crépuscule", "Prune et orange, comme un coucher de soleil", Color(0xFF6A2250), Color(0xFF140A1E), Color(0x55FF8A3D), Color(0xFF24142F), Color(0xFF2D1A3B), Color(0xFF472D5C), Color(0xFFFF9A4D), Color(0xFF1F0D02)),
+    Palette("Game Boy", "Vert olive de l'écran à cristaux", Color(0xFF44561A), Color(0xFF0D1307), Color(0x409BBC0F), Color(0xFF19230E), Color(0xFF1F2C12), Color(0xFF34481C), Color(0xFFB4DC32), Color(0xFF0F1A03)),
+    Palette("Arcade", "Rouge sombre de salle de jeux, néon jaune", Color(0xFF5A1018), Color(0xFF0C0606), Color(0x45FFD23F), Color(0xFF1E1011), Color(0xFF271617), Color(0xFF442425), Color(0xFFFFD23F), Color(0xFF1A1300)),
+    Palette("Console grise", "Gris clair de console, accent rouge", Color(0xFF4A4D55), Color(0xFF1B1C20), Color(0x26FFFFFF), Color(0xFF282A2F), Color(0xFF2F3137), Color(0xFF41444C), Color(0xFFFF5A52), Color(0xFF180403)),
 )
 
 /** Couleurs de l'interface. Elles changent d'un coup quand l'utilisateur choisit un thème : tous les écrans qui les lisent se redessinent. */
 internal object Skin {
+    var top by mutableStateOf(palettes[0].top); private set
     var bg by mutableStateOf(palettes[0].bg); private set
+    var glow by mutableStateOf(palettes[0].glow); private set
     var surface by mutableStateOf(palettes[0].surface); private set
     var surface2 by mutableStateOf(palettes[0].surface2); private set
     var line by mutableStateOf(palettes[0].line); private set
@@ -61,8 +76,19 @@ internal object Skin {
 
     fun use(name: String) {
         val p = palettes.firstOrNull { it.name == name } ?: palettes[0]
-        bg = p.bg; surface = p.surface; surface2 = p.surface2; line = p.line; accent = p.accent; onAccent = p.onAccent
+        top = p.top; bg = p.bg; glow = p.glow; surface = p.surface; surface2 = p.surface2; line = p.line; accent = p.accent; onAccent = p.onAccent
     }
+}
+
+/**
+ * Fond d'un thème : dégradé du haut vers le bas, et une lueur de la couleur d'accent dans le coin en haut à droite.
+ * [strength] atténue le tout (mode console et insertion : le fond passe derrière des images).
+ */
+internal fun Modifier.themeBackdrop(top: Color = Skin.top, bg: Color = Skin.bg, glow: Color = Skin.glow, strength: Float = 1f): Modifier = drawBehind {
+    drawRect(bg)
+    drawRect(Brush.verticalGradient(0f to top.copy(alpha = strength), 0.62f to bg.copy(alpha = 0f)))
+    val r = maxOf(size.width, size.height) * 0.75f
+    drawRect(Brush.radialGradient(listOf(glow.copy(alpha = glow.alpha * strength), Color.Transparent), center = androidx.compose.ui.geometry.Offset(size.width * 0.88f, 0f), radius = r))
 }
 
 /** Les cinq onglets, dans l'ordre : jouer à gauche, installer au milieu, régler à droite. */
@@ -118,7 +144,16 @@ internal fun Picto(id: Int, tint: Color, size: Dp, modifier: Modifier = Modifier
 
 /** Barre du haut : le nom de l'appli (sur écran large) et les cinq onglets. */
 @Composable
-internal fun TopBar(tab: Int, wide: Boolean, onTab: (Int) -> Unit) {
+internal fun TopBar(tab: Int, wide: Boolean, searching: Boolean = false, onSearch: () -> Unit = {}, onTab: (Int) -> Unit) {
+    // La loupe : toujours au même endroit, à droite des onglets, sur tous les écrans.
+    val loupe: @Composable () -> Unit = {
+        Box(
+            Modifier.size(42.dp).focusRing(androidx.compose.foundation.shape.CircleShape).clip(androidx.compose.foundation.shape.CircleShape)
+                .background(if (searching) Skin.accent else Skin.line).clickable(onClickLabel = "Rechercher", role = Role.Button, onClick = onSearch)
+                .semantics { contentDescription = "Rechercher" },
+            contentAlignment = Alignment.Center,
+        ) { Picto(R.drawable.ic_m_search, if (searching) Skin.onAccent else Skin.text, 22.dp) }
+    }
     // Écran étroit (téléphone tenu debout) : les cinq onglets se partagent la largeur, aucun ne sort de l'écran.
     if (!wide) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -132,14 +167,16 @@ internal fun TopBar(tab: Int, wide: Boolean, onTab: (Int) -> Unit) {
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
                     Picto(tabIcons[i], fg, 20.dp)
-                    Text(t, color = fg, fontSize = 11.5.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
+                    Text(t, color = fg, fontSize = 11.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
             }
+            Box(Modifier.padding(start = 4.dp)) { loupe() }
         }
         return
     }
+    Row(Modifier.fillMaxWidth().padding(end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        Modifier.weight(1f).horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("ODIN·SETUP", Modifier.padding(end = 14.dp), color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
@@ -154,6 +191,8 @@ internal fun TopBar(tab: Int, wide: Boolean, onTab: (Int) -> Unit) {
                 Text(t, color = fg, fontSize = 15.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
             }
         }
+    }
+    loupe()
     }
 }
 
