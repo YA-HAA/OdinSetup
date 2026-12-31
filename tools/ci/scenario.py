@@ -109,6 +109,12 @@ def find_scroll(pat, tries=6):
         if f: return f, cur
         swipe_up()
     return [], scr()
+def outil_liste(pat, secs=6):
+    """Mode liste : les outils (Actualiser, Analyser les ROMs…) sont rangés dans le menu rond à droite des consoles."""
+    if not tap("^Outils de la liste$", secs): return False
+    time.sleep(0.8)
+    if tap(pat, 5): return True
+    key("BACK"); time.sleep(0.8); return False
 def hide_ime():
     # Clavier à l'écran ouvert : Retour le ferme (sans clavier, Retour quitterait les outils : on ne l'envoie donc que s'il est là).
     if "mInputShown=true" in sh("dumpsys input_method"): key("BACK"); time.sleep(1)
@@ -286,16 +292,26 @@ def etape_telephone():
             if m == "Atelier": time.sleep(1.5); shot_ci("tel-atelier-menu")
             for t in subs:
                 if m == "Atelier": tap("^Atelier$", 5)
-                f, _cur = [], None
-                for _ in range(3):
+                f, y = [], None
+                for _ in range(4):
                     cur = scr(); f = has(cur, f"^{re.escape(t)}$")
                     if f: break
-                    # Le sous-menu peut être plus loin dans la rangée : on la fait glisser.
-                    bar = has(cur, "^(À la une|Recomp et décomp)$")
-                    y = bar[0]["cy"] if bar else 330
-                    sh(f"input swipe {int(PW*0.85)} {y} {int(PW*0.2)} {y} 300"); time.sleep(1)
+                    # Le sous-menu peut être plus loin dans la rangée : on la fait glisser (à la hauteur de n'importe lequel de ses boutons).
+                    bar = has(cur, "^(À la une|Émulateurs|Mes applis|Homebrew|Mods et packs|Listes GitHub|Recomp et décomp|Jeux PC)$")
+                    if bar: y = bar[0]["cy"]
+                    sh(f"input swipe {int(PW*0.85)} {y or 400} {int(PW*0.3)} {y or 400} 400"); time.sleep(1)
                 if not f: ko(f"téléphone : « {t} » introuvable dans {m}"); continue
                 tapn(f[0]); time.sleep(2.5); scr(f"(téléphone : {m} › {t})"); shot_ci(f"tel-{m}-{t}".lower().replace(" ", "-")); nocrash(f"téléphone : {m} › {t}")
+                if t == "Thèmes":
+                    # Un autre thème : le fond doit changer partout, pas seulement l'accent. On remet ensuite celui d'origine.
+                    b = has(scr(), "^Appliquer$")
+                    if len(b) >= 3:
+                        tapn(b[2]); time.sleep(2); shot_ci("tel-theme-autre")
+                        if tap("^Accueil$", 5): time.sleep(2); shot_ci("tel-theme-autre-accueil"); tap("^Découvrir$", 5); time.sleep(1.5)
+                        if not has(scr(), "^Appliquer$"): tap("^Thèmes$", 5); time.sleep(1.5)
+                        b = has(scr(), "^Appliquer$")
+                        if b: tapn(b[0]); time.sleep(1.5); ok("téléphone : changement de thème puis retour au thème d'origine")
+                    else: ko("téléphone : moins de trois thèmes proposés")
                 if t == "Réglages":
                     if tap("^Images et fiches des jeux$", 5): time.sleep(2); shot_ci("tel-reglages-images"); key("BACK"); time.sleep(1)
                     if tap("^Comptes et clés$", 5): time.sleep(2); shot_ci("tel-reglages-comptes"); key("BACK"); time.sleep(1)
@@ -320,12 +336,13 @@ nocrash("démarrage à vide")
 step("Ajout de 17 jeux factices et de musiques, puis « Actualiser »")
 for i in range(1, 9): mk("gba", f"Jeu Test GBA {i} (Europe).gba")
 for i in range(1, 5): mk("snes", f"Super Test {i} (USA).sfc")
+mk("ps2", "Archive Test.rar", 2048)
 mk("gb", "Pokemon Rouge (France).gb"); mk("n64", "Test 64 (Europe).z64"); mk("megadrive", "Sonic Test (Europe).md"); mk("psx", "Disque Test.cue", 200)
 QUICK = os.environ.get("QUICK") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "quick"))
 if QUICK:
     mk("gc", "Jeu Cube.iso")   # passage court : un jeu GameCube en plus, pour voir l'insertion sur une photo de console à couvercle
     # … et un jeu par façon d'entrer dans une console qu'on veut voir sur les vues détourées : volet, tiroir, fente à disque, deux écrans.
-    mk("nes", "Trappe Test (Europe).nes"); mk("ps2", "Tiroir Test.iso"); mk("wii", "Fente Test.iso"); mk("nds", "Deux Ecrans (Europe).nds")
+    mk("nes", "Trappe Test (Europe).nes"); mk("ps2", "Tiroir Test.iso"); mk("wii", "Fente Test.iso"); mk("nds", "Deux Ecrans (Europe).nds"); mk("switch", "Carte Test.nsp")
 os.makedirs("/tmp/roms/arcade", exist_ok=True)
 with zipfile.ZipFile("/tmp/roms/arcade/zzessai.zip", "w") as z: z.writestr("zzessai.rom", os.urandom(4096))
 sh(f"mkdir -p {ROMS} /sdcard/OdinSetup/Musique"); push("/tmp/roms/.", ROMS + "/")
@@ -411,10 +428,22 @@ try:
     sh("mkdir -p /sdcard/OdinSetup/Assets /sdcard/OdinSetup/Supports/support")
     push("/tmp/jaquette_defaut.png", "/sdcard/OdinSetup/Assets/jaquette_defaut.png")
     if os.environ.get("SCAN") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "scan")): push("/tmp/disque.png", "/sdcard/OdinSetup/Supports/support/Disque Test.png")
+    # Cartouche « scannée » large, avec de grandes marges transparentes : à l'insertion elle doit quand même avoir la largeur de la fente
+    # et son bord bas doit arriver sur la fente (l'image est recadrée sur sa partie visible).
+    cart = Image.new("RGBA", (800, 800), (0, 0, 0, 0)); d = ImageDraw.Draw(cart)
+    d.rounded_rectangle([150, 280, 650, 580], 18, fill=(90, 96, 110, 255)); d.rectangle([200, 320, 600, 500], fill=(230, 60, 60, 255)); d.rectangle([190, 545, 610, 580], fill=(235, 200, 70, 255))
+    cart.save("/tmp/cartouche.png")
+    if QUICK:
+        for n in ("Super Test 1 (USA)", "Trappe Test (Europe)"): push("/tmp/cartouche.png", f"/sdcard/OdinSetup/Supports/support/{n}.png")
+    # Passage court : une Switch factice aussi, pour voir le gros plan sur la fente quand la carte est minuscule.
+    def sw_f(d): d.rounded_rectangle([0, 50, 1043, 500], 40, fill=(44, 46, 52, 255)); d.rectangle([219, 109, 825, 438], fill=(16, 16, 20, 255)); d.rectangle([0, 50, 120, 500], fill=(0, 170, 220, 255)); d.rectangle([924, 50, 1043, 500], fill=(240, 70, 60, 255))
+    def sw_d(d): d.rounded_rectangle([0, 50, 1044, 500], 40, fill=(52, 54, 60, 255)); d.rectangle([731, 0, 836, 53], fill=(30, 30, 34, 255)); d.rectangle([0, 50, 120, 500], fill=(240, 70, 60, 255)); d.rectangle([925, 50, 1044, 500], fill=(0, 170, 220, 255))
+    def sw_t(d): d.rounded_rectangle([0, 50, 122, 500], 30, fill=(0, 150, 200, 255))
+    if QUICK: view("switch_face", (1044, 501), sw_f); view("switch_dos", (1045, 501), sw_d); view("switch_tranche", (123, 501), sw_t)
 except Exception as e:
     info(f"images factices non créées : {e}")
 if not tap("^Actualiser$"): ko("bouton Actualiser introuvable")
-expect(r"22 jeux trouvés" if QUICK else r"17 jeux trouvés", 40, "l'écran de bienvenue avec tous les jeux")
+expect(r"23 jeux trouvés" if QUICK else r"17 jeux trouvés", 40, "l'écran de bienvenue avec tous les jeux")
 nocrash("première lecture du dossier de jeux")
 
 step("Écran de bienvenue à la manette")
@@ -453,7 +482,7 @@ if QUICK:
             sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); tapn(b[0]); break
         sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
     else: ko("bouton d'auto-test introuvable")
-    for k in range(340):
+    for k in range(380):
         shot_ci(f"demo-{k:02d}")
         if k % 5 == 4 and has(scr(), "Test de la manette"): break
         time.sleep(0.4)
@@ -662,11 +691,39 @@ if not tap("^Liste$"): ko("bouton Liste introuvable")
 f = expect(r"^Tout \(\d+\)$", 15)
 if f and f[0]["text"] != "Tout (17)": ko(f"nombre de jeux : {f[0]['text']} au lieu de Tout (17)")
 ns = scr("(liste)")
-if tap("Chercher un jeu", ns=ns):
-    sh("input text Pokemon"); time.sleep(2); ns = scr("(recherche Pokemon)")
-    if has(ns, r"^Tout \(1\)$"): ok("la recherche filtre la liste")
-    else: ko("la recherche « Pokemon » ne donne pas 1 jeu")
-    key(*["DEL"] * 8, pause=0.15); hide_ime()
+if has(ns, "^Chercher un jeu$"): ko("le champ de recherche encombre encore le haut de la liste")
+if has(ns, "à extraire"): ok("le bandeau des fichiers compressés est affiché")
+else: ko("pas de bandeau pour l'archive .rar posée dans le dossier PS2")
+if tap("^Voir$", ns=ns):
+    cur = scr("(fichiers compressés)"); shot_ci("archives")
+    if has(cur, r"PlayStation 2 : 1 \.rar") and has(cur, "Lus directement"): ok("la fenêtre dit quoi extraire et quelles consoles lisent les zip")
+    else: ko("la fenêtre des fichiers compressés est incomplète")
+    tap("^Fermer$", 5); time.sleep(1)
+    if has(scr("(liste, annonce lue)"), "à extraire"): ko("le bandeau reste affiché après lecture")
+    else: ok("une fois lue, l'annonce se retire et laisse la place aux jeux")
+    if outil_liste("^Fichiers compressés"):
+        if has(scr(), r"PlayStation 2 : 1 \.rar"): ok("l'annonce reste disponible dans les outils de la liste")
+        else: ko("« Fichiers compressés » des outils n'ouvre pas la fenêtre")
+        tap("^Fermer$", 5); time.sleep(1)
+    else: ko("« Fichiers compressés » introuvable dans les outils de la liste")
+# Densité : une console de huit jeux, sans titre de console entre eux. Sur cet écran d'essai couché (428 dp de haut), au moins six jeux d'un coup.
+if tap(r"^Game Boy Advance \(8\)$", 6):
+    time.sleep(1.2); ns = scr("(liste, Game Boy Advance seule)"); shot_ci("liste-dense")
+    rows = [n for n in ns if re.search(r"^Jeu Test GBA \d$", n["text"])]
+    info(f"lignes de jeux visibles sans défiler : {len(rows)}")
+    if len(rows) >= 6: ok(f"la liste montre {len(rows)} jeux d'un coup")
+    else: ko(f"seulement {len(rows)} jeux visibles dans la liste")
+    tap(r"^Tout \(17\)$", 6); time.sleep(1)
+else: ko("bouton « Game Boy Advance (8) » introuvable dans la rangée des consoles")
+if tap("^Rechercher$", 6):
+    time.sleep(1.5); sh("input text Pokemon"); time.sleep(2); cur = scr("(loupe : Pokemon)"); shot_ci("loupe")
+    if has(cur, "^Pokemon Rouge$") and has(cur, "^JEUX ET PORTS$"): ok("la loupe trouve un jeu")
+    else: ko("la loupe ne trouve pas « Pokemon Rouge »")
+    key(*["DEL"] * 8, pause=0.15); sh("input text diagnostic"); time.sleep(2); hide_ime(); _f, cur = find_scroll("^Test, diagnostic et mise à jour$", 3)
+    if _f and has(cur, "^RÉGLAGES$"): ok("la loupe trouve aussi une catégorie des réglages")
+    else: ko("la loupe ne trouve pas les réglages pour « diagnostic »")
+    key(*["DEL"] * 11, pause=0.12); hide_ime(); tap("^Consoles$", 6); time.sleep(1.5)
+else: ko("loupe de recherche introuvable dans la barre du haut")
 chip = has(scr(), r"^Game Boy \(1\)$")
 if chip:
     info(f"pastille : {chip[0]}"); tapn(chip[0]); time.sleep(2)
@@ -685,14 +742,14 @@ for _ in range(40):
 else: ko("la reconnaissance des jeux ne se termine pas (plus de 4 minutes pour 17 jeux)")
 ns = scr("(liste, reconnaissance finie)")
 etape_liste()
-if tap("^Analyser les ROMs$", ns=ns):
+if outil_liste("^Analyser les ROMs$"):
     ns = scr("(analyse des ROMs)")
     if has(ns, "abîm|corromp|sain|ROM"): ok("le rapport d'analyse s'affiche")
     if not (tap("^Fermer$|^OK$|^Plus tard$|^Annuler$|^Laisser", ns=ns)): key("ESCAPE")
     nocrash("analyse des ROMs")
 else: ko("« Analyser les ROMs » introuvable ou grisé")
 ns = scr()
-if tap("^Renommer d'après les jaquettes$", ns=ns):
+if outil_liste("^Renommer d'après les jaquettes$"):
     ns = scr("(renommage)")
     if not tap("^Annuler$", ns=ns): info("pas de fenêtre de renommage (rien à renommer)")
     nocrash("renommage")
@@ -766,12 +823,14 @@ if tap("^Recherche$", 6):
     if has(ns, "^DANS L'APPLI$") and has(ns, "^Réglages$"): ok("elle trouve aussi les écrans de l'appli, sans tenir compte des accents")
     else: ko("la recherche « reglage » ne trouve pas l'écran Réglages")
     hide_ime()
-    if tap("^Réglages$", 5):
+    res = [n for n in scr() if n["text"] == "Réglages"]
+    if res:
+        tapn(res[0]); time.sleep(1.5)
         ns = scr("(après appui sur le résultat Réglages)")
         if has(ns, "^‹ Atelier$") and has(ns, "^Comptes et clés$"): ok("un appui sur le résultat ouvre Atelier › Réglages")
         else: ko("le résultat « Réglages » n'ouvre pas l'Atelier")
     tap("^Accueil$", 6); time.sleep(1); key("BUTTON_START"); time.sleep(1.5)
-    if has(scr("(après Start)"), "Rechercher un jeu, un port"): ok("Start ouvre la recherche depuis un autre onglet")
+    if has(scr("(après Start)"), "Rechercher un jeu, une console"): ok("Start ouvre la recherche depuis un autre onglet")
     else: ko("Start n'ouvre pas la recherche")
     hide_ime(); nocrash("recherche")
 else: ko("sous-menu Recherche introuvable")
@@ -939,6 +998,28 @@ if tap("^Découvrir$", 6):
             tap("^Suivre$", 5); time.sleep(1)
             if has(scr("(dépôt refusé)"), "Dépôt non reconnu"): ok("un dépôt mal écrit est refusé avec une explication")
             else: ko("aucun message pour un dépôt mal écrit")
+        # Un vrai dépôt ajouté par l'utilisateur : il se relie à une appli installée (GitHub peut refuser de répondre depuis le serveur d'essai).
+        if tap("^Ajouter un dépôt$", 4):
+            tap("^auteur/depot ou adresse$", 4); sh("input text YA-HAA/OdinSetup"); time.sleep(1); hide_ime()
+            tap("^Suivre$", 5)
+            f = ui.wait("^Relier une appli installée$|limite de demandes|pas de réponse|réponse \\d+|ne publie pas", 20)
+            cur = scr("(dépôt ajouté)"); shot_ci("depot-ajoute")
+            if has(cur, "^Relier une appli installée$"):
+                if has(cur, "^Installer l'appli$") and has(cur, "aucune appli reliée"): ok("un dépôt ajouté propose d'installer son appli ou de le relier à une appli installée")
+                else: ko("ligne du dépôt ajouté incomplète")
+                tap("^Relier une appli installée$", 4, ns=cur); time.sleep(2); cur = scr("(choix de l'appli à relier)"); shot_ci("depot-relier")
+                if has(cur, "^Relier YA-HAA/OdinSetup à une appli$"): ok("la fenêtre de choix de l'appli s'ouvre")
+                else: ko("pas de fenêtre pour choisir l'appli à relier")
+                pk = [n for n in cur if re.match(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)+$", n["text"])]
+                if pk:
+                    tapn(pk[0]); time.sleep(2.5); cur = scr("(dépôt relié)")
+                    if has(cur, "est relié à") and has(cur, "Appli reliée : "): ok(f"le dépôt est relié à {pk[0]['text']}, sa version installée s'affiche")
+                    else: ko("le lien entre le dépôt et l'appli ne s'affiche pas")
+                else:
+                    info("aucune appli installée par l'utilisateur sur le téléphone d'essai : rien à relier"); tap("^Fermer$", 4)
+                if tap("^Ne plus suivre$", 5): time.sleep(1.5)
+                if has(scr(), "^Relier une appli installée$|^Changer l'appli reliée$"): ko("le dépôt retiré est encore affiché")
+            else: info("GitHub n'a pas répondu depuis le serveur d'essai : ajout d'un vrai dépôt non vérifié")
         nocrash("listes GitHub")
     else: ko("sous-menu Listes GitHub introuvable")
     # Patch : un vrai fichier IPS posé dans OdinSetup/Patchs, appliqué sur une copie du jeu factice, puis la copie retirée.
@@ -1023,7 +1104,7 @@ if not has(ns, "^Jeux$"): info("onglets non visibles")
 tap("^Jeux$", 5); tap("^Consoles$", 3)
 if not has(scr(), "^Mode console$"): tap("^Liste$", 5)
 t = time.time()
-if not tap("^Actualiser$", 8): ko("Actualiser introuvable")
+if not outil_liste("^Actualiser$", 8): ko("Actualiser introuvable")
 f = []
 for _ in range(12):
     ns = scr(); f = has(ns, r"^Tout \((\d+)\)$")
