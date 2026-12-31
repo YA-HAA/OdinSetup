@@ -19,10 +19,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -59,10 +62,10 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             if (maxWidth > 700.dp) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.weight(2f).height(236.dp), { last?.let(vm::launchGame) }, onOpenGames, onOpenAtelier)
+                ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.weight(2f).height(236.dp), { last?.let(vm::play) }, onOpenGames, onOpenAtelier)
                 WeekCard(ui, byPath, Modifier.weight(1f).height(236.dp))
             } else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.fillMaxWidth(), { last?.let(vm::launchGame) }, onOpenGames, onOpenAtelier)
+                ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.fillMaxWidth(), { last?.let(vm::play) }, onOpenGames, onOpenAtelier)
                 WeekCard(ui, byPath, Modifier.fillMaxWidth())
             }
         }
@@ -105,16 +108,10 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
         val consoles = remember(ui.library) { ui.library.groupingBy { it.system }.eachCount().entries.sortedByDescending { it.value } }
         if (consoles.isNotEmpty()) {
             SectionTitle("Tes consoles")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            LaunchedEffect(consoles.size, ui.consoleLogos.size) { vm.ensureLogos() }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 items(consoles, key = { it.key }) { (sys, n) ->
-                    val shape = RoundedCornerShape(12.dp)
-                    Row(
-                        Modifier.focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button) { vm.openConsole(sys); onOpenGames() }.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(RomSystems.label(sys), color = Skin.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                        Text(n.toString(), color = Skin.muted, fontSize = 13.sp)
-                    }
+                    ConsoleTile(sys, n, ui.consoleLogos[sys], ui.consolePhotos[sys]) { vm.openConsole(sys); onOpenGames() }
                 }
             }
         }
@@ -127,34 +124,73 @@ private fun ResumeCard(
     game: Game?, played: Long, cover: String?, empty: Boolean, modifier: Modifier,
     onResume: () -> Unit, onOpenGames: () -> Unit, onOpenAtelier: () -> Unit,
 ) {
-    Row(
-        modifier.clip(RoundedCornerShape(22.dp)).background(Color(0xFF16233F)).padding(20.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp),
-    ) {
-        if (game != null) GameCase(game.system, game.title, cover, 150.dp, maxWidth = 150.dp)
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (game != null) {
-                Text("REPRENDRE · " + game.systemLabel.uppercase(), color = Skin.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(game.title, color = Skin.text, fontSize = 28.sp, lineHeight = 31.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(if (played > 0) playLabel(played) + " de jeu" else "Le temps de jeu se compte à partir de maintenant", color = Skin.soft, fontSize = 14.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SkinButton("Reprendre la partie", primary = true, onClick = onResume)
-                    SkinButton("Tous mes jeux", onClick = onOpenGames)
-                }
-            } else {
-                Text(if (empty) "BIENVENUE" else "PRÊT À JOUER", color = Skin.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
-                Text(if (empty) "Aucun jeu trouvé pour l'instant" else "Lance un jeu, il t'attendra ici", color = Skin.text, fontSize = 26.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold)
-                Text(
-                    if (empty) "Installe tes émulateurs depuis l'Atelier, pose tes jeux dans le dossier Roms, puis ouvre l'onglet Jeux."
-                    else "Le dernier jeu lancé s'affiche ici pour le reprendre en un appui.",
-                    color = Skin.soft, fontSize = 14.sp, lineHeight = 20.sp,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SkinButton("Ouvrir mes jeux", primary = true, onClick = onOpenGames)
-                    if (empty) SkinButton("Ouvrir l'Atelier", onClick = onOpenAtelier)
-                }
-            }
+    val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+    val box = modifier.clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(Skin.surface2, Skin.surface))).padding(if (narrow) 16.dp else 20.dp)
+    val texts: @Composable () -> Unit = {
+        if (game != null) {
+            Text("REPRENDRE · " + game.systemLabel.uppercase(), color = Skin.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(game.title, color = Skin.text, fontSize = if (narrow) 22.sp else 28.sp, lineHeight = if (narrow) 26.sp else 31.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(if (played > 0) playLabel(played) + " de jeu" else "Le temps de jeu se compte à partir de maintenant", color = Skin.soft, fontSize = 14.sp)
+        } else {
+            Text(if (empty) "BIENVENUE" else "PRÊT À JOUER", color = Skin.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 2.sp)
+            Text(if (empty) "Aucun jeu trouvé pour l'instant" else "Lance un jeu, il t'attendra ici", color = Skin.text, fontSize = if (narrow) 22.sp else 26.sp, lineHeight = if (narrow) 26.sp else 30.sp, fontWeight = FontWeight.Bold)
+            Text(
+                if (empty) "Installe tes émulateurs depuis l'Atelier, pose tes jeux dans le dossier Roms, puis ouvre l'onglet Jeux."
+                else "Le dernier jeu lancé s'affiche ici pour le reprendre en un appui.",
+                color = Skin.soft, fontSize = 14.sp, lineHeight = 20.sp,
+            )
         }
+    }
+    // Écran étroit : un bouton par ligne, sur toute la largeur, pour que le texte tienne toujours en entier.
+    val buttons: @Composable () -> Unit = {
+        val w = if (narrow) Modifier.fillMaxWidth() else Modifier
+        if (game != null) {
+            SkinButton("Reprendre la partie", primary = true, modifier = w, onClick = onResume)
+            SkinButton("Tous mes jeux", modifier = w, onClick = onOpenGames)
+        } else {
+            SkinButton("Ouvrir mes jeux", primary = true, modifier = w, onClick = onOpenGames)
+            if (empty) SkinButton("Ouvrir l'Atelier", modifier = w, onClick = onOpenAtelier)
+        }
+    }
+    if (narrow) Column(box, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (game != null) GameCase(game.system, game.title, cover, 104.dp, maxWidth = 104.dp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { texts() }
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+    } else Row(box, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (game != null) GameCase(game.system, game.title, cover, 150.dp, maxWidth = 150.dp)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) { texts(); Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons() } }
+    }
+}
+
+/**
+ * Une console de « Tes consoles » : son logo (ScreenScraper, ou celui posé dans OdinSetup/Assets/Logos), sinon sa photo, sinon son nom.
+ * Un logo sombre est posé sur une plaque claire pour rester lisible.
+ */
+@Composable
+internal fun ConsoleTile(sys: String, count: Int, logo: String?, photo: String?, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    val dark by androidx.compose.runtime.produceState(false, logo) {
+        value = logo != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            photoFrame(logo)?.color?.let { 0.299f * it.red + 0.587f * it.green + 0.114f * it.blue < 0.38f } ?: false
+        }
+    }
+    Column(
+        Modifier.width(156.dp).focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button, onClick = onClick).padding(10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            Modifier.fillMaxWidth().height(70.dp).clip(RoundedCornerShape(12.dp))
+                .background(if (dark) Color(0xFFE9ECF2) else tint(sys).copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val img = logo ?: photo
+            if (img != null) coil.compose.AsyncImage(java.io.File(img), RomSystems.label(sys), Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
+            else Text(RomSystems.label(sys), color = Skin.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
+        }
+        Text(RomSystems.label(sys), color = Skin.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (count > 1) "$count jeux" else "$count jeu", color = Skin.muted, fontSize = 12.sp)
     }
 }
 
