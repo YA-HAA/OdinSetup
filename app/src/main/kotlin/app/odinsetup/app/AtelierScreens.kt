@@ -332,6 +332,9 @@ internal fun LaunchDiagOverlay(vm: AppViewModel, d: LaunchDiag, goto: (Int, Int)
 }
 
 
+/** Picto de chaque rayon de l'Atelier, dans l'ordre du menu. */
+internal val atelierIcons = listOf(R.drawable.ic_m_checklist, R.drawable.ic_m_speed, R.drawable.ic_m_download, R.drawable.ic_m_bolt, R.drawable.ic_m_settings)
+
 /**
  * Atelier : un menu au lieu d'une rangée d'onglets. Chaque rayon dit en une ligne où l'on en est ; un appui l'ouvre,
  * « ‹ Atelier » (ou Retour) ramène ici.
@@ -363,7 +366,7 @@ internal fun AtelierHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
         }
         items(rows.size) { i ->
             val (title, note, state) = rows[i]
-            MenuRow(title, note, state, if (i == 0 && (left > 0 || ui.noEmulator.isNotEmpty())) Skin.warn else Skin.accent) { onOpen(i) }
+            MenuRow(title, note, state, if (i == 0 && (left > 0 || ui.noEmulator.isNotEmpty())) Skin.warn else Skin.accent, icon = atelierIcons[i]) { onOpen(i) }
         }
     }
 }
