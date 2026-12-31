@@ -653,6 +653,8 @@ private fun ListShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: 
 /** Support dessiné pour ce jeu : un jeu Switch compilé en natif (Peanuts) est un jeu PC, donc un boîtier ; sinon selon la console. */
 private fun mediaFor(g: Game, ui: AppUi): String {
     if (g.system == "switch") { val b = ui.peanutsBadges[g.path]; if (b is app.odinsetup.library.PeanutsBadge.Native || b is app.odinsetup.library.PeanutsBadge.NeedsUpdate) return "box" }
+    // PC Engine : une HuCard est une carte ; seuls les jeux CD sont des disques.
+    if (g.system == "pcengine" && g.path.substringAfterLast('.').lowercase() !in setOf("chd", "cue", "iso", "ccd", "img", "bin", "m3u")) return "cart"
     return LibrarySystems.media(g.system)
 }
 
@@ -849,11 +851,16 @@ private fun InsertAnimation(
     val frame = remember(consolePhoto) { consolePhoto?.let { photoFrame(it) } }
     val zone = photoZone(game.system)?.takeIf { z -> if (z.kind == ZoneKind.LID) isDisc else media == "cart" }
     // Vues détourées fournies pour cette console (face, dos, tranche ou fermée, ouverte) : elles passent avant la photo unique.
-    val mode = viewMode(game.system, views)?.takeIf { if (it == "couvercle") isDisc else media == "cart" }
+    val slot = slotSpec(game.system)
+    val mode = viewMode(game.system, views)?.takeIf {
+        when (it) { "couvercle", "tiroir" -> isDisc; "fente" -> slot != null && (slot.coin || slot.disc || media == "cart"); else -> media == "cart" }
+    }
+    // Sur une vue dont la fente avale un disque (Wii U…), c'est un disque qui entre, même si le jeu est rangé dans un boîtier.
+    val asDisc = isDisc || (mode == "fente" && slot?.disc == true)
     val real = mode == null && consolePhoto != null && frame != null && zone != null
     val flips = mode == "portable" || (real && zone?.kind == ZoneKind.FLIP)
-    val screened = mode == "portable" || (real && zone?.screen != null)
-    val length = (if (flips) 4600 else if (isDisc) 3900 else 2900) + (if (screened) 900 else 0)
+    val screened = mode == "portable" || (mode == "fente" && slot?.screen != null) || (real && zone?.screen != null)
+    val length = (if (flips) 4600 else if (asDisc) 3900 else 2900) + (if (screened) 900 else 0)
     LaunchedEffect(Unit) { onStart(length.toLong() * slow); kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(length * slow, easing = LinearEasing)) }; onDone() }
     fun seg(a: Float, b: Float): Float = ((p.value - a) / (b - a)).coerceIn(0f, 1f)
     fun ease(x: Float): Float = x * x * (3f - 2f * x)
@@ -873,11 +880,11 @@ private fun InsertAnimation(
         val boot = seg(0.80f, 0.93f)            // l'écran de la console s'allume (consoles dont l'écran est repéré sur la photo)
         val fade = seg(0.92f, 1f)               // passage au noir
         val lit = kotlin.math.sin(seg(0.80f, 0.97f) * Math.PI).toFloat()
-        val turn = if (isDisc) click * 60f + close * 500f + merge * 400f else 0f
+        val turn = if (asDisc) click * 60f + close * 500f + merge * 400f else 0f
         // Le vrai support scanné s'il existe (le même que sur l'étagère), sinon le dessin.
         val support: @Composable (Dp, Modifier) -> Unit = { w, m ->
-            if (scanFile != null) ScanView(scanFile, isDisc, w, turn, m)
-            else if (isDisc) DiscView(url, null, game.title, turn, m.size(w))
+            if (scanFile != null) ScanView(scanFile, asDisc, w, turn, m)
+            else if (asDisc) DiscView(url, null, game.title, turn, m.size(w))
             else if (media == "cart") CartridgeView(game.system, game.title, url, null, w, 0f, 0.5f, m)
             else Box(m.width(w * 0.8f).height(w).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
                 Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
@@ -891,6 +898,8 @@ private fun InsertAnimation(
             val stage = Modifier.align(Alignment.Center).offset(y = 20.dp).size(336.dp, 470.dp).graphicsLayer { translationY = shake * density }
             if (mode == "portable") HandheldInsert(views!!, handheldSpec(game.system)!!, open, drop, click, close, boot, fade, game.title, screen ?: url, stage, support)
             if (mode == "couvercle") LidInsert(views!!, lidSpec(game.system)!!, open, drop, click, close, fade, stage, support)
+            if (mode == "tiroir") TrayInsert(views!!, traySpec(game.system)!!, open, drop, click, close, fade, stage, support)
+            if (mode == "fente") SlotInsert(views!!, slot!!, open, drop, click, close, boot, fade, game.title, screen ?: url, stage, support)
             if (real) PhotoInsert(
                 consolePhoto!!, frame!!, zone!!, open, drop, click, close, boot, fade, game.title, screen ?: url,
                 Modifier.align(Alignment.Center).offset(y = 30.dp).size(336.dp, 380.dp).graphicsLayer { translationY = shake * density; val sc = 1f + 0.03f * lit; scaleX = sc; scaleY = sc },
@@ -911,7 +920,7 @@ private fun InsertAnimation(
                 }
             }
             Text(
-                when { p.value < 0.26f -> if (flips) "On retourne la console…" else "Ouverture…"; p.value < 0.80f -> "Insertion…"; else -> "Démarrage…" },
+                when { p.value < 0.26f -> if (flips) "On retourne la console…" else if (mode == "fente" && views?.containsKey("vue") == true) "Insertion…" else "Ouverture…"; p.value < 0.80f -> "Insertion…"; else -> "Démarrage…" },
                 Modifier.align(Alignment.BottomCenter).padding(bottom = 6.dp), color = Color.White.copy(alpha = 0.8f * (1f - fade)), fontSize = 15.sp,
             )
         }
