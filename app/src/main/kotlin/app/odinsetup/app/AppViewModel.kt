@@ -3756,6 +3756,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     appendLine("Favoris : ${s.favorites.size} · récents : ${s.recents.size} · icônes d'applis natives : ${s.portIcons.size}")
                     appendLine("Accès direct aux fichiers : ${if (s.directFiles) "oui" else "non (lectures par Shizuku)"} · réglage ${if (s.directFilesWanted) "activé" else "coupé"}")
                     parSysteme.entries.sortedBy { it.key }.forEach { (k, v) -> appendLine("  $k : supports affichés ${v.count { g -> s.supportImages[g.path] != null }}/${v.size}") }
+                    // Vues détourées posées par l'utilisateur : ce que l'appli a trouvé et ce qu'elle en fait (aucun nom de jeu ici).
+                    val vues = scanConsoleViews()
+                    appendLine("Vues de consoles (OdinSetup/Assets/Consoles) : ${vues.size} console(s)")
+                    vues.entries.sortedBy { it.key }.forEach { (k, v) ->
+                        appendLine("  $k : ${viewMode(k, v) ?: "vues incomplètes ou console non mesurée"} (${v.keys.sorted().joinToString(", ")})")
+                    }
                     val ssCons = File(ctx.filesDir, "supports_ss/consoles.txt")
                     if (ssCons.exists()) { appendLine("Photos de consoles (dernier téléchargement) :"); appendLine(runCatching { ssCons.readText().take(2500) }.getOrDefault("")) }
                     appendLine("Photos de consoles affichées : ${s.consolePhotos.keys.sorted().joinToString(",").ifEmpty { "aucune" }}")
