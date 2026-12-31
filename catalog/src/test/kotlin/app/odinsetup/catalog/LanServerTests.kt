@@ -48,6 +48,9 @@ class LanServerTests {
             // Un fichier : contenu exact, nom avec espace compris.
             val (c2, bytes) = get("$base/file?code=123456&p=BIOS/bios%20test.bin")
             assertEquals(200, c2); assertArrayEquals(File(root, "BIOS/bios test.bin").readBytes(), bytes)
+            // Le compteur est mis à jour juste après l'envoi, sur un autre fil : on lui laisse un instant.
+            var waited = 0
+            while (server.sentFiles.get() < 1L && waited++ < 100) Thread.sleep(20)
             assertEquals(1L, server.sentFiles.get()); assertEquals(3000L, server.sentBytes.get())
             // Hors de la liste, ou hors du dossier : refusé.
             assertEquals(404, get("$base/file?code=123456&p=.cache").first)

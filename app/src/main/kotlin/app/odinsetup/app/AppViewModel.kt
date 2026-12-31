@@ -1023,7 +1023,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             "off" -> false
             else -> runCatching {
                 val screens = (ctx.getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION).isNotEmpty()
-                val pad = android.view.InputDevice.getDeviceIds().mapNotNull { android.view.InputDevice.getDevice(it) }
+                val pad = android.view.InputDevice.getDeviceIds().map { id -> android.view.InputDevice.getDevice(id) }.filterNotNull()
                     .any { it.isExternal && !it.isVirtual && (it.sources and android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD }
                 screens || pad
             }.getOrDefault(false)
