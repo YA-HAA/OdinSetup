@@ -31,6 +31,8 @@ object LibrarySystems {
         "gamegear" to listOf("gg") + cart, "saturn" to listOf("chd", "cue", "iso"),
         "dreamcast" to listOf("chd", "gdi", "cdi", "cue"), "pcengine" to listOf("pce", "chd", "cue") + cart,
         "arcade" to cart,
+        "sega32x" to listOf("32x") + cart, "segacd" to listOf("chd", "cue", "iso"),
+        "ps3" to listOf("iso"), "xbox" to listOf("iso", "xiso"), "xbox360" to listOf("iso", "xex", "zar"),
     )
 
     /** Nom du dossier de jaquettes libretro pour chaque console. */
@@ -43,6 +45,8 @@ object LibrarySystems {
         "mastersystem" to "Sega - Master System - Mark III", "megadrive" to "Sega - Mega Drive - Genesis",
         "gamegear" to "Sega - Game Gear", "saturn" to "Sega - Saturn", "dreamcast" to "Sega - Dreamcast",
         "pcengine" to "NEC - PC Engine - TurboGrafx 16", "arcade" to "FBNeo - Arcade Games",
+        "sega32x" to "Sega - 32X", "segacd" to "Sega - Mega-CD - Sega CD", "ps3" to "Sony - PlayStation 3",
+        "xbox" to "Microsoft - Xbox", "xbox360" to "Microsoft - Xbox 360",
     )
 
     /** Jaquette libretro (gratuite, sans compte) d'après le nom du fichier ; null si la console n'en a pas. */
@@ -59,7 +63,7 @@ object LibrarySystems {
 
     /** Forme du support physique dessiné dans le front-end : cartouche, boîtier ou disque. */
     fun media(system: String): String = when (system) {
-        "psx", "saturn", "dreamcast", "gc", "wii", "ps2", "pcengine" -> "disc"
+        "psx", "saturn", "dreamcast", "gc", "wii", "ps2", "pcengine", "segacd", "ps3", "xbox", "xbox360" -> "disc"
         "wiiu", "ports" -> "box"
         else -> "cart"
     }
@@ -116,10 +120,20 @@ object GameLauncher {
         "gb" to "gambatte", "gbc" to "gambatte", "gba" to "mgba", "nes" to "nestopia", "snes" to "snes9x",
         "n64" to "mupen64plus_next_gles3", "megadrive" to "genesis_plus_gx", "mastersystem" to "genesis_plus_gx",
         "gamegear" to "genesis_plus_gx", "saturn" to "mednafen_saturn", "pcengine" to "mednafen_pce_fast", "arcade" to "fbneo",
+        "sega32x" to "picodrive", "segacd" to "genesis_plus_gx",
     )
 
     /** Émulateurs qui ne savent pas démarrer un jeu depuis l'extérieur : on ouvre seulement l'émulateur. */
-    val openOnly: Map<String, String> = mapOf("wiiu" to "info.cemu.cemu")
+    val openOnly: Map<String, List<String>> = mapOf(
+        "wiiu" to listOf("info.cemu.cemu"),
+        // PS3, Xbox, Xbox 360 : leurs émulateurs sont jeunes et la commande qui démarre un jeu précis n'est pas vérifiée ; on ouvre l'émulateur.
+        "ps3" to listOf("aenu.aps3e", "net.rpcsx", "com.armsx3"),
+        "xbox" to listOf("com.izzy2lost.x1box", "com.rfandango.haku_x"),
+        "xbox360" to listOf("xendroid.compose", "emu.x360mobile.com", "aenu.ax360e"),
+    )
+
+    /** Premier émulateur installé à ouvrir pour une console sans lancement direct ; null s'il n'y en a pas. */
+    fun openOnlyFor(system: String, isInstalled: (String) -> Boolean): String? = openOnly[system]?.firstOrNull(isInstalled)
 
     private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8").replace("+", "%20")

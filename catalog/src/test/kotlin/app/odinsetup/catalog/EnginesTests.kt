@@ -97,7 +97,8 @@ class EnginesTests {
             "https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/mgba_libretro_android.so.zip",
             RetroArchCoreInstaller.coreUrl("mgba"),
         )
-        assertEquals(9, RetroArchCoreInstaller.cores.size)
+        assertEquals(10, RetroArchCoreInstaller.cores.size)
+        assertTrue("picodrive" in RetroArchCoreInstaller.cores)
     }
 
     @Test fun turnipReleasesParsing() {
@@ -142,6 +143,36 @@ class EnginesTests {
     @Test fun fullestFolderWinsForSameConsole() {
         val m = app.odinsetup.autosetup.RomOrganizer.pickFolders(listOf("0|/r/gc/", "1|/r/gamecube/", "3|/r/Gb/"))
         assertEquals("gamecube", m["gc"]); assertEquals("Gb", m["gb"])
+    }
+
+    @Test fun newConsolesAreRecognizedWithoutStealingTheOldOnes() {
+        val pick = app.odinsetup.autosetup.RomOrganizer::pickFolders
+        val m = pick(listOf(
+            "2|/r/xbox360/", "2|/r/xbox/", "2|/r/ps3/", "2|/r/sega32x/", "2|/r/segacd/",
+            "2|/r/psx/", "2|/r/ps2/", "2|/r/megadrive/", "2|/r/saturn/",
+        ))
+        assertEquals("xbox360", m["xbox360"]); assertEquals("xbox", m["xbox"]); assertEquals("ps3", m["ps3"])
+        assertEquals("sega32x", m["sega32x"]); assertEquals("segacd", m["segacd"])
+        // Les consoles d'avant gardent leur dossier.
+        assertEquals("psx", m["psx"]); assertEquals("ps2", m["ps2"]); assertEquals("megadrive", m["megadrive"]); assertEquals("saturn", m["saturn"])
+        // Noms écrits autrement : avec espace, tiret, ou le nom long.
+        assertEquals("Xbox 360", pick(listOf("1|/r/Xbox 360/"))["xbox360"])
+        assertEquals("Mega-CD", pick(listOf("1|/r/Mega-CD/"))["segacd"])
+        assertEquals("Megadrive 32X", pick(listOf("1|/r/Megadrive 32X/"))["sega32x"])
+        assertEquals("PlayStation 3", pick(listOf("1|/r/PlayStation 3/"))["ps3"])
+        assertEquals("PlayStation", pick(listOf("1|/r/PlayStation/"))["psx"])
+        // Toutes ont un nom, des extensions et une forme de support ; le 32X et le Mega-CD se lancent par RetroArch.
+        val keys = app.odinsetup.autosetup.RomSystems.all.map { it.key }
+        for (k in listOf("sega32x", "segacd", "ps3", "xbox", "xbox360")) {
+            assertTrue(k in keys); assertTrue(app.odinsetup.library.LibrarySystems.extensions.containsKey(k))
+        }
+        assertEquals("picodrive", app.odinsetup.library.GameLauncher.cores["sega32x"])
+        assertEquals("genesis_plus_gx", app.odinsetup.library.GameLauncher.cores["segacd"])
+        assertEquals("cart", app.odinsetup.library.LibrarySystems.media("sega32x")); assertEquals("disc", app.odinsetup.library.LibrarySystems.media("xbox360"))
+        // PS3, Xbox, Xbox 360 : on ouvre le premier émulateur installé, rien si aucun ne l'est.
+        assertEquals("net.rpcsx", app.odinsetup.library.GameLauncher.openOnlyFor("ps3") { it == "net.rpcsx" })
+        assertEquals(null, app.odinsetup.library.GameLauncher.openOnlyFor("xbox") { false })
+        assertEquals("info.cemu.cemu", app.odinsetup.library.GameLauncher.openOnlyFor("wiiu") { true })
     }
 
     @Test fun userChosenGameFolderIsKept() {

@@ -36,12 +36,12 @@ internal enum class CaseKind { DVD, JEWEL, CARDBOARD, CLAMSHELL, SLIM }
 internal class CaseSpec(val kind: CaseKind, val ratio: Float)
 
 internal fun caseSpec(system: String): CaseSpec = when (system) {
-    "gc", "wii", "wiiu", "ps2" -> CaseSpec(CaseKind.DVD, 0.71f)
-    "psx", "dreamcast", "saturn", "pcengine" -> CaseSpec(CaseKind.JEWEL, 1.12f)
+    "gc", "wii", "wiiu", "ps2", "ps3", "xbox", "xbox360" -> CaseSpec(CaseKind.DVD, 0.71f)
+    "psx", "dreamcast", "saturn", "pcengine", "segacd" -> CaseSpec(CaseKind.JEWEL, 1.12f)
     "psp" -> CaseSpec(CaseKind.SLIM, 0.59f)
     "switch" -> CaseSpec(CaseKind.SLIM, 0.62f)
     "nds", "n3ds" -> CaseSpec(CaseKind.DVD, 1.1f)
-    "megadrive", "mastersystem", "gamegear" -> CaseSpec(CaseKind.CLAMSHELL, 0.72f)
+    "megadrive", "mastersystem", "gamegear", "sega32x" -> CaseSpec(CaseKind.CLAMSHELL, 0.72f)
     "snes", "n64" -> CaseSpec(CaseKind.CARDBOARD, 1.4f)
     "gb", "gbc", "gba" -> CaseSpec(CaseKind.CARDBOARD, 1f)
     "nes", "arcade" -> CaseSpec(CaseKind.CARDBOARD, 0.72f)

@@ -1014,7 +1014,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     // Atelier : diagnostic de lancement, à régler, profils de puissance, mode Salon, copie vers un autre appareil
     // ---------------------------------------------------------------------------------------------
 
-    private val biosOf = mapOf("psx" to "PlayStation 1", "ps2" to "PlayStation 2", "dreamcast" to "Dreamcast", "saturn" to "Saturn", "gba" to "Game Boy Advance", "nds" to "Nintendo DS")
+    private val biosOf = mapOf("psx" to "PlayStation 1", "ps2" to "PlayStation 2", "dreamcast" to "Dreamcast", "saturn" to "Saturn", "segacd" to "Sega CD / Mega-CD", "gba" to "Game Boy Advance", "nds" to "Nintendo DS")
 
     /**
      * Construit l'explication d'un lancement raté : ce qui a été vérifié (fichier, BIOS, cœur, commande) et le bouton qui répare.
@@ -1074,8 +1074,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
             val none = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
                 _ui.value.library.filter { it.system != RomSystems.PORTS }.groupBy { it.system }.filter { (sys, games) ->
-                    val open = app.odinsetup.library.GameLauncher.openOnly[sys]
-                    app.odinsetup.library.GameLauncher.commands(games.first(), installed).isEmpty() && !(open != null && installed(open))
+                    app.odinsetup.library.GameLauncher.commands(games.first(), installed).isEmpty() && app.odinsetup.library.GameLauncher.openOnlyFor(sys, installed) == null
                 }.keys.map { RomSystems.label(it) }.sorted()
             }
             _ui.update { it.copy(noEmulator = none, screenHz = hz) }
@@ -2125,6 +2124,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         "psx" to "psx", "ps1" to "psx", "playstation" to "psx", "ps2" to "ps2", "playstation2" to "ps2", "psp" to "psp", "vita" to "psvita", "psvita" to "psvita",
         "megadrive" to "megadrive", "genesis" to "megadrive", "dreamcast" to "dreamcast", "saturn" to "saturn", "arcade" to "arcade", "fbneo" to "arcade", "mame" to "arcade",
         "pcengine" to "pcengine", "tg16" to "pcengine", "turbografx16" to "pcengine", "mastersystem" to "mastersystem", "sms" to "mastersystem", "gamegear" to "gamegear",
+        "32x" to "sega32x", "sega32x" to "sega32x", "segacd" to "segacd", "megacd" to "segacd", "ps3" to "ps3", "playstation3" to "ps3",
+        "xbox" to "xbox", "xbox360" to "xbox360",
     )
 
     /**
@@ -2999,7 +3000,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
             val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
             val cmds = launchCommands(game)
-            val openOnly = app.odinsetup.library.GameLauncher.openOnly[game.system]
+            val openOnly = app.odinsetup.library.GameLauncher.openOnlyFor(game.system) { versionOf(listOf(it)) != null }
             // L'émulateur tourne encore. Le relancer par-dessus lui-même le fait planter (RetroArch) : si c'est ce jeu-là on y retourne ;
             // si c'en est un autre, on demande avant de le fermer (une partie non sauvegardée serait perdue).
             val running = cmds.mapNotNull { app.odinsetup.library.GameLauncher.packageOf(it) }.distinct()
@@ -3017,7 +3018,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 delay(600)
             }
             val msg = when {
-                cmds.isEmpty() && openOnly != null && installed(openOnly) -> {
+                cmds.isEmpty() && openOnly != null -> {
                     shizuku.exec("monkey -p $openOnly -c android.intent.category.LAUNCHER 1")
                     "${game.systemLabel} : cet émulateur ne sait pas démarrer un jeu depuis l'extérieur, choisis « ${game.title} » dedans."
                 }
@@ -3384,10 +3385,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     val missing = ArrayList<String>(); val openOnly = ArrayList<String>()
                     for ((sys, game) in firstBySystem) {
                         val cmds = app.odinsetup.library.GameLauncher.commands(game, installed)
-                        val only = app.odinsetup.library.GameLauncher.openOnly[sys]
+                        val only = app.odinsetup.library.GameLauncher.openOnlyFor(sys, installed)
                         when {
                             cmds.isNotEmpty() -> launchable[sys] = cmds
-                            only != null && installed(only) -> openOnly += RomSystems.label(sys)
+                            only != null -> openOnly += RomSystems.label(sys)
                             else -> missing += RomSystems.label(sys)
                         }
                     }

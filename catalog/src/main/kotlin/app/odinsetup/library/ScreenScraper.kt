@@ -51,6 +51,7 @@ object ScreenScraper {
         "gc" to 13, "n64" to 14, "nds" to 15, "wii" to 16, "n3ds" to 17, "wiiu" to 18, "gamegear" to 21,
         "saturn" to 22, "dreamcast" to 23, "pcengine" to 31, "psx" to 57, "ps2" to 58, "psp" to 61,
         "arcade" to 75, "switch" to 225,
+        "sega32x" to 19, "segacd" to 20, "xbox" to 32, "xbox360" to 33, "ps3" to 59,
     )
 
     /** Ordre de préférence des régions : celle du fichier d'abord, puis France, Europe, Monde, USA, Japon. */
