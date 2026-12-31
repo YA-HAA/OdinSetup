@@ -73,41 +73,55 @@ fun LibraryScreen(vm: AppViewModel = viewModel(), onGoto: (Int, Int) -> Unit = {
     LibraryList(vm, onFrontEnd = { Prefs(ctx).frontEnd = true; frontEnd = true })
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     val ui by vm.ui.collectAsState()
     val resumed by rememberResumed()
     LaunchedEffect(Unit) { vm.refreshManualSteps() }
     LaunchedEffect(resumed) { if (resumed && !ui.libraryScanned) vm.scanLibrary() }
-    var query by rememberSaveable { mutableStateOf("") }
     var system by rememberSaveable { mutableStateOf<String?>(null) }
-    // Toucher un jeu quitte le champ de recherche : sans cela, le clavier revenait couvrir la liste en fermant la fiche.
-    val focus = androidx.compose.ui.platform.LocalFocusManager.current
-    // Les compteurs des consoles suivent la recherche : « GameCube (1) » veut dire 1 résultat pour ce qui est tapé.
-    val found = remember(ui.library, query) { ui.library.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) } }
-    val counts = remember(found) { found.groupingBy { it.system }.eachCount() }
+    var menu by remember { mutableStateOf(false) }
+    val label = app.odinsetup.autosetup.RomSystems::label
+    val counts = remember(ui.library) { ui.library.groupingBy { it.system }.eachCount() }
     if (system != null && system !in counts) system = null
-    // Console demandée depuis l'accueil (« Tes consoles »).
+    // Console demandée depuis l'accueil (« Tes consoles ») ou depuis la recherche.
     LaunchedEffect(ui.openSystem, counts) { ui.openSystem?.let { s -> if (s in counts) { system = s; vm.consoleOpened() } } }
-    val shown = remember(found, system) { found.filter { system == null || it.system == system } }
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        OutlinedTextField(
-            query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp),
-            placeholder = { Text("Chercher un jeu", color = Skin.muted) },
-        )
-        // Actions sur une seule ligne qui défile : rien ne s'écrase sur un écran étroit.
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Pill("Mode console", false, false, onFrontEnd)
-            Pill(if (ui.libraryBusy || ui.coversBusy) "Lecture…" else "Actualiser", false, false) { if (!ui.libraryBusy && !ui.coversBusy) vm.scanLibrary() }
-            if (ui.library.isNotEmpty() && !ui.libraryBusy) {
-                if (ui.romChecks.isNotEmpty()) Pill("Analyser les ROMs", false, true) { vm.openRomReport(true) }
-                if (ui.covers.isNotEmpty()) Pill("Renommer d'après les jaquettes", false, true) { vm.planRename() }
-                if (ui.canUndoRename) Pill("Annuler le renommage", false, true) { vm.undoRename() }
+    val order = remember(counts) { counts.keys.sortedBy { label(it) } }
+    // Une console choisie : ses jeux par ordre alphabétique. Toutes : console par console, chacune sous son nom.
+    val groups = remember(ui.library, system, order) {
+        (system?.let { listOf(it) } ?: order).map { k -> k to ui.library.filter { it.system == k }.sortedBy { it.title.lowercase() } }
+    }
+    val busy = ui.libraryBusy || ui.coversBusy
+    val skipped = ui.skippedArchives.values.sumOf { it.values.sum() }
+    Column(Modifier.fillMaxSize()) {
+        // Une seule rangée en haut : le mode console, les consoles, et le menu des outils. La recherche est la loupe de la barre du haut.
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            LazyRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Pill("Mode console", false, false, onFrontEnd) }
+                if (counts.isNotEmpty()) item { Pill("Tout (${ui.library.size})", system == null, true) { system = null } }
+                items(order) { k -> Pill("${label(k)} (${counts[k]})", system == k, true) { system = if (system == k) null else k } }
             }
-            if (ui.canRestoreRoms && !ui.libraryBusy) Pill("Remettre les ROMs isolées", false, true) { vm.restoreIsolated() }
+            Box(Modifier.padding(start = 6.dp)) {
+                val round = androidx.compose.foundation.shape.CircleShape
+                Box(
+                    Modifier.size(40.dp).focusRing(round).clip(round).background(Skin.line).clickable(onClickLabel = "Outils de la liste", role = androidx.compose.ui.semantics.Role.Button) { menu = true }
+                        .semantics { contentDescription = "Outils de la liste" },
+                    contentAlignment = Alignment.Center,
+                ) { Picto(R.drawable.ic_m_more_vert, Skin.text, 22.dp) }
+                androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
+                    @Composable fun entry(text: String, enabled: Boolean = true, action: () -> Unit) =
+                        androidx.compose.material3.DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = { menu = false; action() })
+                    entry(if (busy) "Lecture en cours…" else "Actualiser", !busy) { vm.scanLibrary() }
+                    if (ui.library.isNotEmpty() && !ui.libraryBusy) {
+                        if (ui.romChecks.isNotEmpty()) entry("Analyser les ROMs") { vm.openRomReport(true) }
+                        if (ui.covers.isNotEmpty()) entry("Renommer d'après les jaquettes") { vm.planRename() }
+                        if (ui.canUndoRename) entry("Annuler le renommage") { vm.undoRename() }
+                    }
+                    if (ui.canRestoreRoms && !ui.libraryBusy) entry("Remettre les ROMs isolées") { vm.restoreIsolated() }
+                    entry("Fichiers compressés : zip, 7z, rar") { vm.showArchives(true) }
+                }
+            }
         }
         ui.renamePlan?.let { plan ->
             AlertDialog(
@@ -137,74 +151,139 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
             )
         }
         RomReportDialogs(ui, vm)
-        val req = ui.manualSteps.filter { !it.optional }
-        if (req.any { it.done != true }) Text("${req.count { it.done == true }}/${req.size} étapes à la main faites : voir Réglages, « À faire à la main ».", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        if (ui.coversBusy) Text(ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall)
-        else if (ui.library.isNotEmpty() && !ui.libraryBusy) Text("Jaquettes trouvées : ${ui.covers.size + ui.coverUrls.size} sur ${ui.library.size}", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (ui.libraryBusy || ui.coversBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
-        ui.libraryMsg?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        if (counts.isNotEmpty()) {
-            LazyRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                item { Pill("Tout (${found.size})", system == null, true) { system = null } }
-                items(counts.keys.sortedBy { app.odinsetup.autosetup.RomSystems.label(it) }) { k ->
-                    Pill("${app.odinsetup.autosetup.RomSystems.label(k)} (${counts[k]})", system == k, true) { system = if (system == k) null else k }
-                }
-            }
+        // Ce qui est en cours, seulement tant que ça dure : rien ne reste affiché en permanence au-dessus des jeux.
+        if (busy) {
+            LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
+            Text(
+                if (ui.coversBusy) ui.identifyPercent?.let { "Reconnaissance des jeux par leur contenu… $it %" } ?: "Recherche des jaquettes…" else "Lecture du dossier de jeux…",
+                Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = Skin.muted, style = MaterialTheme.typography.bodySmall,
+            )
         }
-        Text("Un appui lance le jeu avec son insertion · « i » ou appui long : sa fiche", Modifier.padding(top = 8.dp), color = Skin.muted, style = MaterialTheme.typography.bodySmall)
+        ui.libraryMsg?.let { Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        if (skipped > 0) ArchivesBanner(skipped, Modifier.padding(horizontal = 16.dp).padding(bottom = 6.dp)) { vm.showArchives(true) }
+        // Une ligne par jeu ; sur un écran large, les lignes se rangent en colonnes.
         LazyVerticalGrid(
-            GridCells.Adaptive(132.dp), Modifier.fillMaxSize().padding(top = 8.dp),
+            GridCells.Adaptive(330.dp), Modifier.fillMaxSize().padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            items(shown, key = { it.path }) { g ->
-                GameCard(g, ui.covers[g.path], ui.coverUrls[g.path], ui.peanutsBadges[g.path], ui.romChecks[g.path], g.path in ui.favorites, enabled = !ui.libraryBusy, onCoverError = vm::coverFailed, onFiche = { focus.clearFocus(); vm.openFiche(g) }) { focus.clearFocus(); vm.play(g) }
+            groups.forEach { (k, games) ->
+                if (system == null) item(key = "titre:$k", span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(label(k), color = Skin.accent, style = MaterialTheme.typography.titleSmall, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                        Text("${games.size} jeu(x)", color = Skin.muted, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                items(games, key = { it.path }) { g ->
+                    GameRow(
+                        g, ui.covers[g.path], ui.coverUrls[g.path], ui.peanutsBadges[g.path], ui.romChecks[g.path], g.path in ui.favorites, ui.playTotals[g.path],
+                        showSystem = system != null, enabled = !ui.libraryBusy, onCoverError = vm::coverFailed, onFiche = { vm.openFiche(g) },
+                    ) { vm.play(g) }
+                }
             }
         }
     }
 }
 
-/** Un jeu de la liste : sa jaquette, son nom, sa console. Un appui le lance (insertion comprise), le rond « i » ou un appui long ouvre sa fiche. */
+/** Une ligne de la liste : petite jaquette, nom, ce qu'il y a à savoir sur le jeu. Un appui le lance (insertion comprise), « i » ou un appui long ouvre sa fiche. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun GameCard(
-    game: Game, cover: String?, coverUrl: String?, badge: app.odinsetup.library.PeanutsBadge?, romCheck: app.odinsetup.library.RomCheck?, favorite: Boolean,
-    enabled: Boolean, onCoverError: (String) -> Unit, onFiche: () -> Unit, onClick: () -> Unit,
+private fun GameRow(
+    game: Game, cover: String?, coverUrl: String?, badge: app.odinsetup.library.PeanutsBadge?, romCheck: app.odinsetup.library.RomCheck?, favorite: Boolean, played: Long?,
+    showSystem: Boolean, enabled: Boolean, onCoverError: (String) -> Unit, onFiche: () -> Unit, onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        Modifier.focusRing(shape).clip(shape).background(Skin.surface)
-            .combinedClickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onLongClick = onFiche, onClick = onClick),
+    val shape = RoundedCornerShape(12.dp)
+    val ports = game.system == app.odinsetup.autosetup.RomSystems.PORTS
+    // Une seule ligne de détail : ce qui cloche d'abord, puis le type de jeu, puis le temps passé dessus.
+    val broken = romCheck is app.odinsetup.library.RomCheck.Broken
+    val detail = listOfNotNull(
+        if (broken) "ROM abîmée" else null,
+        when (badge) {
+            is app.odinsetup.library.PeanutsBadge.Native -> "Natif Peanuts"
+            is app.odinsetup.library.PeanutsBadge.NeedsUpdate -> "Natif Peanuts · mise à jour ${badge.game.update.ifBlank { "?" }} requise"
+            app.odinsetup.library.PeanutsBadge.Emulator -> "Émulateur"
+            null -> null
+        },
+        played?.takeIf { it > 0 }?.let { playLabel(it) },
+        if (romCheck is app.odinsetup.library.RomCheck.Unknown) "Non reconnue" else null,
+    ).joinToString(" · ").ifEmpty { if (showSystem) game.systemLabel else "Jamais lancé" }
+    Row(
+        Modifier.fillMaxWidth().focusRing(shape).clip(shape).background(Skin.surface)
+            .combinedClickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onLongClick = onFiche, onClick = onClick).padding(start = 6.dp, top = 5.dp, bottom = 5.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.75f).background(Skin.surface2), contentAlignment = Alignment.Center) {
-            // Le nom reste dessous : si la jaquette n'existe pas, c'est lui qu'on voit.
-            Text(game.title, Modifier.padding(8.dp), color = Skin.soft, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
-            (coverUrl ?: LibrarySystems.coverUrl(game, cover))?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = if (game.system == app.odinsetup.autosetup.RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
-            if (favorite) Text("★", Modifier.align(Alignment.TopStart).padding(6.dp), color = Skin.accent, style = MaterialTheme.typography.titleMedium)
-            // Fiche du jeu : un rond « i » toujours visible, assez grand pour le doigt.
-            Box(
-                Modifier.align(Alignment.TopEnd).padding(4.dp).size(38.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xB3000000))
-                    .clickable(enabled = enabled, onClickLabel = "Fiche du jeu", role = androidx.compose.ui.semantics.Role.Button, onClick = onFiche)
-                    .semantics { contentDescription = "Fiche de ${game.title}" },
-                contentAlignment = Alignment.Center,
-            ) { Text("i", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
-        }
-        Column(Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
-            Text(game.title, color = Skin.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            Text(game.systemLabel, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = Skin.muted)
-            when (romCheck) {
-                is app.odinsetup.library.RomCheck.Broken -> Text("ROM abîmée", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                is app.odinsetup.library.RomCheck.Unknown -> Text("Non reconnue", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = Skin.muted)
-                else -> {}
+        Box(Modifier.size(width = 40.dp, height = 52.dp).clip(RoundedCornerShape(7.dp)).background(Skin.surface2), contentAlignment = Alignment.Center) {
+            // L'initiale reste dessous : si la jaquette n'existe pas, c'est elle qu'on voit.
+            Text(game.title.take(1).uppercase(), color = Skin.muted, style = MaterialTheme.typography.titleMedium)
+            (coverUrl ?: LibrarySystems.coverUrl(game, cover))?.let {
+                AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = if (ports) ContentScale.Fit else ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) })
             }
-            when (badge) {
-                is app.odinsetup.library.PeanutsBadge.Native -> Text("Natif Peanuts · ${badge.game.update.ifBlank { "version à vérifier" }}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = Skin.ok)
-                is app.odinsetup.library.PeanutsBadge.NeedsUpdate -> Text("Natif Peanuts · MàJ ${badge.game.update.ifBlank { "?" }} requise", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = Skin.warn)
-                app.odinsetup.library.PeanutsBadge.Emulator -> Text("Émulateur (Eden / Sudachi)", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = Skin.blue)
-                null -> {}
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(game.title, color = Skin.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
+            Text(detail, color = if (broken) MaterialTheme.colorScheme.error else Skin.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
+        }
+        if (favorite) Picto(R.drawable.ic_m_star, Skin.accent, 18.dp)
+        // Fiche du jeu : un rond « i » assez grand pour le doigt.
+        Box(
+            Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                .clickable(enabled = enabled, onClickLabel = "Fiche du jeu", role = androidx.compose.ui.semantics.Role.Button, onClick = onFiche)
+                .semantics { contentDescription = "Fiche de ${game.title}" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Skin.line), contentAlignment = Alignment.Center) {
+                Text("i", color = Skin.text, style = MaterialTheme.typography.labelLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
             }
         }
     }
+}
+
+/** Bandeau : des fichiers compressés du dossier de jeux ne sont pas lus. Un appui ouvre le détail. */
+@Composable
+internal fun ArchivesBanner(count: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier.fillMaxWidth().focusRing(shape).clip(shape).background(Skin.warn.copy(alpha = 0.16f)).clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Picto(R.drawable.ic_m_folder_zip, Skin.warn, 22.dp)
+        Text("$count fichier(s) compressé(s) à extraire : ils ne sont pas lus.", Modifier.weight(1f), color = Skin.text, style = MaterialTheme.typography.bodyMedium)
+        Text("Voir", color = Skin.warn, style = MaterialTheme.typography.labelLarge, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+    }
+}
+
+/** Fenêtre « Fichiers compressés » : ce que l'appli a trouvé et ne lit pas, puis la règle console par console. */
+@Composable
+internal fun ArchivesDialog(ui: AppUi, onClose: () -> Unit) {
+    val label = app.odinsetup.autosetup.RomSystems::label
+    val systems = LibrarySystems.extensions.keys.sortedBy { label(it) }
+    val direct = systems.filter { LibrarySystems.readsArchives(it) }
+    val extract = systems.filter { !LibrarySystems.readsArchives(it) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Fichiers compressés") },
+        text = {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (ui.skippedArchives.isEmpty()) item { Text("Rien à extraire : tous les fichiers compressés de ton dossier de jeux sont lus tels quels.", color = Skin.ok, style = MaterialTheme.typography.bodyMedium) }
+                else {
+                    item { Text("À extraire (ces fichiers n'apparaissent pas dans tes jeux) :", style = MaterialTheme.typography.titleSmall) }
+                    items(ui.skippedArchives.entries.sortedBy { label(it.key) }) { (sys, exts) ->
+                        Text(
+                            label(sys) + " : " + exts.entries.sortedByDescending { it.value }.joinToString(", ") { "${it.value} .${it.key}" } +
+                                "\nFormats lus : " + LibrarySystems.extensions[sys].orEmpty().joinToString(", ") { ".$it" },
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                }
+                item { Text("Lus directement en .zip et .7z", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall) }
+                item { Text(direct.joinToString(", ") { label(it) } + ".", style = MaterialTheme.typography.bodySmall) }
+                item { Text("À extraire avant de jouer", Modifier.padding(top = 6.dp), style = MaterialTheme.typography.titleSmall) }
+                item { Text(extract.joinToString(", ") { label(it) } + ".", style = MaterialTheme.typography.bodySmall) }
+                item { Text("Les .rar ne sont lus par aucune console : il faut toujours les extraire. Un jeu extrait garde son nom de fichier ; relance ensuite « Actualiser ».", Modifier.padding(top = 6.dp), color = Skin.muted, style = MaterialTheme.typography.bodySmall) }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("Fermer") } },
+    )
 }
 
 /** Rapport de l'analyse des ROMs et confirmation de suppression : partagés entre la liste et le mode console. */
