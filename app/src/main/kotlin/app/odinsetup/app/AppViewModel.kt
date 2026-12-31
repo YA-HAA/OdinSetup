@@ -922,7 +922,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsItemProgress = null) }
                 loadEmulators()
                 // Un port de plus : il prend sa place dans Jeux et sur l'accueil.
-                if (installed > 0) scanLibrary()
+                if (installed > 0) rescanSoon()
             }
         }
     }
@@ -1276,7 +1276,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     saveMap("homebrew", map)
                     _ui.update { it.copy(hbInstalled = map) }
                     remember("Homebrew « ${h.title} » rangé dans ${app.odinsetup.autosetup.RomSystems.label(system)}")
-                    scanLibrary()
+                    rescanSoon()
                 } else {
                     _ui.update { it.copy(hb = it.hb.copy(error = "« ${h.title} » : téléchargement ou copie impossible.")) }
                     remember("Homebrew « ${h.title} » : échec", true)
@@ -1298,8 +1298,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { shizuku.exec("rm -f ${app.odinsetup.booster.Cmd.quote(path)}") }
             val map = _ui.value.hbInstalled - slug
             saveMap("homebrew", map)
-            _ui.update { it.copy(hbInstalled = map) }
-            scanLibrary()
+            // Le jeu disparaît tout de suite de la liste ; la relecture confirme ensuite.
+            _ui.update { it.copy(hbInstalled = map, library = it.library.filter { g -> g.path != path }) }
+            rescanSoon()
         }
     }
 
@@ -1357,7 +1358,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     saveMap("patched", map)
                     _ui.update { it.copy(patched = map, patchBusy = false, patchMsg = "Fait : « ${dest.name} » est rangé à côté de l'original, qui n'a pas bougé.") }
                     remember("Patch ${patch.name} appliqué à une copie de « ${game.title} »")
-                    scanLibrary()
+                    rescanSoon()
                 },
                 { e -> _ui.update { it.copy(patchBusy = false, patchMsg = "${patch.name} : ${e.message ?: "échec"}. Rien n'a été modifié.") } },
             )
@@ -1371,8 +1372,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { File(path).delete() } }
             val map = _ui.value.patched - path
             saveMap("patched", map)
-            _ui.update { it.copy(patched = map, patchMsg = "Copie retirée.") }
-            scanLibrary()
+            _ui.update { it.copy(patched = map, patchMsg = "Copie retirée.", library = it.library.filter { g -> g.path != path }) }
+            rescanSoon()
         }
     }
 
@@ -2065,6 +2066,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Nombre de lectures de la bibliothèque en cours (dossier de jeux, puis jaquettes et reconnaissance) : tant qu'il y en a une, on n'en lance pas d'autre. */
     private var scans = 0
     private val scanning get() = scans > 0
+
+    private var rescanJob: Job? = null
+
+    /**
+     * Relit la bibliothèque après un changement de fichiers (patch, homebrew, port) : tout de suite si rien n'est en cours, sinon dès la fin
+     * de la lecture ou de la recherche de jaquettes en cours. Sans cela, une relecture demandée au mauvais moment serait perdue.
+     */
+    private fun rescanSoon() {
+        rescanJob?.cancel()
+        rescanJob = viewModelScope.launch {
+            var waited = 0
+            while ((scanning || _ui.value.libraryBusy || _ui.value.coversBusy) && waited++ < 240) delay(500)
+            scanLibrary()
+        }
+    }
 
     fun scanLibrary() {
         if (scanning || _ui.value.libraryBusy || _ui.value.coversBusy) return

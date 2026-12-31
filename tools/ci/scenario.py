@@ -569,7 +569,8 @@ else: ko("sous-menu Jeux PC introuvable")
 tap("^Recomp et décomp$", 5)
 # ---- Atelier : à régler, appareil et profils, mode Salon, copie vers un autre appareil
 if tap("^Atelier$", 6):
-    time.sleep(3); ns = scr("(Atelier, à régler)"); shot_ci("a-regler")
+    # L'onglet rouvre son dernier sous-menu : on demande « À régler ».
+    tap("^À régler$", 5); time.sleep(3); ns = scr("(Atelier, à régler)"); shot_ci("a-regler")
     if has(ns, "^Tout est prêt") and has(ns, "^Lancer l'auto-test complet$"): ok("l'Atelier s'ouvre sur « À régler »")
     else: ko("« À régler » incomplet")
     f, cur = find_scroll("^Aucun émulateur pour : ", 4)
@@ -623,15 +624,18 @@ if tap("^Atelier$", 6):
                 if "403" in bad and "reglages" not in bad: ok("avec un mauvais code : refus")
                 else: ko(f"un mauvais code n'est pas refusé : {bad[:120]!r}")
             else: ko(f"partage non ouvert (adresse « {addr} », code « {code} »)"); scr("(partage)")
-            if tap("^Arrêter le partage$", 4):
-                time.sleep(2)
-                if has(scr(), "Partage arrêté"): ok("le partage s'arrête")
+            f3, cur = find_scroll("^Arrêter le partage$", 4)
+            if f3:
+                tapn(f3[0]); time.sleep(2); f4, cur = find_scroll("^Partage arrêté", 3)
+                if f4: ok("le partage s'arrête")
                 else: ko("le partage ne s'arrête pas")
+            else: ko("bouton « Arrêter le partage » introuvable")
             f, cur = find_scroll("^Reprendre des réglages reçus$", 4)
             if f:
                 tapn(f[0]); time.sleep(3); f2, cur = find_scroll("^Réglages repris : ", 3)
                 if f2: ok(f"les réglages copiés se reprennent ({f2[0]['text'][:80]})")
                 else: ko("les réglages copiés ne se reprennent pas"); scr("(reprise des réglages)")
+            else: ko("bouton « Reprendre des réglages reçus » introuvable")
         else: ko("bouton de partage introuvable")
         nocrash("appareil et profils")
         for _ in range(6): swipe_down()
