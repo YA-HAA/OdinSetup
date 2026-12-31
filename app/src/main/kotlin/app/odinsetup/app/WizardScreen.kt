@@ -38,6 +38,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -56,10 +57,11 @@ import app.odinsetup.autosetup.ShaderChoice
 import app.odinsetup.booster.ShizukuShell
 import app.odinsetup.catalog.ConsoleGroup
 
-private val Ok = Color(0xFF43A047)
-private val Err = Color(0xFFFF6B6B)
-private val Muted = Color(0xFFB0B0BA)
-private val Card = Color(0xFF14161B)
+// Couleurs du thème choisi : l'installateur suit le reste de l'appli.
+private val Ok get() = Skin.ok
+private val Err = Color(0xFFFF7A7A)
+private val Muted get() = Skin.muted
+private val Card get() = Skin.surface
 
 @Composable
 private fun Section(title: String, subtitle: String? = null, content: @Composable () -> Unit) {
@@ -99,17 +101,20 @@ fun HomeScreen(vm: AppViewModel = viewModel(), onOpenTools: () -> Unit = {}) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        // En-tête : étape courante + progression de l'assistant
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Étape ${step + 1}/${WizardSteps.titles.size} · ${WizardSteps.titles[step]}",
-                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(onOpenTools, enabled = !ui.running) { Text("⚙ Outils") }
+        // En-tête : toutes les étapes sur une rangée. Celle où l'on est ressort ; un appui ramène à une étape déjà réglée
+        // (ou fait avancer d'une étape), tant que l'installation n'est pas lancée.
+        val rail = androidx.compose.foundation.rememberScrollState()
+        androidx.compose.runtime.LaunchedEffect(step) { runCatching { rail.animateScrollTo((rail.maxValue * step / (WizardSteps.titles.size - 1).coerceAtLeast(1))) } }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rail).padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            WizardSteps.titles.forEachIndexed { i, t ->
+                val free = !ui.running && step <= WizardSteps.SUMMARY && i <= WizardSteps.SUMMARY && (i < step || (i == step + 1 && canNext))
+                Pill("${i + 1} · $t", i == step, true) { if (free) vm.goStep(i) }
             }
-            LinearProgressIndicator(progress = { (step + 1f) / WizardSteps.titles.size }, modifier = Modifier.fillMaxWidth().padding(top = 6.dp))
         }
+        LinearProgressIndicator(progress = { (step + 1f) / WizardSteps.titles.size }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), color = Skin.accent, trackColor = Skin.line)
 
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when (step) {
@@ -127,18 +132,16 @@ fun HomeScreen(vm: AppViewModel = viewModel(), onOpenTools: () -> Unit = {}) {
 
         // Barre de navigation : toujours au même endroit, utilisable au D-pad
         if (step != WizardSteps.RUN || !ui.running) {
-            Row(Modifier.fillMaxWidth().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (step > 0 && step != WizardSteps.ROMS && step != WizardSteps.DONE) {
-                    OutlinedButton({ vm.goStep(if (step == WizardSteps.RUN) WizardSteps.SUMMARY else step - 1) }, Modifier.weight(1f).height(52.dp)) { Text("◀ Retour") }
+                    SkinButton("‹ Retour", modifier = Modifier.weight(1f)) { vm.goStep(if (step == WizardSteps.RUN) WizardSteps.SUMMARY else step - 1) }
                 }
                 when (step) {
-                    WizardSteps.SUMMARY -> Button(vm::runAutoSetup, Modifier.weight(2f).height(52.dp)) {
-                        Text(if (ui.dryRun) "LANCER (MODE TEST)" else "LANCER L'INSTALLATION")
-                    }
-                    WizardSteps.RUN -> Button({ vm.goStep(WizardSteps.ROMS) }, Modifier.weight(2f).height(52.dp), enabled = ui.setupDone) { Text("Suivant : mes ROMs ▶") }
-                    WizardSteps.ROMS -> Button({ vm.goStep(WizardSteps.DONE) }, Modifier.weight(2f).height(52.dp)) { Text("Terminer ▶") }
-                    WizardSteps.DONE -> OutlinedButton({ vm.goStep(WizardSteps.DEVICE) }, Modifier.weight(1f).height(52.dp)) { Text("Recommencer l'assistant") }
-                    else -> Button({ vm.goStep(step + 1) }, Modifier.weight(2f).height(52.dp), enabled = canNext) { Text("Suivant ▶") }
+                    WizardSteps.SUMMARY -> SkinButton(if (ui.dryRun) "Lancer (mode test)" else "Lancer l'installation", primary = true, modifier = Modifier.weight(2f)) { vm.runAutoSetup() }
+                    WizardSteps.RUN -> SkinButton("Suivant : mes ROMs ›", primary = ui.setupDone, modifier = Modifier.weight(2f)) { if (ui.setupDone) vm.goStep(WizardSteps.ROMS) }
+                    WizardSteps.ROMS -> SkinButton("Terminer ›", primary = true, modifier = Modifier.weight(2f)) { vm.goStep(WizardSteps.DONE) }
+                    WizardSteps.DONE -> SkinButton("Recommencer l'assistant", modifier = Modifier.weight(1f)) { vm.goStep(WizardSteps.DEVICE) }
+                    else -> SkinButton(if (canNext) "Suivant ›" else "Suivant › (Shizuku d'abord)", primary = canNext, modifier = Modifier.weight(2f)) { if (canNext) vm.goStep(step + 1) }
                 }
             }
         }
@@ -496,26 +499,6 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
     var showLog by remember { mutableStateOf(false) }
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(ui.running) { view.keepScreenOn = ui.running; onDispose { view.keepScreenOn = false } }
-    if (ui.installBlocked != null) AlertDialog(
-        onDismissRequest = {},
-        title = { Text("Installation silencieuse bloquée") },
-        text = {
-            Text(
-                "Ton téléphone (HyperOS / MIUI) refuse les installations sans confirmation. Pour que tout s'installe seul :\n\n" +
-                    "1. Ouvre les Options développeur\n2. Active « Installer via USB »\n3. Active « Débogage USB (paramètres de sécurité) »\n4. Reviens ici et touche « Réessayer ».\n\n" +
-                    "Sinon, « Confirmer à la main » : Android te demandera chaque appli, une seule fenêtre à la fois.",
-            )
-        },
-        confirmButton = { TextButton({ vm.answerInstallBlocked(true) }) { Text("Réessayer en silencieux") } },
-        dismissButton = {
-            Row {
-                TextButton({
-                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                }) { Text("Options dév.") }
-                TextButton({ vm.answerInstallBlocked(false) }) { Text("Confirmer à la main") }
-            }
-        },
-    )
     val pct = (ui.progress * 100).toInt()
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (ui.running && !ui.dryRun) item {

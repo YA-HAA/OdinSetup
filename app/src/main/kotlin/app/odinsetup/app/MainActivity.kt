@@ -13,7 +13,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.foundation.focusable
 import androidx.compose.material3.Text
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.background
@@ -32,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
@@ -39,15 +39,16 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import app.odinsetup.catalog.CatalogScreen
 
-private val OledDark = darkColorScheme(
-    background = Color.Black, surface = Color.Black, surfaceVariant = Color(0xFF14161B),
-    primary = Color(0xFF6EA8FF), onPrimary = Color.Black,
-)
 
 class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         runCatching { androidx.lifecycle.ViewModelProvider(this)[AppViewModel::class.java].onAppResumed() }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        runCatching { androidx.lifecycle.ViewModelProvider(this)[AppViewModel::class.java].onAppPaused() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -60,7 +61,7 @@ class MainActivity : ComponentActivity() {
             val best = d?.supportedModes?.filter { it.physicalWidth == now?.physicalWidth && it.physicalHeight == now?.physicalHeight }?.maxByOrNull { it.refreshRate }
             if (best != null && now != null && best.refreshRate > now.refreshRate + 1f) window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId; preferredRefreshRate = best.refreshRate }
         }
-        setContent { MaterialTheme(colorScheme = OledDark) { Surface(Modifier.fillMaxSize(), color = Color.Black) { Root(); BusyOverlay(); SelfTestOverlay() } } }
+        setContent { SkinTheme { Surface(Modifier.fillMaxSize(), color = Skin.bg) { Root(); BusyOverlay(); SelfTestOverlay() } } }
     }
 }
 
@@ -78,7 +79,9 @@ private fun Root() {
     // Atelier : à la première ouverture on arrive sur l'installation, ensuite sur « À régler ».
     var subs by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(IntArray(mainTabs.size).also { if (!Prefs(context).startOnLibrary) it[4] = 2 }) }
     val sub = subs[tab]
-    val goto: (Int, Int) -> Unit = { t, s -> subs = subs.copyOf().also { it[t] = s }; tab = t }
+    // Atelier : on arrive sur son menu ; un rayon ouvert le remplace jusqu'au retour. (Première ouverture : directement l'installation.)
+    var atelierHub by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Prefs(context).startOnLibrary) }
+    val goto: (Int, Int) -> Unit = { t, s -> subs = subs.copyOf().also { it[t] = s }; tab = t; if (t == 4) atelierHub = false }
     val pickSub: (Int) -> Unit = { i -> goto(tab, i) }
     // Captures de l'auto-test : la bibliothèque passe à l'écran, puis on revient où l'on était.
     val demoOn = ui.demo != null
@@ -103,7 +106,7 @@ private fun Root() {
         else if (ficheWasOpen) { ficheWasOpen = false; if (runCatching { rootFocus.restoreFocusedChild() }.getOrDefault(false) != true) runCatching { rootFocus.requestFocus() } }
     }
     val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    BackHandler(enabled = tab != 0) { tab = 0 }
+    BackHandler(enabled = tab != 0) { if (tab == 4 && !atelierHub) atelierHub = true else tab = 0 }
     // Mode Salon : tout est affiché plus grand (sauf le mode console, déjà fait pour être vu de loin).
     val baseDensity = androidx.compose.ui.platform.LocalDensity.current
     val density = if (ui.salonActive && !immersive) androidx.compose.ui.unit.Density(baseDensity.density * 1.18f, baseDensity.fontScale) else baseDensity
@@ -126,12 +129,20 @@ private fun Root() {
         },
     ) {
         if (!immersive) {
-            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp) { tab = it } }
-            if (subTabs[tab].size > 1) SubBar(subTabs[tab], sub, pickSub)
+            // Toucher « Atelier » ramène toujours à son menu.
+            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp) { if (it == 4) atelierHub = true; tab = it } }
+            if (tab == 4) {
+                // Dans une catégorie des réglages, le retour ramène au menu des réglages ; ailleurs, au menu de l'Atelier.
+                val cat = if (sub == 4) settingsCats.firstOrNull { it.first == ui.settingsCat } else null
+                if (atelierHub) Unit
+                else if (cat != null) BackHeader("Réglages", cat.second) { vm.openSettings(null) }
+                else BackHeader("Atelier", subTabs[4][sub]) { atelierHub = true }
+            }
+            else if (subTabs[tab].size > 1) SubBar(subTabs[tab], sub, pickSub)
         }
         androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
             // Chaque écran garde son état quand on change d'onglet : on retrouve la console où l'on était.
-            holder.SaveableStateProvider("$tab-$sub") {
+            holder.SaveableStateProvider(if (tab == 4 && atelierHub) "4-menu" else "$tab-$sub") {
                 when (tab) {
                     0 -> AccueilScreen(vm, ui, onOpenGames = { goto(1, 0) }, onOpenAtelier = { goto(4, 2) })
                     1 -> when (sub) { 0 -> LibraryScreen(vm, goto); 1 -> CollectionsScreen(vm, ui); else -> SearchScreen(vm, ui, goto) }
@@ -145,7 +156,7 @@ private fun Root() {
                         5 -> ThemesScreen(vm, ui)
                         else -> ReposScreen(vm, ui)
                     }
-                    else -> when (sub) {
+                    else -> if (atelierHub) AtelierHub(vm, ui) { goto(4, it) } else when (sub) {
                         0 -> AReglerScreen(vm, ui, goto)
                         1 -> AppareilScreen(vm, ui)
                         2 -> HomeScreen(onOpenTools = { tab = 0 })
@@ -155,8 +166,20 @@ private fun Root() {
                 }
             }
         }
+        // Installation, mise à jour ou désinstallation en cours : visible sur tous les écrans, avec de quoi l'arrêter.
+        if (ui.appsBusy != null && !immersive) TaskBar(ui) { vm.cancelApps() }
     }
     ui.fiche?.let { path -> ui.library.firstOrNull { it.path == path }?.let { GameFiche(vm, ui, it, playFocus) } }
+    InstallBlockedDialog(vm, ui)
+    ui.switchAsk?.let { a ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { vm.dismissSwitch() },
+            title = { Text("Un autre jeu est encore ouvert") },
+            text = { Text("« ${a.openTitle} » tourne encore dans cet émulateur. Pour lancer « ${a.game.title} », il faut le fermer : ce qui n'a pas été sauvegardé dans le jeu sera perdu.") },
+            confirmButton = { androidx.compose.material3.TextButton({ vm.answerSwitch(true) }) { Text("Fermer et lancer") } },
+            dismissButton = { androidx.compose.material3.TextButton({ vm.answerSwitch(false) }) { Text("Retourner à ${a.openTitle.take(24)}") } },
+        )
+    }
     ui.insertPath?.let { path ->
         val g = ui.library.firstOrNull { it.path == path }
         if (g != null) androidx.compose.runtime.key(path) { PlayWithInsert(g, ui, vm) { vm.endInsert() } }
@@ -192,4 +215,50 @@ private fun BusyOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.
             Text(detail, style = MaterialTheme.typography.bodyLarge, color = Color(0xFFCCCCCC), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
+}
+
+
+/** Barre du bas pendant une installation ou une mise à jour : ce qui se passe, l'avancement, et « Annuler ». */
+@Composable
+private fun TaskBar(ui: AppUi, onCancel: () -> Unit) {
+    androidx.compose.foundation.layout.Row(
+        Modifier.fillMaxWidth().background(Skin.surface2).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
+            Text(
+                "${ui.appsBusy} · ${((ui.appsProgress ?: 0f) * 100).toInt()} %" + (ui.appsItem?.let { " · $it" } ?: ""),
+                color = Skin.text, fontSize = 13.5.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            )
+            androidx.compose.material3.LinearProgressIndicator(progress = { (ui.appsProgress ?: 0f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = Skin.accent, trackColor = Skin.line)
+        }
+        SkinButton("Annuler", onClick = onCancel)
+    }
+}
+
+/** Installation silencieuse refusée par le système : le choix s'affiche où que l'on soit dans l'appli (avant, seulement dans l'installateur). */
+@Composable
+private fun InstallBlockedDialog(vm: AppViewModel, ui: AppUi) {
+    if (ui.installBlocked == null) return
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Installation silencieuse bloquée") },
+        text = {
+            Text(
+                "Ton téléphone (HyperOS / MIUI) refuse les installations sans confirmation, ou une fenêtre d'Android attendait ta réponse. Pour que tout s'installe seul :\n\n" +
+                    "1. Ouvre les Options développeur\n2. Active « Installer via USB »\n3. Active « Débogage USB (paramètres de sécurité) »\n4. Reviens ici et touche « Réessayer ».\n\n" +
+                    "Sinon, « Confirmer à la main » : Android te demandera chaque appli, une seule fenêtre à la fois.",
+            )
+        },
+        confirmButton = { androidx.compose.material3.TextButton({ vm.answerInstallBlocked(true) }) { Text("Réessayer en silencieux") } },
+        dismissButton = {
+            androidx.compose.foundation.layout.Row {
+                androidx.compose.material3.TextButton({
+                    runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                }) { Text("Options dév.") }
+                androidx.compose.material3.TextButton({ vm.answerInstallBlocked(false) }) { Text("Confirmer à la main") }
+            }
+        },
+    )
 }

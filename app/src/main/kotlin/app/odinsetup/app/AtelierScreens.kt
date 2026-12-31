@@ -110,7 +110,7 @@ internal fun AReglerScreen(vm: AppViewModel, ui: AppUi, goto: (Int, Int) -> Unit
                 runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }; Unit
             })))
         }
-        if (!ui.directFiles) add(Issue("CONFORT", "Lecture directe des fichiers coupée", "La bibliothèque se lit plus vite avec, et les patchs et le partage en ont besoin.", false, listOf("Ouvrir les réglages" to { goto(4, 4) })))
+        if (!ui.directFiles) add(Issue("CONFORT", "Lecture directe des fichiers coupée", "La bibliothèque se lit plus vite avec, et les patchs et le partage en ont besoin.", false, listOf("Ouvrir les réglages" to { vm.openSettings("biblio"); goto(4, 4) })))
         if (updates > 0) add(Issue("CONFORT", "$updates mise(s) à jour d'applis", "La version d'avant est gardée avant chaque mise à jour.", false, listOf("Voir" to { goto(3, 0) })))
         if (broken > 0) add(Issue("CONFORT", "$broken fichier(s) de jeu abîmé(s)", "L'analyse des jeux les a repérés.", false, listOf("Voir dans Jeux" to { goto(1, 0) })))
     }
@@ -327,6 +327,43 @@ internal fun LaunchDiagOverlay(vm: AppViewModel, d: LaunchDiag, goto: (Int, Int)
                 else SkinButton("Envoyer le diagnostic", primary = true, modifier = Modifier.focusRequester(first)) { vm.sendDiagnostic("Lancement raté (${d.kind}) · ${d.systemLabel}"); vm.closeLaunchDiag() }
                 SkinButton("Fermer") { vm.closeLaunchDiag() }
             }
+        }
+    }
+}
+
+
+/**
+ * Atelier : un menu au lieu d'une rangée d'onglets. Chaque rayon dit en une ligne où l'on en est ; un appui l'ouvre,
+ * « ‹ Atelier » (ou Retour) ramène ici.
+ */
+@Composable
+internal fun AtelierHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
+    LaunchedEffect(Unit) { vm.refreshAtelier() }
+    val installed = ui.emulators.count { it.installedVersion != null }
+    val steps = ui.manualSteps.filter { !it.optional }
+    val left = steps.count { it.done != true }
+    val profile = when (ui.powerProfile) { "eco" -> "Éco"; "max" -> "Max"; else -> "Équilibré" }
+    val rows = listOf(
+        Triple("À régler", "Ce qu'il reste à faire pour que tout marche, et l'auto-test complet.", if (left > 0) "$left étape(s) à faire à la main" else if (ui.noEmulator.isNotEmpty()) "${ui.noEmulator.size} console(s) sans émulateur" else "Tout est prêt"),
+        Triple("Appareil et profils", "Puissance des émulateurs, mode Salon, copie vers un autre appareil.", "Profil $profile" + (if (ui.salonActive) " · mode Salon" else "")),
+        Triple("Installation", "Installer les émulateurs et écrire leurs réglages, étape par étape.", if (installed == 0) "Rien d'installé pour l'instant" else "$installed appli(s) installée(s)"),
+        Triple("Optimisation", "Réglages d'Android pour le jeu, et retour en arrière.", ui.screenHz?.let { (now, best) -> if (best > now) "Écran à $now Hz ($best Hz possible)" else "Écran à $now Hz" }),
+        Triple("Réglages", "Bibliothèque, images, comptes, diagnostic, mise à jour.", null),
+    )
+    androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+        androidx.compose.foundation.lazy.grid.GridCells.Adaptive(300.dp), Modifier.fillMaxSize().padding(horizontal = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp),
+    ) {
+        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Atelier", color = Skin.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+                Text("Tout ce qui prépare et entretient ta console.", color = Skin.muted, fontSize = 14.sp)
+            }
+        }
+        items(rows.size) { i ->
+            val (title, note, state) = rows[i]
+            MenuRow(title, note, state, if (i == 0 && (left > 0 || ui.noEmulator.isNotEmpty())) Skin.warn else Skin.accent) { onOpen(i) }
         }
     }
 }
