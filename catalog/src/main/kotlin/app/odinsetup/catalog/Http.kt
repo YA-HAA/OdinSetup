@@ -51,32 +51,42 @@ class Http(
      * Télécharge un gros fichier (vidéo) directement vers [dest], sans le garder en mémoire ni dans le cache.
      * Faux si le code n'est pas 200, si le fichier dépasse [maxBytes] ou si l'écriture échoue ([dest] est alors effacé).
      */
-    suspend fun getToFile(url: String, dest: File, maxBytes: Long): Boolean = withContext(Dispatchers.IO) {
+    suspend fun getToFile(url: String, dest: File, maxBytes: Long): Boolean = fetchToFile(url, dest, maxBytes) == 200
+
+    /**
+     * Télécharge un fichier et dit ce qui s'est passé : 200 = enregistré, autre code HTTP = refus du site,
+     * -1 = fichier trop gros, -2 = fichier vide ou coupure, -3 = pas de réponse du site.
+     */
+    suspend fun fetchToFile(url: String, dest: File, maxBytes: Long): Int = withContext(Dispatchers.IO) {
         require(url.startsWith("https://")) { "HTTPS obligatoire : $url" }
         val rb = Request.Builder().url(url).header("User-Agent", USER_AGENT).cacheControl(CacheControl.Builder().noStore().build())
-        client.newCall(rb.build()).execute().use { r ->
-            val body = r.body
-            if (r.code != 200 || body == null || body.contentLength() > maxBytes) return@use false
-            val ok = try {
-                dest.parentFile?.mkdirs()
-                var total = 0L
-                dest.outputStream().use { out ->
-                    body.byteStream().use { input ->
-                        val buf = ByteArray(65536)
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            total += n
-                            if (total > maxBytes) throw java.io.IOException("fichier trop gros")
-                            out.write(buf, 0, n)
+        try {
+            client.newCall(rb.build()).execute().use { r ->
+                val body = r.body
+                if (r.code != 200 || body == null) return@use if (r.code == 200) -2 else r.code
+                if (body.contentLength() > maxBytes) return@use -1
+                var tooBig = false
+                val ok = try {
+                    dest.parentFile?.mkdirs()
+                    var total = 0L
+                    dest.outputStream().use { out ->
+                        body.byteStream().use { input ->
+                            val buf = ByteArray(65536)
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > maxBytes) { tooBig = true; throw java.io.IOException("fichier trop gros") }
+                                out.write(buf, 0, n)
+                            }
                         }
                     }
-                }
-                total > 0
-            } catch (e: Exception) { false }
-            if (!ok) dest.delete()
-            ok
-        }
+                    total > 0
+                } catch (e: Exception) { false }
+                if (!ok) dest.delete()
+                if (ok) 200 else if (tooBig) -1 else -2
+            }
+        } catch (e: java.io.IOException) { dest.delete(); -3 }
     }
 
     companion object {

@@ -62,17 +62,25 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit)
 
 /** Ligne à deux zones : le texte à gauche, les boutons à droite (ou dessous sur un écran étroit). */
 @Composable
-private fun ActionRow(title: String, sub: String, state: String? = null, stateColor: Color = Skin.soft, actions: @Composable () -> Unit) {
+private fun ActionRow(title: String, sub: String, state: String? = null, stateColor: Color = Skin.soft, image: String? = null, actions: @Composable () -> Unit) {
     val texts: @Composable () -> Unit = {
         Text(title, color = Skin.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (sub.isNotBlank()) Text(sub, color = Skin.muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (state != null) Text(state, color = stateColor, fontSize = 12.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
     val box = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Skin.surface).padding(horizontal = 14.dp, vertical = 10.dp)
+    // Vignette (capture d'un homebrew) : petit écran aux coins ronds, à gauche du texte.
+    val thumb: @Composable () -> Unit = {
+        if (image != null) coil.compose.AsyncImage(
+            image, null, Modifier.size(width = 76.dp, height = 68.dp).clip(RoundedCornerShape(8.dp)).background(Color.Black),
+            contentScale = androidx.compose.ui.layout.ContentScale.Fit, filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+        )
+    }
     if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) Column(box, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Column { texts() }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { thumb(); Column(Modifier.weight(1f)) { texts() } }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) { actions() }
     } else Row(box, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        thumb()
         Column(Modifier.weight(1f)) { texts() }
         actions()
     }
@@ -165,7 +173,7 @@ internal fun HomebrewScreen(vm: AppViewModel, ui: AppUi) {
     var query by rememberSaveable { mutableStateOf(hb.query) }
     val uri = LocalUriHandler.current
     LaunchedEffect(Unit) { if (hb.entries.isEmpty() && !hb.loading && hb.error == null) vm.hbSearch() }
-    val consoles = listOf("Game Boy" to "GB", "Game Boy Color" to "GBC", "Game Boy Advance" to "GBA")
+    val consoles = listOf("Game Boy" to "GB", "Game Boy Color" to "GBC", "Game Boy Advance" to "GBA", "NES" to "NES")
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -190,7 +198,7 @@ internal fun HomebrewScreen(vm: AppViewModel, ui: AppUi) {
             ActionRow(
                 h.title,
                 listOf(h.developer.ifBlank { "auteur non précisé" }, if (h.license.isBlank()) "licence non précisée" else "licence ${h.license}").joinToString(" · ") + if (h.tags.isNotEmpty()) " · " + h.tags.take(3).joinToString(", ") else "",
-                if (there) "Installé dans ${h.system?.let(RomSystems::label).orEmpty()}" else null, Skin.ok,
+                if (there) "Installé dans ${h.system?.let(RomSystems::label).orEmpty()}" else null, Skin.ok, image = h.screenshotUrl,
             ) {
                 when {
                     hb.installing == h.slug -> SkinButton("Téléchargement…") {}

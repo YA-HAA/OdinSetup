@@ -21,4 +21,5 @@ adb shell dumpsys window displays | grep -o "cur=[0-9x]*" | head -1
 (adb logcat -v time > /tmp/logcat.txt 2>/dev/null &)
 # Sources des ports (information seulement) : chaque dépôt a-t-il encore une version avec un APK ?
 python3 "$(dirname "$0")/check_ports.py" || true
+python3 "$(dirname "$0")/check_homebrew.py" || true
 python3 "$(dirname "$0")/scenario.py"
