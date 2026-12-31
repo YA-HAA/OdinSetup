@@ -70,7 +70,7 @@ private fun size(bytes: Long): String = when {
     else -> "${bytes / 1024} Ko"
 }
 
-private val biosLabels = mapOf("psx" to "PlayStation 1", "ps2" to "PlayStation 2", "dreamcast" to "Dreamcast", "saturn" to "Saturn")
+private val biosLabels = mapOf("psx" to "PlayStation 1", "ps2" to "PlayStation 2", "dreamcast" to "Dreamcast", "saturn" to "Saturn", "segacd" to "Sega CD / Mega-CD")
 
 /** Atelier › À régler : chaque souci connu avec son bouton, puis l'état de l'installation. */
 @Composable

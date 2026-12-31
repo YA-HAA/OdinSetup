@@ -17,6 +17,9 @@ object RomSystems {
         RomSystem("psvita", "PS Vita"), RomSystem("mastersystem", "Master System"), RomSystem("megadrive", "Mega Drive"),
         RomSystem("gamegear", "Game Gear"), RomSystem("saturn", "Saturn"), RomSystem("dreamcast", "Dreamcast"),
         RomSystem("pcengine", "PC Engine"), RomSystem("arcade", "Arcade (MAME / FBNeo)"),
+        // Consoles dont l'émulateur était déjà au catalogue (ou dans RetroArch) mais que la bibliothèque ne montrait pas.
+        RomSystem("sega32x", "Mega Drive 32X"), RomSystem("segacd", "Mega-CD"), RomSystem("ps3", "PlayStation 3"),
+        RomSystem("xbox", "Xbox"), RomSystem("xbox360", "Xbox 360"),
     )
     /** « ports » n'est pas un dossier de ROMs : c'est la catégorie des applis natives de la bibliothèque (ports, Peanuts Native…). */
     const val PORTS = "ports"
@@ -77,7 +80,7 @@ class RomOrganizer(
             "cso" to "psp", "pbp" to "psp", "gdi" to "dreamcast", "cdi" to "dreamcast",
             "z64" to "n64", "n64" to "n64", "v64" to "n64",
             "md" to "megadrive", "gen" to "megadrive", "smd" to "megadrive", "sms" to "mastersystem", "gg" to "gamegear",
-            "pce" to "pcengine", "vpk" to "psvita",
+            "pce" to "pcengine", "vpk" to "psvita", "32x" to "sega32x",
         )
         /** Peuvent être des jeux mais la console ne se devine pas à l'extension. */
         val ambiguousExt = setOf("zip", "7z", "iso", "bin", "cue", "chd", "img", "m3u", "rar")
@@ -89,6 +92,9 @@ class RomOrganizer(
 
         /** Mots dans un nom de dossier → console. Testés sur des mots entiers. */
         private val folderWords: List<Pair<Regex, String>> = listOf(
+            // Les noms composés d'abord : « xbox 360 » ne doit pas être pris pour « xbox », ni « megadrive 32x » pour « megadrive ».
+            "xbox[ _-]?360|x360" to "xbox360", "xbox" to "xbox", "ps3|playstation[ _-]?3" to "ps3",
+            "32x|sega[ _-]?32x" to "sega32x", "sega[ _-]?cd|mega[ _-]?cd" to "segacd",
             "gba|gameboy[ _-]?advance" to "gba", "gbc|gameboy[ _-]?color" to "gbc", "gb|gameboy" to "gb",
             "snes|super[ _-]?nintendo|super[ _-]?nes|sfc" to "snes", "nes|famicom" to "nes", "n64|nintendo[ _-]?64" to "n64",
             "nds|ds" to "nds", "3ds|n3ds" to "n3ds", "gamecube|gc|ngc" to "gc", "wii[ _-]?u" to "wiiu", "wii" to "wii",

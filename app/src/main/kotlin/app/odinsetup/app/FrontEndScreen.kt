@@ -118,7 +118,8 @@ internal fun tint(system: String): Color = when (system) {
     SYS_FAVORITES -> Color(0xFFE0A526); SYS_RECENTS -> Color(0xFF26A69A)
     "gb", "gbc" -> Color(0xFF8BAC0F); "gba" -> Color(0xFF5B4FCF); "nes" -> Color(0xFFC62828); "snes" -> Color(0xFF7B1FA2)
     "n64" -> Color(0xFF2E7D32); "nds", "n3ds" -> Color(0xFF0097A7); "gc" -> Color(0xFF512DA8); "wii", "wiiu" -> Color(0xFF29B6F6)
-    "switch" -> Color(0xFFE53935); "psx", "ps2", "psp", "psvita" -> Color(0xFF1565C0); "megadrive", "mastersystem", "gamegear", "saturn", "dreamcast" -> Color(0xFF0D47A1)
+    "switch" -> Color(0xFFE53935); "psx", "ps2", "ps3", "psp", "psvita" -> Color(0xFF1565C0); "megadrive", "mastersystem", "gamegear", "saturn", "dreamcast", "sega32x", "segacd" -> Color(0xFF0D47A1)
+    "xbox", "xbox360" -> Color(0xFF2E9B3A)
     "pcengine" -> Color(0xFFEF6C00); "arcade" -> Color(0xFFFFB300); else -> Color(0xFF455A64)
 }
 
@@ -768,7 +769,7 @@ private fun bodyOf(system: String) = when (system) {
     "gb", "gbc", "gba", "gamegear", "nds", "n3ds", "psp", "psvita" -> Body.HANDHELD
     "switch", "wiiu" -> Body.TABLET
     "nes", "snes", "n64", "megadrive", "mastersystem", "pcengine", "arcade" -> Body.CART_BOX
-    "psx", "ps2", "ps3", "gc", "wii", "saturn", "dreamcast" -> Body.DISC_BOX
+    "psx", "ps2", "ps3", "gc", "wii", "saturn", "dreamcast", "segacd", "xbox", "xbox360" -> Body.DISC_BOX
     else -> Body.PAD
 }
 
@@ -842,7 +843,7 @@ private fun InsertAnimation(
 ) {
     val p = remember { Animatable(0f) }
     val isDisc = media == "disc"
-    val topLoad = isDisc && game.system in setOf("gc", "psx", "saturn", "dreamcast", "pcengine")
+    val topLoad = isDisc && game.system in setOf("gc", "psx", "saturn", "dreamcast", "pcengine", "segacd")
     val color = tint(game.system)
     // Photo de la console et emplacement connu du couvercle ou de la fente : c'est la vraie console qui s'ouvre. Sinon, gros plan dessiné.
     val frame = remember(consolePhoto) { consolePhoto?.let { photoFrame(it) } }
