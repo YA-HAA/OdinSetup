@@ -514,6 +514,31 @@ step("Les autres onglets")
 for m in ("Accueil", "Ports"):
     if tap(f"^{m}$", 6): time.sleep(2); scr(f"({m})"); shot_ci(f"onglet-{m}"); nocrash(f"onglet {m}")
     else: ko(f"onglet {m} introuvable")
+ns = scr()
+if has(ns, "^Recomp et décomp$") and has(ns, "^Switch natif$") and has(ns, "^Jeux PC$"): ok("Ports a ses trois sous-menus")
+else: ko("sous-menus de Ports absents")
+# Le jeu factice « Pokemon Rouge (France).gb » est le fichier d'origine d'un port : il doit être reconnu, et ce port passer en tête.
+if has(ns, "^Pokémon Gen 1 Recomp$") and has(ns, "ton fichier du jeu est déjà là"): ok("le fichier du jeu déjà présent est reconnu pour son port")
+else: ko("le port dont le fichier du jeu est présent n'est pas signalé")
+if has(ns, "^Installer$") and tap("^Détails$", 4, ns=ns):
+    ns = scr("(détails d'un port)")
+    if has(ns, "Trouvé : Pokemon Rouge") and has(ns, "Premier lancement"): ok("les étapes du port indiquent le fichier trouvé")
+    else: ko("la fenêtre du port n'indique pas le fichier trouvé")
+    tap("^Fermer$", 4)
+else: ko("boutons « Installer » et « Détails » absents de la liste des ports")
+if tap("^Switch natif$", 5):
+    ns = scr("(Switch natif)")
+    if has(ns, "^Peanuts Native$") and has(ns, "sans émulateur"): ok("Switch natif présente Peanuts Native")
+    else: ko("Peanuts Native absent du sous-menu Switch natif")
+else: ko("sous-menu Switch natif introuvable")
+if tap("^Jeux PC$", 5):
+    time.sleep(2); ns = scr("(Jeux PC)"); shot_ci("ports-pc")
+    if has(ns, "^DroidDeck$") and has(ns, "^Mémoire$") and has(ns, "^Carte graphique$"): ok("Jeux PC : DroidDeck et la vérification de l'appareil")
+    else: ko("Jeux PC : DroidDeck ou la vérification de l'appareil manque")
+    if has(ns, "Revérifier mon appareil"): tap("Revérifier mon appareil", 4, ns=ns); time.sleep(2)
+    nocrash("jeux PC")
+else: ko("sous-menu Jeux PC introuvable")
+tap("^Recomp et décomp$", 5)
 for m, t in (("Découvrir", "Émulateurs"), ("Découvrir", "Mes applis"), ("Atelier", "Optimisation"), ("Atelier", "Réglages")):
     tap(f"^{m}$", 6)
     if tap(f"^{t}$", 6): time.sleep(2); scr(f"({m} : {t})"); nocrash(f"sous-menu {t}")

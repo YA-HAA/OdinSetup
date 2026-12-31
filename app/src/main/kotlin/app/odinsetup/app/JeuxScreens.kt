@@ -184,7 +184,7 @@ private fun NameDialog(title: String, onDismiss: () -> Unit, onOk: (String) -> U
 private val places = listOf(
     Triple("Installation des émulateurs", 4, 0), Triple("Optimisation de l'appareil", 4, 1), Triple("Réglages", 4, 2), Triple("Auto-test", 4, 2),
     Triple("Diagnostic", 4, 2), Triple("Jaquettes et compte ScreenScraper", 4, 2), Triple("Catalogue des émulateurs", 3, 0), Triple("Mes applis installées", 3, 1),
-    Triple("Collections", 1, 1), Triple("Ports et jeux PC", 2, 0),
+    Triple("Collections", 1, 1), Triple("Ports : recomp et décomp", 2, 0), Triple("Switch natif (Peanuts Native)", 2, 1), Triple("Jeux PC avec DroidDeck", 2, 2),
 )
 
 /** Jeux › Recherche : une seule case pour trouver un jeu, un port, une appli du catalogue ou un réglage. */
@@ -205,7 +205,17 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
             if (games.isNotEmpty()) item { Label("JEUX ET PORTS") }
             items(games, key = { "g" + it.path }) { g -> ResultRow(g.title, g.systemLabel + (ui.playTotals[g.path]?.let { " · " + playLabel(it) } ?: "")) { vm.openFiche(g) } }
             if (apps.isNotEmpty()) item { Label("DÉCOUVRIR") }
-            items(apps, key = { "e" + it.id }) { e -> ResultRow(e.name, if (e.installedVersion != null) "Installé" else "Pas installé") { onGoto(3, if (e.installedVersion != null) 1 else 0) } }
+            items(apps, key = { "e" + it.id }) { e ->
+                ResultRow(e.name, (if (e.installedVersion != null) "Installé" else "Pas installé") + when (e.group) { app.odinsetup.catalog.ConsoleGroup.PORTS -> " · Ports"; app.odinsetup.catalog.ConsoleGroup.PC -> " · Jeux PC"; else -> "" }) {
+                    when {
+                        // Les ports et les lanceurs de jeux PC ont leur onglet ; Peanuts Native a son sous-menu.
+                        e.id == app.odinsetup.catalog.CatalogExtras.PEANUTS -> onGoto(2, 1)
+                        e.group == app.odinsetup.catalog.ConsoleGroup.PORTS -> onGoto(2, 0)
+                        e.group == app.odinsetup.catalog.ConsoleGroup.PC -> onGoto(2, 2)
+                        else -> onGoto(3, if (e.installedVersion != null) 1 else 0)
+                    }
+                }
+            }
             if (spots.isNotEmpty()) item { Label("DANS L'APPLI") }
             items(spots, key = { "p" + it.first }) { p -> ResultRow(p.first, mainTabs[p.second]) { onGoto(p.second, p.third) } }
         }

@@ -62,6 +62,7 @@ import app.odinsetup.booster.ShizukuShell
 import app.odinsetup.catalog.ApkDownloader
 import app.odinsetup.catalog.CatalogRepository
 import app.odinsetup.catalog.CatalogExtras
+import app.odinsetup.catalog.acceptsPackage
 import app.odinsetup.autosetup.BiosCheck
 import app.odinsetup.autosetup.BiosStatus
 import app.odinsetup.catalog.Http
@@ -118,6 +119,9 @@ data class AppUi(
     /** Jeux marqués « terminé », et collections de l'utilisateur (nom → chemins). */
     val finished: Set<String> = emptySet(),
     val collections: Map<String, List<String>> = emptyMap(),
+    /** Appareil prêt pour les jeux PC (DroidDeck) ? null tant que rien n'a été vérifié. */
+    val pcCheck: PcCheck? = null,
+    val pcChecking: Boolean = false,
     /** Fiche de jeu ouverte (chemin du jeu), ou null. */
     val fiche: String? = null,
     /** Jeu dont l'insertion se joue par-dessus l'écran avant son lancement (chemin), ou null. */
@@ -280,9 +284,23 @@ data class JournalSummary(val packages: List<String>, val files: Int, val dirs: 
     val isEmpty get() = packages.isEmpty() && files == 0 && dirs == 0 && !romMoves && !systemBackup
 }
 
+/**
+ * Ce que l'appli a relevé sur l'appareil pour les jeux PC. [childLimitOff] : la limite Android des « processus enfants » est levée
+ * (null : pas lisible ou sans objet). [sdk] : niveau d'API Android.
+ */
+data class PcCheck(val gpu: String, val adreno: Int?, val ramGb: Int, val freeGb: Long, val childLimitOff: Boolean?, val sdk: Int, val note: String? = null) {
+    /** DroidDeck annonce une puce Adreno 730 ou plus récente. */
+    val gpuOk: Boolean get() = adreno != null && adreno >= 730
+    val ramOk: Boolean get() = ramGb >= 12
+    /** La limite n'existe qu'à partir d'Android 12. */
+    val childLimitMatters: Boolean get() = sdk >= 31
+}
+
 data class EmuChoice(
     val id: String, val name: String, val group: ConsoleGroup, val installedVersion: String?, val recommended: Boolean,
     val why: String? = null, val packages: List<String> = emptyList(),
+    /** Adresse du dépôt de l'appli, en minuscules et sans barre finale. */
+    val url: String = "",
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -348,7 +366,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val entries = catalogRepo.load().entries.filter { it.installable }
         val preset = ConsoleMap.odinPortalPreset.toSet()
         val list = entries
-            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset, Reco.emulators[it.id] ?: Reco.optional[it.id], it.packageCandidates) }
+            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset, Reco.emulators[it.id] ?: Reco.optional[it.id], it.packageCandidates, it.app.url.trimEnd('/').lowercase()) }
             .sortedWith(compareBy({ it.group.ordinal }, { !it.recommended }, { it.name.lowercase() }))
         _ui.update { s -> s.copy(emulators = list, selectedEmus = if (s.selectedEmus.isEmpty()) list.filter { Reco.isRecommendedEmu(it.id, s.active) }.map { it.id }.toSet() else s.selectedEmus) }
     }
@@ -773,6 +791,124 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 loadEmulators()
                 checkAppUpdates()
             }
+        }
+    }
+
+    /**
+     * Installe (ou met à jour) des applis du catalogue, une par une, avec la même progression que les mises à jour : version cherchée chez
+     * l'auteur, APK téléchargé, paquet vérifié, installation. Sert à l'onglet Ports ; à la fin la bibliothèque est relue pour y ranger le port.
+     */
+    fun installApps(ids: Collection<String>) {
+        if (job?.isActive == true || _ui.value.appsBusy != null || !requireReady()) return
+        val targets = _ui.value.emulators.filter { it.id in ids }
+        if (targets.isEmpty()) return
+        manualCount = 0
+        _ui.update { it.copy(appsBusy = "Installation", appsProgress = 0f, appsLog = emptyList(), appsItem = null, appsItemProgress = null) }
+        job = viewModelScope.launch {
+            var installed = 0
+            try {
+                val ctx = getApplication<Application>()
+                val entries = catalogRepo.load().entries
+                val resolver = ReleaseResolver(http, android.os.Build.SUPPORTED_ABIS.toList())
+                val installer = buildInstaller(ctx)
+                targets.forEachIndexed { i, e ->
+                    val base = i / targets.size.toFloat()
+                    val entry = entries.firstOrNull { it.id == e.id } ?: return@forEachIndexed
+                    val label = e.name.substringBefore(" (")
+                    fun note(t: String, err: Boolean = false) {
+                        if (err) app.odinsetup.catalog.RecentErrors.add("Installation · $t")
+                        _ui.update { it.copy(appsLog = it.appsLog + LogLine(t, err)) }
+                    }
+                    try {
+                        _ui.update { it.copy(appsItem = "$label : recherche de la dernière version chez son auteur", appsItemProgress = null, appsProgress = base) }
+                        val rel = resolver.resolve(entry)
+                        val (apk, pkg) = downloader.downloadMatching(
+                            rel, "${entry.id}-${rel.version}.apk",
+                            { f -> ApkDownloader.packageNameOf(ctx.packageManager, f) }, { p -> p != null && entry.acceptsPackage(p, entries) },
+                        ) { f -> _ui.update { it.copy(appsItem = "$label : téléchargement", appsItemProgress = f, appsProgress = base + 0.6f * f / targets.size) } }
+                        if (apk == null || pkg == null) { note("$label : APK refusé (paquet inattendu : $pkg)", true); return@forEachIndexed }
+                        _ui.update { it.copy(appsItem = "$label : installation, ne touche à rien", appsItemProgress = null, appsProgress = base + 0.7f / targets.size) }
+                        when (val r = installer.install(apk)) {
+                            InstallResult.Success -> {
+                                installed++
+                                InstalledTags.mark(e.id, versionOf(entry.packageCandidates), rel.version)
+                                note("$label ${rel.version} : installé"); shizuku.exec("am force-stop $pkg")
+                            }
+                            InstallResult.Cancelled -> note("$label : installation annulée", true)
+                            is InstallResult.Failure -> note("$label : ${r.message}", true)
+                        }
+                        apk.delete()
+                    } catch (c: CancellationException) { throw c } catch (x: Exception) { note("$label : ${x.message}", true) }
+                }
+                shizuku.exec("monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1")
+            } finally {
+                _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsItemProgress = null) }
+                loadEmulators()
+                // Un port de plus : il prend sa place dans Jeux et sur l'accueil.
+                if (installed > 0) scanLibrary()
+            }
+        }
+    }
+
+    /** Nom de la puce graphique, lu auprès du pilote (ex. « Adreno (TM) 750 ») ; null s'il est illisible. */
+    private fun glRenderer(): String? = runCatching {
+        val d = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY)
+        val v = IntArray(2); android.opengl.EGL14.eglInitialize(d, v, 0, v, 1)
+        val cfgs = arrayOfNulls<android.opengl.EGLConfig>(1); val n = IntArray(1)
+        android.opengl.EGL14.eglChooseConfig(
+            d, intArrayOf(android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT, android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT, android.opengl.EGL14.EGL_NONE),
+            0, cfgs, 0, 1, n, 0,
+        )
+        val cfg = cfgs[0] ?: return@runCatching null
+        val ctx = android.opengl.EGL14.eglCreateContext(d, cfg, android.opengl.EGL14.EGL_NO_CONTEXT, intArrayOf(android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE), 0)
+        val surf = android.opengl.EGL14.eglCreatePbufferSurface(d, cfg, intArrayOf(android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE), 0)
+        try {
+            android.opengl.EGL14.eglMakeCurrent(d, surf, surf, ctx)
+            android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER)
+        } finally {
+            android.opengl.EGL14.eglMakeCurrent(d, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT)
+            android.opengl.EGL14.eglDestroySurface(d, surf); android.opengl.EGL14.eglDestroyContext(d, ctx)
+        }
+    }.getOrNull()
+
+    /** Relève ce qui compte pour les jeux PC : puce graphique, mémoire, place libre, limite Android des processus enfants. */
+    fun checkPc(note: String? = null) {
+        if (_ui.value.pcChecking) return
+        _ui.update { it.copy(pcChecking = true) }
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val gpu = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { glRenderer() }.orEmpty()
+                val adreno = Regex("Adreno\\D*(\\d{3,4})").find(gpu)?.groupValues?.get(1)?.toIntOrNull()
+                val mem = android.app.ActivityManager.MemoryInfo().also { (ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }
+                // La mémoire annoncée par Android est un peu sous la taille vendue (16 Go donne environ 15,2) : on arrondit à la taille du commerce.
+                val gib = mem.totalMem / (1024.0 * 1024.0 * 1024.0)
+                val ram = listOf(2, 3, 4, 6, 8, 12, 16, 24, 32).firstOrNull { it >= gib - 0.3 } ?: gib.toInt()
+                val free = runCatching { android.os.StatFs(_ui.value.storageBase.ifBlank { "/storage/emulated/0" }).availableBytes / (1024L * 1024L * 1024L) }.getOrDefault(0L)
+                val sdk = android.os.Build.VERSION.SDK_INT
+                val off: Boolean? = if (sdk < 31 || _ui.value.shizuku != ShizukuShell.State.READY) null
+                else runCatching { shizuku.exec("settings get global settings_enable_monitor_phantom_procs").output.trim() }.getOrNull()?.let { it == "false" }
+                _ui.update { it.copy(pcCheck = PcCheck(gpu, adreno, ram, free, off, sdk, note)) }
+            } finally {
+                _ui.update { it.copy(pcChecking = false) }
+            }
+        }
+    }
+
+    /**
+     * Lève (ou remet) la limite Android des « processus enfants », le même réglage que « Désactiver les restrictions des processus enfants »
+     * des options pour les développeurs. Android relit ce réglage tout de suite ; rien d'autre n'est modifié.
+     */
+    fun setChildLimit(lifted: Boolean) {
+        if (!requireReady()) { checkPc("Shizuku n'est pas prêt : le réglage n'a pas été touché."); return }
+        viewModelScope.launch {
+            val r = runCatching { shizuku.exec("settings put global settings_enable_monitor_phantom_procs ${if (lifted) "false" else "true"}") }.getOrNull()
+            val now = runCatching { shizuku.exec("settings get global settings_enable_monitor_phantom_procs").output.trim() }.getOrNull()
+            val done = now == (if (lifted) "false" else "true")
+            checkPc(
+                if (done) (if (lifted) "Limite levée." else "Limite remise comme à l'origine.")
+                else "Android a refusé le réglage : ${r?.output?.trim()?.take(140).orEmpty().ifBlank { "aucune réponse" }}",
+            )
         }
     }
 
@@ -2072,6 +2208,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val r = shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
                 if (r.output.contains("No activities found", ignoreCase = true) || r.output.contains("Error", ignoreCase = true))
                     _ui.update { it.copy(libraryMsg = "Impossible d'ouvrir « ${game.title} » : ${r.output.trim().take(120)}") }
+                else {
+                    // Un port compte comme un jeu : temps de jeu, « Encore ouverts », fermeture au retour si le réglage le demande.
+                    lastGamePkg = pkg; lastGameAt = System.currentTimeMillis()
+                    delay(6000)
+                    if (shizuku.exec("pidof $pkg").output.trim().isNotBlank() && resumedAt < lastGameAt) {
+                        playing = game; playingSince = lastGameAt
+                        _ui.update { it.copy(openGames = it.openGames + (pkg to game.path)) }
+                    }
+                }
                 return@launch
             }
             // Jeu Switch jugé « natif » par Peanuts : on ouvre l'appli Peanuts Native (la conversion), pas Eden.

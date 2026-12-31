@@ -51,7 +51,7 @@ internal val mainTabs = listOf("Accueil", "Jeux", "Ports", "Découvrir", "Atelie
 internal val subTabs = listOf(
     emptyList(),
     listOf("Consoles", "Collections", "Recherche"),
-    emptyList(),
+    listOf("Recomp et décomp", "Switch natif", "Jeux PC"),
     listOf("Émulateurs", "Mes applis"),
     listOf("Installation", "Optimisation", "Réglages"),
 )

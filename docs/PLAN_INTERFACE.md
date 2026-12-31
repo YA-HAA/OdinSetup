@@ -29,7 +29,13 @@ L'appli ne télécharge jamais de jeux du commerce, de BIOS ni de clés.
    ScreenScraper (réglage « Fiches des jeux »), temps de jeu, parties, état du fichier, émulateur, sauvegardes rapides RetroArch ;
    « Jouer » depuis la fiche passe par l'insertion ; « Encore ouverts » sur l'accueil pour changer de jeu ; L2/R2 = console voisine,
    L1/R1 = onglet. Reporté : réglages par jeu (lot 5, avec les profils), badges de mods et de traduction (lot 4), fluidité mesurée.
-3. Ports : catalogue des ports (Recompa, pack Obtainium Recomp-Decomp), assistant « fichiers du jeu », Switch natif, préparation DroidDeck.
+3. **Fait** — Ports : sous-menus Recomp et décomp / Switch natif / Jeux PC. Catalogue de 25 ports (`PortCatalog.kt`, sélection du pack
+   Obtainium Recomp-Decomp), chacun installé depuis le dépôt de son auteur par le circuit habituel ; le fichier du jeu de l'utilisateur est
+   reconnu dans sa bibliothèque et montré dans les étapes du port (le port prépare lui-même ses données à son premier lancement).
+   Peanuts Native : état de l'appareil, jeux convertis, jeux compatibles. DroidDeck : carte graphique, mémoire, place, limite Android des
+   processus enfants levée ou remise par Shizuku. Le catalogue de Recompa n'est pas repris (géré en privé, aucune autorisation de
+   réutilisation) : Recompa s'installe et s'ouvre depuis la liste. `tools/ci/check_ports.py` vérifie les dépôts à chaque test en ligne.
+   Reporté : liste des jeux de DroidDeck (non vérifiable), profil pour les jeux PC (lot 5).
 4. Découvrir : homebrew (Homebrew Hub), mods et packs (patchs PCSX2, NXGraphicsPatches, traductions par patch), thèmes, listes GitHub
    avec dépôts à suivre, file de téléchargements, retour en arrière après une mise à jour.
 5. Atelier : à régler (chaque souci avec son bouton), diagnostic de lancement, appareil et profils (Éco, Équilibré, Max), mode Salon,
@@ -37,9 +43,7 @@ L'appli ne télécharge jamais de jeux du commerce, de BIOS ni de clés.
 
 ## À vérifier avant de coder le lot concerné
 
-- Shizuku peut-il lever la limite Android des processus enfants demandée par DroidDeck ?
-- DroidDeck laisse-t-il lire la liste des jeux installés ?
-- Licence et accès de chaque source (catalogue Recompa, Homebrew Hub, GameBanana).
+- Licence et accès des sources du lot 4 (Homebrew Hub, GameBanana).
 
 ## Vues de console (insertion réaliste)
 

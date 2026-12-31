@@ -88,7 +88,9 @@ data class CatalogEntry(
 
     /** Noms de paquet à tester pour savoir si l'app est installée. */
     val packageCandidates: List<String>
-        get() = PackageAliases.byCatalogId[app.id] ?: CatalogExtras.learned[app.id]?.let { listOf(it) } ?: listOf(app.id)
+        get() = PackageAliases.byCatalogId[app.id] ?: CatalogExtras.learned[app.id]?.let { listOf(it) }
+            // Port dont le paquet habituel est connu : il sert à reconnaître une installation faite ailleurs (le paquet réellement installé est retenu ensuite).
+            ?: PortCatalog.byId[app.id]?.pkg?.takeIf { it.isNotEmpty() }?.let { listOf(it) } ?: listOf(app.id)
 }
 
 object PackageAliases {

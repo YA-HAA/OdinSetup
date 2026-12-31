@@ -126,7 +126,7 @@ private fun Root() {
                 when (tab) {
                     0 -> AccueilScreen(vm, ui, onOpenGames = { goto(1, 0) }, onOpenAtelier = { tab = 4 })
                     1 -> when (sub) { 0 -> LibraryScreen(vm, goto); 1 -> CollectionsScreen(vm, ui); else -> SearchScreen(vm, ui, goto) }
-                    2 -> PortsScreen(vm, ui, onDiscover = { tab = 3 })
+                    2 -> PortsScreen(vm, ui, sub, onDiscover = { tab = 3 })
                     3 -> if (sub == 0) CatalogScreen() else AppsScreen()
                     else -> when (sub) { 0 -> HomeScreen(onOpenTools = { tab = 0 }); 1 -> BoosterScreen(); else -> SettingsScreen() }
                 }
