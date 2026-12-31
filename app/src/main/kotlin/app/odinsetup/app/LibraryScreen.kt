@@ -39,6 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -75,6 +81,8 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     LaunchedEffect(resumed) { if (resumed && !ui.libraryScanned) vm.scanLibrary() }
     var query by rememberSaveable { mutableStateOf("") }
     var system by rememberSaveable { mutableStateOf<String?>(null) }
+    // Toucher un jeu quitte le champ de recherche : sans cela, le clavier revenait couvrir la liste en fermant la fiche.
+    val focus = androidx.compose.ui.platform.LocalFocusManager.current
     // Les compteurs des consoles suivent la recherche : « GameCube (1) » veut dire 1 résultat pour ce qui est tapé.
     val found = remember(ui.library, query) { ui.library.filter { query.isBlank() || it.title.contains(query.trim(), ignoreCase = true) } }
     val counts = remember(found) { found.groupingBy { it.system }.eachCount() }
@@ -82,22 +90,24 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     // Console demandée depuis l'accueil (« Tes consoles »).
     LaunchedEffect(ui.openSystem, counts) { ui.openSystem?.let { s -> if (s in counts) { system = s; vm.consoleOpened() } } }
     val shown = remember(found, system) { found.filter { system == null || it.system == system } }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth().padding(top = 8.dp), singleLine = true, placeholder = { Text("🔍 Chercher un jeu") })
-        // Toutes les actions sur une seule ligne qui défile : sur un écran étroit, un bouton écrasé à zéro de large s'étirait en hauteur et
-        // repoussait la liste des jeux tout en bas de l'écran.
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        OutlinedTextField(
+            query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(14.dp),
+            placeholder = { Text("Chercher un jeu", color = Skin.muted) },
+        )
+        // Actions sur une seule ligne qui défile : rien ne s'écrase sur un écran étroit.
         Row(
-            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 4.dp),
+            Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedButton({ vm.scanLibrary() }, enabled = !ui.libraryBusy && !ui.coversBusy) { Text("Actualiser", maxLines = 1, softWrap = false) }
-            OutlinedButton(onFrontEnd) { Text("Mode console", maxLines = 1, softWrap = false) }
-            if (ui.library.isNotEmpty()) {
-                TextButton({ vm.openRomReport(true) }, enabled = !ui.libraryBusy && ui.romChecks.isNotEmpty()) { Text("Analyser les ROMs", maxLines = 1, softWrap = false) }
-                TextButton({ vm.planRename() }, enabled = !ui.libraryBusy && ui.covers.isNotEmpty()) { Text("Renommer d'après les jaquettes", maxLines = 1, softWrap = false) }
-                if (ui.canUndoRename) TextButton({ vm.undoRename() }, enabled = !ui.libraryBusy) { Text("Annuler le renommage", maxLines = 1, softWrap = false) }
+            Pill("Mode console", false, false, onFrontEnd)
+            Pill(if (ui.libraryBusy || ui.coversBusy) "Lecture…" else "Actualiser", false, false) { if (!ui.libraryBusy && !ui.coversBusy) vm.scanLibrary() }
+            if (ui.library.isNotEmpty() && !ui.libraryBusy) {
+                if (ui.romChecks.isNotEmpty()) Pill("Analyser les ROMs", false, true) { vm.openRomReport(true) }
+                if (ui.covers.isNotEmpty()) Pill("Renommer d'après les jaquettes", false, true) { vm.planRename() }
+                if (ui.canUndoRename) Pill("Annuler le renommage", false, true) { vm.undoRename() }
             }
-            if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées", maxLines = 1, softWrap = false) }
+            if (ui.canRestoreRoms && !ui.libraryBusy) Pill("Remettre les ROMs isolées", false, true) { vm.restoreIsolated() }
         }
         ui.renamePlan?.let { plan ->
             AlertDialog(
@@ -134,49 +144,63 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
         if (ui.libraryBusy || ui.coversBusy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(top = 6.dp))
         ui.libraryMsg?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         if (counts.isNotEmpty()) {
-            LazyRow(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                item { FilterChip(system == null, { system = null }, label = { Text("Tout (${found.size})") }) }
+            LazyRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { Pill("Tout (${found.size})", system == null, true) { system = null } }
                 items(counts.keys.sortedBy { app.odinsetup.autosetup.RomSystems.label(it) }) { k ->
-                    FilterChip(system == k, { system = if (system == k) null else k }, label = { Text("${app.odinsetup.autosetup.RomSystems.label(k)} (${counts[k]})") })
+                    Pill("${app.odinsetup.autosetup.RomSystems.label(k)} (${counts[k]})", system == k, true) { system = if (system == k) null else k }
                 }
             }
         }
+        Text("Un appui lance le jeu avec son insertion · « i » ou appui long : sa fiche", Modifier.padding(top = 8.dp), color = Skin.muted, style = MaterialTheme.typography.bodySmall)
         LazyVerticalGrid(
             GridCells.Adaptive(132.dp), Modifier.fillMaxSize().padding(top = 8.dp),
             contentPadding = PaddingValues(bottom = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            items(shown, key = { it.path }) { g -> GameCard(g, ui.covers[g.path], ui.coverUrls[g.path], ui.peanutsBadges[g.path], ui.romChecks[g.path], enabled = !ui.libraryBusy, onCoverError = vm::coverFailed) { vm.launchGame(g) } }
+            items(shown, key = { it.path }) { g ->
+                GameCard(g, ui.covers[g.path], ui.coverUrls[g.path], ui.peanutsBadges[g.path], ui.romChecks[g.path], g.path in ui.favorites, enabled = !ui.libraryBusy, onCoverError = vm::coverFailed, onFiche = { focus.clearFocus(); vm.openFiche(g) }) { focus.clearFocus(); vm.play(g) }
+            }
         }
     }
 }
 
+/** Un jeu de la liste : sa jaquette, son nom, sa console. Un appui le lance (insertion comprise), le rond « i » ou un appui long ouvre sa fiche. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun GameCard(game: Game, cover: String?, coverUrl: String?, badge: app.odinsetup.library.PeanutsBadge?, romCheck: app.odinsetup.library.RomCheck?, enabled: Boolean, onCoverError: (String) -> Unit, onClick: () -> Unit) {
-    var focused by remember { mutableStateOf(false) }
-    Card(
-        onClick, Modifier.onFocusChanged { focused = it.isFocused }, enabled = enabled,
-        shape = RoundedCornerShape(10.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF15171C)),
-        border = if (focused) BorderStroke(3.dp, MaterialTheme.colorScheme.primary) else null,
+private fun GameCard(
+    game: Game, cover: String?, coverUrl: String?, badge: app.odinsetup.library.PeanutsBadge?, romCheck: app.odinsetup.library.RomCheck?, favorite: Boolean,
+    enabled: Boolean, onCoverError: (String) -> Unit, onFiche: () -> Unit, onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(14.dp)
+    Column(
+        Modifier.focusRing(shape).clip(shape).background(Skin.surface)
+            .combinedClickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onLongClick = onFiche, onClick = onClick),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(0.75f).background(Color(0xFF20232B)), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().aspectRatio(0.75f).background(Skin.surface2), contentAlignment = Alignment.Center) {
             // Le nom reste dessous : si la jaquette n'existe pas, c'est lui qu'on voit.
-            Text(game.title, Modifier.padding(8.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
+            Text(game.title, Modifier.padding(8.dp), color = Skin.soft, textAlign = TextAlign.Center, style = MaterialTheme.typography.titleSmall, maxLines = 5, overflow = TextOverflow.Ellipsis)
             (coverUrl ?: LibrarySystems.coverUrl(game, cover))?.let { AsyncImage(it, game.title, Modifier.fillMaxSize(), contentScale = if (game.system == app.odinsetup.autosetup.RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
+            if (favorite) Text("★", Modifier.align(Alignment.TopStart).padding(6.dp), color = Skin.accent, style = MaterialTheme.typography.titleMedium)
+            // Fiche du jeu : un rond « i » toujours visible, assez grand pour le doigt.
+            Box(
+                Modifier.align(Alignment.TopEnd).padding(4.dp).size(38.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Color(0xB3000000))
+                    .clickable(enabled = enabled, onClickLabel = "Fiche du jeu", role = androidx.compose.ui.semantics.Role.Button, onClick = onFiche)
+                    .semantics { contentDescription = "Fiche de ${game.title}" },
+                contentAlignment = Alignment.Center,
+            ) { Text("i", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold) }
         }
-        Column(Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Text(game.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            Text(game.systemLabel, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            when (val rc = romCheck) {
-                is app.odinsetup.library.RomCheck.Broken -> Text("⚠️ ROM abîmée", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
-                is app.odinsetup.library.RomCheck.Unknown -> Text("❔ Non reconnue", maxLines = 1, style = MaterialTheme.typography.labelSmall)
+        Column(Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
+            Text(game.title, color = Skin.text, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(game.systemLabel, maxLines = 1, style = MaterialTheme.typography.labelSmall, color = Skin.muted)
+            when (romCheck) {
+                is app.odinsetup.library.RomCheck.Broken -> Text("ROM abîmée", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error)
+                is app.odinsetup.library.RomCheck.Unknown -> Text("Non reconnue", maxLines = 1, style = MaterialTheme.typography.labelSmall, color = Skin.muted)
                 else -> {}
             }
             when (badge) {
-                is app.odinsetup.library.PeanutsBadge.Native -> Text("🟢 Natif Peanuts · ${badge.game.update.ifBlank { "version à vérifier" }}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                is app.odinsetup.library.PeanutsBadge.NeedsUpdate -> Text("🟡 Natif Peanuts · MàJ ${badge.game.update.ifBlank { "?" }} requise", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                app.odinsetup.library.PeanutsBadge.Emulator -> Text("🔵 Émulateur (Eden / Sudachi)", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                is app.odinsetup.library.PeanutsBadge.Native -> Text("Natif Peanuts · ${badge.game.update.ifBlank { "version à vérifier" }}", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = Skin.ok)
+                is app.odinsetup.library.PeanutsBadge.NeedsUpdate -> Text("Natif Peanuts · MàJ ${badge.game.update.ifBlank { "?" }} requise", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = Skin.warn)
+                app.odinsetup.library.PeanutsBadge.Emulator -> Text("Émulateur (Eden / Sudachi)", maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall, color = Skin.blue)
                 null -> {}
             }
         }
