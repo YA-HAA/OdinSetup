@@ -25,8 +25,13 @@ class BusyWindow(private val ctx: Context) {
     private var pctV: TextView? = null
     private var bar: ProgressBar? = null
     private var detailV: TextView? = null
+    private var stopV: TextView? = null
+    private var onStop: (() -> Unit)? = null
 
     val available: Boolean get() = Settings.canDrawOverlays(ctx)
+
+    /** Vrai tant que la fenêtre est affichée. */
+    val shown: Boolean get() = root != null
 
     private var fullMode = true
 
@@ -34,13 +39,14 @@ class BusyWindow(private val ctx: Context) {
      * [fraction] null : barre sans pourcentage. [full] : écran noir complet qui absorbe les touches (test, mise à jour de l'appli) ;
      * sinon simple bandeau en haut, non touchable, pour ne pas cacher les boîtes de confirmation d'installation.
      */
-    fun show(title: String, detail: String, fraction: Float?, full: Boolean = true) {
+    fun show(title: String, detail: String, fraction: Float?, full: Boolean = true, stopLabel: String? = null, stop: (() -> Unit)? = null) {
         if (!available) return
         main.post {
+            onStop = stop
             val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
             if (root != null && fullMode != full) {
                 runCatching { wm.removeView(root) }
-                root = null
+                root = null; stopV = null
             }
             if (root == null) {
                 fullMode = full
@@ -53,6 +59,16 @@ class BusyWindow(private val ctx: Context) {
                     orientation = LinearLayout.VERTICAL; gravity = if (full) Gravity.CENTER else Gravity.TOP
                     if (full) { setBackgroundColor(Color.BLACK); setPadding(64, 64, 64, 64) } else { setBackgroundColor(0xEE000000.toInt()); setPadding(32, 56, 32, 24) }
                     addView(titleV); addView(pctV); addView(bar, LinearLayout.LayoutParams(-1, -2).apply { topMargin = if (full) 32 else 8; bottomMargin = if (full) 32 else 8 }); addView(detailV)
+                    // Plein écran : toujours une sortie. Le bouton arrête l'opération (ou masque l'écran) ; sans lui, seul un redémarrage libérait le téléphone.
+                    if (full) {
+                        stopV = TextView(ctx).apply {
+                            textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; setPadding(56, 28, 56, 28)
+                            background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = 48f; setColor(0xFF2A2F3A.toInt()); setStroke(2, 0xFF6B7385.toInt()) }
+                            isClickable = true; isFocusable = true
+                            setOnClickListener { onStop?.invoke() }
+                        }
+                        addView(stopV, LinearLayout.LayoutParams(-2, -2).apply { topMargin = 72; gravity = Gravity.CENTER_HORIZONTAL })
+                    }
                     // Plein écran : absorbe les touches, rien ne doit toucher RetroArch pendant le test.
                     isClickable = full
                 }
@@ -67,6 +83,7 @@ class BusyWindow(private val ctx: Context) {
             }
             titleV?.text = title
             detailV?.text = detail
+            stopV?.let { it.text = stopLabel ?: "Masquer cet écran"; it.visibility = if (stop != null) View.VISIBLE else View.GONE }
             if (fraction == null) { pctV?.visibility = View.GONE; bar?.isIndeterminate = true }
             else {
                 pctV?.visibility = View.VISIBLE; bar?.isIndeterminate = false
@@ -80,7 +97,7 @@ class BusyWindow(private val ctx: Context) {
         main.post {
             val v = root ?: return@post
             runCatching { (ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) }
-            root = null; titleV = null; pctV = null; bar = null; detailV = null
+            root = null; titleV = null; pctV = null; bar = null; detailV = null; stopV = null; onStop = null
         }
     }
 }

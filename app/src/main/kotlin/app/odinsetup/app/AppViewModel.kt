@@ -82,6 +82,9 @@ import java.io.File
 
 data class LogLine(val text: String, val error: Boolean)
 
+/** Question posée quand un jeu est demandé alors qu'un autre est encore ouvert dans le même émulateur. */
+data class SwitchAsk(val pkg: String, val openTitle: String, val game: app.odinsetup.library.Game)
+
 data class AppUi(
     val profiles: List<DeviceProfile> = emptyList(),
     val detected: DeviceProfile? = null,
@@ -98,10 +101,13 @@ data class AppUi(
     val supportsDir: String = "OdinSetup/Supports",
     val supportImages: Map<String, String> = emptyMap(),
     val consolePhotos: Map<String, String> = emptyMap(),
+    /** Logo de chaque console (ScreenScraper, ou image posée dans OdinSetup/Assets/Logos). */
+    val consoleLogos: Map<String, String> = emptyMap(),
     /** Vidéos d'aperçu téléchargées : chemin du jeu → fichier. */
     val videos: Map<String, String> = emptyMap(),
     val dlVideos: Boolean = false,
     val dlInfos: Boolean = true,
+    val dlTitles: Boolean = true,
     /** Fiches des jeux gardées sur l'appareil : chemin du jeu → année, genre, joueurs, note, résumé. */
     val gameInfos: Map<String, app.odinsetup.library.GameInfo> = emptyMap(),
     val previewMode: String = "mute",
@@ -194,6 +200,12 @@ data class AppUi(
     val running: Boolean = false,
     /** Non null : l'installation silencieuse est bloquée, on attend le choix de l'utilisateur. */
     val installBlocked: String? = null,
+    /** Émulateur choisi pour un jeu précis : chemin du jeu → paquet. */
+    val gameEmu: Map<String, String> = emptyMap(),
+    /** Catégorie des réglages ouverte ; null = le menu des catégories. */
+    val settingsCat: String? = null,
+    /** Un autre jeu est encore ouvert dans l'émulateur qu'on s'apprête à relancer. */
+    val switchAsk: SwitchAsk? = null,
     val stepTitle: String = "",
     val progress: Float = 0f,
     val currentItem: String? = null,
@@ -388,9 +400,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, frontView = prefs.frontView, supportsDir = prefs.supportsDir, frontBg = prefs.frontBg, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
-            libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos,
+            libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos, dlTitles = prefs.dlTitles,
             previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, theme = prefs.theme, powerProfile = prefs.powerProfile, salonMode = prefs.salonMode, keepPrevious = prefs.keepPrevious, history = readHistory(prefs), followed = readFollowed(prefs),
-            hbInstalled = readMap(prefs, "homebrew"), patched = readMap(prefs, "patched"), held = readMap(prefs, "held"),
+            hbInstalled = readMap(prefs, "homebrew"), gameEmu = readMap(prefs, "game_emu"), patched = readMap(prefs, "patched"), held = readMap(prefs, "held"),
             playTotals = prefs.playTotals, playDays = prefs.playDays, playCounts = prefs.playCounts, playLast = prefs.playLast, finished = prefs.finished, collections = prefs.collections,
             directFilesWanted = prefs.directFiles,
             closeOnReturn = prefs.closeOnReturn,
@@ -748,19 +760,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Réponse à « installation silencieuse bloquée » : true = réessayer en silencieux, false = confirmer à la main. */
     fun answerInstallBlocked(retrySilent: Boolean) { restrictedAnswer?.complete(retrySilent) }
 
+    /** Logos des consoles : ceux de ScreenScraper, remplacés par les images que l'utilisateur pose dans OdinSetup/Assets/Logos (gb.png, switch.png…). */
+    private fun loadLogos(): Map<String, String> {
+        val base = runCatching { supportDl.consoleLogos() }.getOrDefault(emptyMap())
+        val own = runCatching {
+            File("/storage/emulated/0/OdinSetup/Assets/Logos").listFiles()
+                ?.filter { it.isFile && it.extension.lowercase() in setOf("png", "webp", "jpg", "jpeg") }
+                ?.associate { it.nameWithoutExtension.lowercase() to it.absolutePath }
+        }.getOrNull().orEmpty()
+        return base + own
+    }
+
+    /** Arrête une installation silencieuse restée sans réponse (fenêtre d'Android cachée, système qui attend). */
+    private suspend fun stopPendingInstall() { runCatching { shizuku.exec("pkill -f 'package install' ; pkill -f 'pm install' ; true") } }
+
+    /**
+     * Installation silencieuse avec un délai (3 min, plus 1,5 s par Mo) : passé ce délai, Android attend sans doute une confirmation
+     * que l'appli ne voit pas. On arrête et on propose la confirmation à la main, au lieu de rester bloqué.
+     */
+    private fun boundedSilentInstaller(): ApkInstaller = object : ApkInstaller {
+        private val inner = ShizukuApkInstaller(shizuku)
+        override suspend fun install(apk: File): InstallResult {
+            val limit = 180_000L + apk.length() / (1024 * 1024) * 1500L
+            return kotlinx.coroutines.withTimeoutOrNull(limit) { inner.install(apk) } ?: run {
+                stopPendingInstall()
+                InstallResult.Failure("INSTALL_FAILED_USER_RESTRICTED : aucune réponse d'Android après ${limit / 60000} min")
+            }
+        }
+    }
+
     private fun buildInstaller(ctx: Application): ApkInstaller = FallbackApkInstaller(
-        ShizukuApkInstaller(shizuku),
+        boundedSilentInstaller(),
         object : ApkInstaller { override suspend fun install(apk: File): InstallResult = SessionInstaller(ctx).install(apk) },
         onRestricted = { msg ->
             val d = CompletableDeferred<Boolean>()
             restrictedAnswer = d
-            _ui.update { it.copy(log = it.log + LogLine("⚠ $msg", true), installBlocked = msg, currentItem = "En attente de ton choix…", itemProgress = null) }
+            _ui.update { it.copy(log = it.log + LogLine("⚠ $msg", true), installBlocked = msg, currentItem = "En attente de ton choix…", itemProgress = null, appsItem = if (it.appsBusy != null) "En attente de ton choix…" else it.appsItem) }
             try { d.await() } finally { restrictedAnswer = null; _ui.update { it.copy(installBlocked = null) } }
         },
         onManual = { apk ->
             manualCount++
             if (manualCount > 1) delay(1500) // laisse l'écran de l'installateur se refermer avant la fenêtre suivante
-            _ui.update { it.copy(currentItem = "Confirme dans la fenêtre Android : ${apk.nameWithoutExtension} (une seule à la fois)", itemProgress = null) }
+            _ui.update { it.copy(currentItem = "Confirme dans la fenêtre Android : ${apk.nameWithoutExtension} (une seule à la fois)", itemProgress = null, appsItem = if (it.appsBusy != null) "Confirme dans la fenêtre d'Android" else it.appsItem) }
         },
     )
 
@@ -778,6 +819,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelAutoSetup() { job?.cancel() }
+
+    /** Ouvre une catégorie des réglages (null : retour au menu). */
+    @Volatile private var demoInsertMs = 0L
+    @Volatile private var demoInsertAt = 0L
+    /** L'insertion de démonstration vient de démarrer : elle durera [ms]. */
+    fun demoInsertStarted(ms: Long) { demoInsertAt = android.os.SystemClock.elapsedRealtime(); demoInsertMs = ms }
+
+    fun openSettings(cat: String?) = _ui.update { it.copy(settingsCat = cat) }
+
+    /** Lancer un jeu comme sur l'étagère : s'il est resté ouvert on y retourne, sinon l'insertion se joue puis il démarre. */
+    fun play(game: Game) {
+        val open = _ui.value.openGames.entries.firstOrNull { it.value == game.path }
+        when {
+            open != null -> backToGame(open.key)
+            game.system == RomSystems.PORTS -> launchGame(game)
+            else -> playWithInsert(game)
+        }
+    }
+
+    private var logosTried = false
+    /** Télécharge sans rien demander les logos des consoles qui manquent (une fois par ouverture de l'appli), si le compte ScreenScraper est rempli. */
+    fun ensureLogos() {
+        val u = _ui.value
+        if (logosTried || u.ssBusy || prefs.ssDevId.isBlank() || prefs.ssDevPass.isBlank()) return
+        val systems = u.library.map { it.system }.toSet()
+        if (systems.none { it !in u.consoleLogos && app.odinsetup.library.ScreenScraper.systemIds.containsKey(it) }) return
+        logosTried = true
+        viewModelScope.launch {
+            val login = ScreenScraperLogin(prefs.ssDevId, prefs.ssDevPass, prefs.ssUser, prefs.ssPass)
+            runCatching { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { supportDl.downloadConsoles(login, systems, photos = false) } }
+            _ui.update { it.copy(consoleLogos = loadLogos()) }
+        }
+    }
+
+    /** Arrête l'installation, la mise à jour ou la désinstallation en cours (bouton « Annuler » visible sur tous les écrans). */
+    fun cancelApps() {
+        if (_ui.value.appsBusy == null) return
+        restrictedAnswer?.cancel()
+        job?.cancel()
+        viewModelScope.launch { stopPendingInstall() }
+        remember("${_ui.value.appsBusy} : arrêt demandé", true)
+    }
 
     // --- Onglet « Mes applis » ------------------------------------------------------------------
     val installedApps: List<EmuChoice> get() = _ui.value.emulators.filter { it.installedVersion != null }
@@ -1268,18 +1351,25 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val dest = "${romDir(system)}/${app.odinsetup.catalog.HomebrewHub.fileName(h)}"
                 // Une cartouche de ces consoles ne dépasse pas 32 Mo.
-                val ok = http.getToFile(h.fileUrl, tmp, 33L * 1024 * 1024) && app.odinsetup.booster.Cmd.validPath(dest) &&
-                    shizuku.exec("mkdir -p ${app.odinsetup.booster.Cmd.quote(dest.substringBeforeLast('/'))}").ok &&
-                    shizuku.exec("cat > ${app.odinsetup.booster.Cmd.quote(dest)}", stdin = tmp).ok
-                if (ok) {
+                val code = http.fetchToFile(h.fileUrl, tmp, 33L * 1024 * 1024)
+                val why = when {
+                    code == -1 -> "fichier trop gros pour une cartouche"
+                    code == -2 -> "le téléchargement s'est coupé, réessaie"
+                    code == -3 -> "pas de réponse de Homebrew Hub, vérifie la connexion"
+                    code != 200 -> "Homebrew Hub ne donne pas ce fichier (réponse $code)"
+                    !app.odinsetup.booster.Cmd.validPath(dest) -> "nom de fichier refusé"
+                    !shizuku.exec("mkdir -p ${app.odinsetup.booster.Cmd.quote(dest.substringBeforeLast('/'))}").ok -> "impossible de créer le dossier ${dest.substringBeforeLast('/')}"
+                    else -> shizuku.exec("cat > ${app.odinsetup.booster.Cmd.quote(dest)}", stdin = tmp).let { r -> if (r.ok) null else "copie refusée dans ${dest.substringBeforeLast('/')} (${r.output.trim().take(120).ifEmpty { "code ${r.exitCode}" }})" }
+                }
+                if (why == null) {
                     val map = _ui.value.hbInstalled + (h.slug to dest)
                     saveMap("homebrew", map)
                     _ui.update { it.copy(hbInstalled = map) }
                     remember("Homebrew « ${h.title} » rangé dans ${app.odinsetup.autosetup.RomSystems.label(system)}")
                     rescanSoon()
                 } else {
-                    _ui.update { it.copy(hb = it.hb.copy(error = "« ${h.title} » : téléchargement ou copie impossible.")) }
-                    remember("Homebrew « ${h.title} » : échec", true)
+                    _ui.update { it.copy(hb = it.hb.copy(error = "« ${h.title} » : $why.")) }
+                    remember("Homebrew « ${h.title} » : $why", true)
                 }
             } catch (c: CancellationException) { throw c } catch (x: Exception) {
                 _ui.update { it.copy(hb = it.hb.copy(error = "« ${h.title} » : ${x.message}")) }
@@ -1709,14 +1799,18 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val promptOnTop = kotlinx.coroutines.flow.MutableStateFlow(false)
 
     /** Message affiché par-dessus tout pendant une opération longue : (titre, détail, avancement, plein écran ?). null : rien. */
-    private fun busyOf(u: AppUi, prompt: Boolean): BusyInfo? {
+    private fun busyOf(u: AppUi, prompt: Boolean, front: Boolean): BusyInfo? {
         val ask = if (prompt) "\nAndroid te demande une confirmation : valide-la." else ""
         return when {
+            // Un choix attend dans l'appli (installation silencieuse refusée) : rien ne doit le cacher.
+            u.installBlocked != null -> null
             u.coresTest != null -> BusyInfo("Test des cœurs RetroArch", "En cours : ${u.coresTest}\nNe touche à rien, l'appli revient toute seule.", u.coresFraction, true)
             u.selfUpdateRunning -> BusyInfo("Mise à jour d'Odin Setup", u.selfUpdateMsg.orEmpty() + ask, u.selfUpdateProgress, !prompt)
             // Installation complète : plein écran, sauf si Android affiche une boîte à valider (alors simple bandeau, pour ne pas la cacher).
             u.running && u.installBlocked == null -> BusyInfo("Installation · ${u.stepTitle}", u.currentItem.orEmpty() + ask, u.progress, !prompt)
-            u.appsBusy != null -> BusyInfo(u.appsBusy, u.appsItem.orEmpty() + ask, u.appsProgress, !prompt)
+            // Installer ou mettre à jour une appli n'ouvre rien d'autre : jamais de plein écran (il cachait la fenêtre de confirmation d'Android
+            // et bloquait le téléphone). Dans l'appli, la barre du bas suffit ; ailleurs, un simple bandeau qui ne prend pas les touches.
+            u.appsBusy != null -> if (front) null else BusyInfo(u.appsBusy, u.appsItem.orEmpty() + ask, u.appsProgress, false)
             // Auto-test qui lance un jeu par console, premier lancement guidé (partie automatique) : les émulateurs s'ouvrent derrière l'écran noir.
             u.selfTest.stage == 1 && u.selfTest.launching -> BusyInfo("Auto-test", u.selfTest.item.orEmpty(), u.selfTest.fraction, true)
             u.firstLaunchRunning && u.firstLaunchWait == null -> BusyInfo("Premier lancement des émulateurs", (u.firstLaunchItem ?: "Préparation…") + "\nNe touche à rien, l'appli revient toute seule.", null, true)
@@ -1726,14 +1820,47 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     private class BusyInfo(val title: String, val detail: String, val fraction: Float?, val full: Boolean)
 
+    /** Vrai tant que l'appli est à l'écran (entre onResume et onPause). */
+    private val inFront = kotlinx.coroutines.flow.MutableStateFlow(true)
+    fun onAppPaused() { inFront.value = false }
+    private val busyTick = kotlinx.coroutines.flow.MutableStateFlow(0)
+    /** L'utilisateur a touché « Arrêter » ou « Masquer » : l'écran d'attente ne revient pas avant la fin de l'opération. */
+    private val busyDismissed = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    /** Bouton de l'écran d'attente plein écran : arrête ce qui peut l'être, et libère l'écran dans tous les cas. */
+    private fun stopBusy() {
+        val u = _ui.value
+        busyDismissed.value = true
+        busyWindow.hide()
+        when {
+            u.selfTest.stage == 1 -> stopSelfTest()
+            u.running || u.appsBusy != null || u.selfUpdateRunning -> { restrictedAnswer?.cancel(); job?.cancel(); viewModelScope.launch { stopPendingInstall() } }
+        }
+        viewModelScope.launch { runCatching { shizuku.exec("monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1") } }
+    }
+
     private fun watchBusy() {
         viewModelScope.launch {
             var shown = false
-            kotlinx.coroutines.flow.combine(_ui, promptOnTop) { u, p -> busyOf(u, p) }.collect { b ->
-                if (b == null) { if (shown) { busyWindow.hide(); shown = false } }
-                else { busyShow(b.title, b.detail, b.fraction, b.full); shown = true }
+            var key = ""
+            var changedAt = android.os.SystemClock.elapsedRealtime()
+            kotlinx.coroutines.flow.combine(_ui, promptOnTop, inFront, busyTick, busyDismissed) { u, p, f, _, d -> busyOf(u, p, f) to d }.collect { (b, dismissed) ->
+                if (b == null) { if (shown) { busyWindow.hide(); shown = false }; if (busyDismissed.value) busyDismissed.value = false; key = "" }
+                else if (dismissed) { if (shown) { busyWindow.hide(); shown = false } }
+                else {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val k = "${b.title}|${b.detail}|${b.fraction}"
+                    if (k != key) { key = k; changedAt = now }
+                    // Plus rien ne bouge depuis 90 s : le plein écran rend la main (simple bandeau), pour ne jamais enfermer le téléphone.
+                    val stalled = b.full && now - changedAt > 90_000L
+                    val u = _ui.value
+                    val canStop = u.selfTest.stage == 1 || u.running || u.selfUpdateRunning
+                    busyShow(b.title, b.detail + if (stalled) "\nÇa n'avance plus : l'écran est libéré, tu peux revenir dans Odin Setup." else "", b.fraction, b.full && !stalled, if (canStop) "Arrêter" else "Masquer cet écran")
+                    shown = true
+                }
             }
         }
+        viewModelScope.launch { while (true) { delay(5000); if (busyWindow.shown) busyTick.value++ } }
         // Sonde : pendant une installation, repère la boîte de confirmation d'Android pour laisser l'écran libre.
         viewModelScope.launch {
             while (true) {
@@ -1742,7 +1869,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val longOp = (u.running || u.appsBusy != null || u.reapplyRunning || u.selfUpdateRunning) && u.coresTest == null
                 if (!longOp) { if (promptOnTop.value) promptOnTop.value = false; continue }
                 val top = runCatching { shizuku.exec("dumpsys activity activities | grep -E 'topResumedActivity|ResumedActivity' | head -n 2").output }.getOrDefault("")
-                promptOnTop.value = Regex("packageinstaller|PackageInstaller|permissioncontroller|InstallStaging|UninstallerActivity|InstallConfirm", RegexOption.IGNORE_CASE).containsMatchIn(top)
+                val known = Regex("packageinstaller|PackageInstaller|permissioncontroller|InstallStaging|UninstallerActivity|InstallConfirm|securitycenter|AdbInstall|com\\.android\\.vending|PlayProtect|VerifyApps|lbe\\.security", RegexOption.IGNORE_CASE).containsMatchIn(top)
+                // Installation ou mise à jour d'une appli : rien d'autre qu'Odin Setup n'a de raison d'être devant. Toute autre fenêtre est une demande d'Android.
+                val topPkg = Regex("u\\d+ ([A-Za-z0-9_.]+)/").find(top)?.groupValues?.get(1)
+                val foreign = (u.appsBusy != null || u.selfUpdateRunning) && topPkg != null && topPkg != "app.odinsetup" && !topPkg.contains("launcher", true) && !topPkg.contains("home", true)
+                promptOnTop.value = known || foreign
             }
         }
     }
@@ -1753,13 +1884,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     init { watchBusy() }
 
     /** Autorise l'affichage par-dessus les autres applis (Shizuku le peut) puis montre le message plein écran. */
-    private suspend fun busyShow(title: String, detail: String, fraction: Float?, full: Boolean) {
+    private suspend fun busyShow(title: String, detail: String, fraction: Float?, full: Boolean, stopLabel: String) {
         val ctx = getApplication<Application>()
         if (!busyWindow.available && !grantTried) {
             grantTried = true
             shizuku.exec("appops set ${ctx.packageName} SYSTEM_ALERT_WINDOW allow")
         }
-        busyWindow.show(title, detail, fraction, full)
+        busyWindow.show(title, detail, fraction, full, stopLabel) { stopBusy() }
     }
 
     fun testCores() {
@@ -2191,9 +2322,28 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** Nom de l'émulateur qui lancera ce jeu (le premier installé), ou null. */
     fun emulatorFor(game: Game): String? {
-        val pkg = app.odinsetup.library.GameLauncher.commands(game) { versionOf(listOf(it)) != null }.firstOrNull()
-            ?.let { app.odinsetup.library.GameLauncher.packageOf(it) } ?: return null
-        return _ui.value.emulators.firstOrNull { pkg == it.id || pkg in it.packages }?.name ?: pkg
+        val pkg = launchCommands(game).firstOrNull()?.let { app.odinsetup.library.GameLauncher.packageOf(it) } ?: return null
+        return emulatorName(pkg)
+    }
+    private fun emulatorName(pkg: String) = _ui.value.emulators.firstOrNull { pkg == it.id || pkg in it.packages }?.name?.substringBefore(" (") ?: pkg
+
+    /** Commandes de lancement d'un jeu, l'émulateur choisi pour ce jeu (s'il y en a un et qu'il est installé) passant en premier. */
+    private fun launchCommands(game: Game): List<String> {
+        val all = app.odinsetup.library.GameLauncher.commands(game) { versionOf(listOf(it)) != null }
+        val wanted = _ui.value.gameEmu[game.path] ?: return all
+        return all.sortedByDescending { app.odinsetup.library.GameLauncher.packageOf(it) == wanted }
+    }
+
+    /** Émulateurs installés capables de lancer ce jeu : (paquet, nom). Plus d'un : la fiche propose de choisir. */
+    fun emulatorsFor(game: Game): List<Pair<String, String>> =
+        app.odinsetup.library.GameLauncher.commands(game) { versionOf(listOf(it)) != null }
+            .mapNotNull { app.odinsetup.library.GameLauncher.packageOf(it) }.distinct().map { it to emulatorName(it) }
+
+    /** Choisit l'émulateur de ce jeu-là seulement ([pkg] null : retour au choix de la console). */
+    fun setGameEmulator(game: Game, pkg: String?) {
+        val map = if (pkg == null) _ui.value.gameEmu - game.path else _ui.value.gameEmu + (game.path to pkg)
+        saveMap("game_emu", map)
+        _ui.update { it.copy(gameEmu = map) }
     }
     /** Revient à un jeu resté ouvert en arrière-plan, sans le relancer : son émulateur repasse devant, là où il en était. */
     fun backToGame(pkg: String) {
@@ -2212,6 +2362,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun onAppResumed() {
+        inFront.value = true
         resumedAt = System.currentTimeMillis()
         playing?.let { g ->
             playing = null
@@ -2292,7 +2443,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 library = snap.games, covers = snap.maps.getValue("covers"), coverUrls = snap.maps.getValue("coverUrls"),
                 portPackages = snap.maps.getValue("ports"), portIcons = snap.maps.getValue("portIcons"),
                 customAssets = it.customAssets.ifEmpty { snap.maps.getValue("assets") }, musicFiles = it.musicFiles.ifEmpty { snap.maps.getValue("music") },
-                supportImages = it.supportImages + snap.images, videos = snap.videos, consolePhotos = snap.photos,
+                supportImages = it.supportImages + snap.images, videos = snap.videos, consolePhotos = snap.photos, consoleLogos = loadLogos(),
             )
         }
     }
@@ -2344,7 +2495,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update {
                 it.copy(
                     library = shown, libraryScanned = true, portPackages = portPkgs, portIcons = icons,
-                    supportImages = it.supportImages.filterKeys { k -> k in paths } + savedImages, videos = savedVideos, consolePhotos = photos,
+                    supportImages = it.supportImages.filterKeys { k -> k in paths } + savedImages, videos = savedVideos, consolePhotos = photos, consoleLogos = loadLogos(),
                     coverUrls = it.coverUrls + icons, canUndoRename = renamer.canUndo(), canRestoreRoms = quarantine.canUndo(),
                     libraryMsg = if (shown.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null,
                     // Les jeux sont affichés : on peut déjà les lancer pendant que logos, musiques et jaquettes arrivent.
@@ -2474,7 +2625,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             _ui.update {
                 it.copy(
                     library = all, portPackages = portPkgs, canUndoRename = renamer.canUndo(), libraryMsg = msg,
-                    supportImages = it.supportImages.filterKeys { k -> k in shown } + images, videos = vids, consolePhotos = photos,
+                    supportImages = it.supportImages.filterKeys { k -> k in shown } + images, videos = vids, consolePhotos = photos, consoleLogos = loadLogos(),
                 )
             }
             loadCovers(all)
@@ -2542,6 +2693,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun finishWelcome() { prefs.libraryWelcomed = true; _ui.update { it.copy(libraryWelcomed = true) } }
     fun setDlVideos(v: Boolean) { prefs.dlVideos = v; _ui.update { it.copy(dlVideos = v) } }
     fun setDlInfos(v: Boolean) { prefs.dlInfos = v; _ui.update { it.copy(dlInfos = v) } }
+    fun setDlTitles(v: Boolean) { prefs.dlTitles = v; _ui.update { it.copy(dlTitles = v) } }
+    /** Écran-titre du jeu, s'il a été téléchargé : c'est lui que l'écran de la console affiche pendant l'insertion. */
+    fun titleShot(game: Game): String? = runCatching { supportDl.titleFile(game)?.absolutePath }.getOrNull()
     /** Relit les fiches des jeux gardées sur l'appareil (quelques lignes de texte par jeu). */
     fun loadGameInfos() {
         viewModelScope.launch {
@@ -2587,7 +2741,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     }
     private fun imagesDir() = File(getApplication<Application>().filesDir, "supports_ss")
     fun refreshImagesCache() {
-        _ui.update { it.copy(libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos) }
+        _ui.update { it.copy(libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos, dlTitles = prefs.dlTitles) }
         // Le dossier peut contenir des milliers de fichiers : la place utilisée est comptée hors du fil de l'écran.
         viewModelScope.launch {
             val ko = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { (imagesDir().listFiles()?.sumOf { it.length() } ?: 0L) / 1024 }
@@ -2601,7 +2755,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { supportDl.clear(videos = false) } }
             supportMissing.clear(); supportChecked.clear()
-            _ui.update { it.copy(supportImages = emptyMap(), consolePhotos = emptyMap(), ssBusy = false) }
+            _ui.update { it.copy(supportImages = emptyMap(), consolePhotos = emptyMap(), consoleLogos = loadLogos(), ssBusy = false) }
             refreshImagesCache()
             downloadSupports()
         }
@@ -2678,19 +2832,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     wantSupports = prefs.dlSupports, wantVideos = prefs.dlVideos,
                     onVideo = { g, f -> _ui.update { s -> s.copy(videos = s.videos + (g.path to f.absolutePath)) } },
                     wantInfos = prefs.dlInfos, onInfo = { g, i -> _ui.update { s -> s.copy(gameInfos = s.gameInfos + (g.path to i)) } },
+                    wantTitles = prefs.dlTitles,
                 )
                 // Photos des consoles (une fois par console), seulement si ScreenScraper n'a pas demandé d'arrêter.
                 val consoles = if (report.stopped == null && prefs.dlConsoles) {
                     _ui.update { it.copy(ssMsg = "Téléchargement des photos de consoles…") }
                     runCatching { supportDl.downloadConsoles(login, games.map { it.system }.toSet()) }.getOrDefault("consoles : erreur")
                 } else null
-                _ui.update { it.copy(consolePhotos = supportDl.consolePhotos()) }
+                _ui.update { it.copy(consolePhotos = supportDl.consolePhotos(), consoleLogos = loadLogos()) }
                 val msg = buildString {
-                    if (report.total == 0 && report.stopped == null && (prefs.dlSupports || prefs.dlVideos || prefs.dlInfos)) append("Jeux : rien de nouveau à télécharger, tout ce qui existe est déjà sur l'appareil.")
+                    if (report.total == 0 && report.stopped == null && (prefs.dlSupports || prefs.dlVideos || prefs.dlInfos || prefs.dlTitles)) append("Jeux : rien de nouveau à télécharger, tout ce qui existe est déjà sur l'appareil.")
                     else {
                         if (prefs.dlSupports) append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
                         if (prefs.dlVideos) append(" ${report.videos} vidéo(s) téléchargée(s), ${report.videosMissing} jeu(x) sans vidéo.")
                         if (prefs.dlInfos && report.infos > 0) append(" ${report.infos} fiche(s) de jeu gardée(s).")
+                        if (report.titles > 0) append(" ${report.titles} écran(s)-titre(s).")
                     }
                     if (report.missBySystem.isNotEmpty()) append(" Sans support par console : " + report.missBySystem.entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
                     consoles?.let { append(" Photos de $it.") }
@@ -2794,7 +2950,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun coverFailed(error: String) { coverErrors++; lastCoverError = error.take(160) }
 
     /** Ouvre le jeu dans son émulateur ; si le lancement direct échoue, ouvre au moins l'émulateur. */
-    fun launchGame(game: app.odinsetup.library.Game) {
+    /** Répond à « un autre jeu est encore ouvert dans cet émulateur » : y retourner, ou le fermer pour lancer le nouveau. */
+    fun answerSwitch(close: Boolean) {
+        val a = _ui.value.switchAsk ?: return
+        _ui.update { it.copy(switchAsk = null) }
+        if (close) launchGame(a.game, closeOther = true) else backToGame(a.pkg)
+    }
+    fun dismissSwitch() = _ui.update { it.copy(switchAsk = null) }
+
+    fun launchGame(game: app.odinsetup.library.Game, closeOther: Boolean = false) {
         // Pendant un renommage ou un isolement, les fichiers bougent : on attend. Pendant une simple relecture de la bibliothèque, on peut jouer.
         if (_ui.value.libraryBusy && !scanning) return
         refreshShizuku()
@@ -2834,8 +2998,24 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
-            val cmds = app.odinsetup.library.GameLauncher.commands(game, installed)
+            val cmds = launchCommands(game)
             val openOnly = app.odinsetup.library.GameLauncher.openOnly[game.system]
+            // L'émulateur tourne encore. Le relancer par-dessus lui-même le fait planter (RetroArch) : si c'est ce jeu-là on y retourne ;
+            // si c'en est un autre, on demande avant de le fermer (une partie non sauvegardée serait perdue).
+            val running = cmds.mapNotNull { app.odinsetup.library.GameLauncher.packageOf(it) }.distinct()
+                .filter { app.odinsetup.booster.Cmd.validPackage(it) && shizuku.exec("pidof $it").output.trim().isNotEmpty() }
+            if (running.isNotEmpty() && _ui.value.selfTest.stage != 1 && _ui.value.demo == null) {
+                val same = running.firstOrNull { _ui.value.openGames[it] == game.path }
+                if (same != null) { backToGame(same); return@launch }
+                val other = running.firstNotNullOfOrNull { p -> _ui.value.openGames[p]?.let { path -> _ui.value.library.firstOrNull { it.path == path }?.let { p to it } } }
+                if (other != null && !closeOther) {
+                    _ui.update { it.copy(switchAsk = SwitchAsk(other.first, other.second.title, game)) }
+                    return@launch
+                }
+                running.forEach { shizuku.exec("am force-stop $it") }
+                _ui.update { it.copy(openGames = it.openGames - running.toSet()) }
+                delay(600)
+            }
             val msg = when {
                 cmds.isEmpty() && openOnly != null && installed(openOnly) -> {
                     shizuku.exec("monkey -p $openOnly -c android.intent.category.LAUNCHER 1")
@@ -3413,18 +3593,17 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         val photos = _ui.value.consolePhotos.keys
                         val views = scanConsoleViews()
                         for (sys in _ui.value.library.map { it.system }.distinct().sorted()) {
-                            val mode = viewMode(sys, views[sys])
-                            val zone = photoZone(sys)?.takeIf { sys in photos }
-                            if (mode == null && zone == null) continue
+                            if (sys == RomSystems.PORTS) continue
                             val name = RomSystems.label(sys)
-                            val total = 3L * when {
-                                mode == "portable" -> 5500
-                                mode == "couvercle" -> 3900
-                                else -> (if (zone!!.kind == ZoneKind.FLIP) 4600 else if (zone.kind == ZoneKind.LID) 3900 else 2900) + (if (zone.screen != null) 900 else 0)
-                            }
                             show(sys, "carousel"); delay(1800)
+                            // L'animation annonce elle-même sa durée en démarrant : les cinq images tombent juste, quelle que soit la console.
+                            demoInsertMs = 0L
                             show(sys, "carousel", insert = true)
-                            val t0 = android.os.SystemClock.elapsedRealtime()
+                            val asked = android.os.SystemClock.elapsedRealtime()
+                            while (demoInsertMs == 0L && android.os.SystemClock.elapsedRealtime() - asked < 4000) delay(40)
+                            if (demoInsertMs == 0L) { selfAdd("Insertion · $name", TestMark.WARN, "l'animation n'a pas démarré"); continue }
+                            val total = demoInsertMs
+                            val t0 = demoInsertAt
                             for ((i, at) in listOf(0.20f, 0.42f, 0.60f, 0.74f, 0.88f).withIndex()) {
                                 delay(((total * at).toLong() - (android.os.SystemClock.elapsedRealtime() - t0)).coerceAtLeast(0))
                                 shot("$name · insertion au ralenti ×3, image ${i + 1}/5")
