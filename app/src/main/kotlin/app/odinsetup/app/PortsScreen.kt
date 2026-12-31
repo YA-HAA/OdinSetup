@@ -59,11 +59,9 @@ internal fun PortsScreen(vm: AppViewModel, ui: AppUi, sub: Int, onDiscover: () -
 /** Installation en cours (barre de progression) puis son résultat : la même que dans « Mes applis », affichée ici pour ne pas changer d'écran. */
 @Composable
 private fun InstallProgress(ui: AppUi) {
-    if (ui.appsBusy != null) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Skin.surface).padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("${ui.appsBusy} en cours… ${((ui.appsProgress ?: 0f) * 100).toInt()} %", color = Skin.accent, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        LinearProgressIndicator(progress = { ui.appsProgress ?: 0f }, modifier = Modifier.fillMaxWidth(), color = Skin.accent, trackColor = Skin.line)
-        ui.appsItem?.let { Text(it + (ui.appsItemProgress?.let { f -> "  ${(f * 100).toInt()} %" } ?: ""), color = Skin.soft, fontSize = 13.sp) }
-        Text("Ne quitte pas l'appli. Si Android demande « Installer », valide.", color = Skin.warn, fontSize = 12.5.sp)
+    // L'avancement et le bouton « Annuler » sont dans la barre du bas, visible sur tous les écrans.
+    if (ui.appsBusy != null) {
+        Text("${ui.appsBusy} en cours : l'avancement est en bas de l'écran. Si Android demande « Installer », valide.", Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Skin.surface).padding(horizontal = 12.dp, vertical = 8.dp), color = Skin.warn, fontSize = 13.sp)
     } else ui.appsLog.lastOrNull()?.let { l ->
         Text(l.text, Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Skin.surface).padding(horizontal = 12.dp, vertical = 8.dp), color = if (l.error) Color(0xFFFF8A80) else Skin.ok, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }

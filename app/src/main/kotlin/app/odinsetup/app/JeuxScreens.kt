@@ -219,7 +219,13 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
                 }
             }
             if (spots.isNotEmpty()) item { Label("DANS L'APPLI") }
-            items(spots, key = { "p" + it.first }) { p -> ResultRow(p.first, mainTabs[p.second]) { onGoto(p.second, p.third) } }
+            items(spots, key = { "p" + it.first }) { p ->
+                ResultRow(p.first, mainTabs[p.second]) {
+                    // Réglages : on arrive dans la bonne catégorie (ou sur le menu).
+                    if (p.second == 4 && p.third == 4) vm.openSettings(when (p.first) { "Auto-test", "Diagnostic" -> "test"; "Jaquettes et compte ScreenScraper" -> "comptes"; else -> null })
+                    onGoto(p.second, p.third)
+                }
+            }
         }
     }
 }
@@ -256,7 +262,8 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
     var picking by remember { mutableStateOf(false) }
     val played = ui.playTotals[game.path] ?: 0L
     val count = ui.playCounts[game.path] ?: 0L
-    val emulator = remember(game.path, ui.emulators) { runCatching { vm.emulatorFor(game) }.getOrNull() }
+    val emulator = remember(game.path, ui.emulators, ui.gameEmu) { runCatching { vm.emulatorFor(game) }.getOrNull() }
+    val emuChoices = remember(game.path, ui.emulators) { runCatching { vm.emulatorsFor(game) }.getOrDefault(emptyList()) }
     val port = game.system == app.odinsetup.autosetup.RomSystems.PORTS
     // Les sauvegardes rapides ne sont lues que si la lecture directe des fichiers est active (réglage de l'appli).
     val states by produceState(emptyList<java.io.File>(), game.path, ui.directFiles) {
@@ -283,7 +290,7 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
                     // B ferme la fiche (l'appui et le relâchement sont pris tous les deux, pour que rien ne parte à l'écran du dessous).
                     e.key == Key.ButtonB || e.key == Key.Escape -> { if (e.type == KeyEventType.KeyUp) vm.closeFiche(); true }
                     // Aucun bouton choisi encore : A lance le jeu, c'est l'action principale de la fiche.
-                    paneFocused && (e.key == Key.ButtonA || e.key == Key.Enter || e.key == Key.DirectionCenter) -> { if (e.type == KeyEventType.KeyUp) vm.playWithInsert(game); true }
+                    paneFocused && (e.key == Key.ButtonA || e.key == Key.Enter || e.key == Key.DirectionCenter) -> { if (e.type == KeyEventType.KeyUp) vm.play(game); true }
                     else -> false
                 }
             },
@@ -313,23 +320,41 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
                             "Pas encore de résumé pour ce jeu : il arrive avec les jaquettes (Atelier › Réglages › « Récupérer ce qui manque »).",
                             color = Skin.muted, fontSize = 13.sp, lineHeight = 17.sp,
                         )
+                        // Écran étroit : « Jouer » prend toute la largeur, les autres actions défilent dessous.
+                        if (!wide) SkinButton("Jouer", primary = true, modifier = Modifier.fillMaxWidth().focusRequester(playFocus)) { vm.play(game) }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SkinButton("Jouer", primary = true, modifier = Modifier.focusRequester(playFocus)) { vm.playWithInsert(game) }
+                            if (wide) SkinButton("Jouer", primary = true, modifier = Modifier.focusRequester(playFocus)) { vm.play(game) }
                             SkinButton(if (favorite) "Favori : oui" else "Mettre en favori") { vm.toggleFavorite(game) }
                             SkinButton(if (finished) "Terminé : oui" else "Marquer terminé") { vm.toggleFinished(game) }
                             SkinButton("Ranger dans une collection") { picking = true }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Stat("Temps de jeu", if (played > 0) playLabel(played) else "—", Modifier.weight(1f))
-                            Stat("Parties", if (count > 0) count.toString() else "—", Modifier.weight(1f))
-                            Stat("Dernière partie", ui.playLast[game.path]?.let(::dateLabel) ?: "—", Modifier.weight(1f))
-                            info?.note?.takeIf { it.isNotBlank() }?.let { Stat("Note", "$it / 20", Modifier.weight(1f)) }
-                            if (!port) Stat("Fichier", when (ui.romChecks[game.path]) { is RomCheck.Ok -> "Conforme"; is RomCheck.Broken -> "Abîmé"; is RomCheck.Unknown -> "Non reconnu"; else -> "Pas analysé" }, Modifier.weight(1f))
+                        // Les chiffres du jeu : cinq de front sur un grand écran, deux par ligne sur un téléphone.
+                        val stats = buildList {
+                            add("Temps de jeu" to (if (played > 0) playLabel(played) else "—"))
+                            add("Parties" to (if (count > 0) count.toString() else "—"))
+                            add("Dernière partie" to (ui.playLast[game.path]?.let(::dateLabel) ?: "—"))
+                            info?.note?.takeIf { it.isNotBlank() }?.let { add("Note" to "$it / 20") }
+                            if (!port) add("Fichier" to when (ui.romChecks[game.path]) { is RomCheck.Ok -> "Conforme"; is RomCheck.Broken -> "Abîmé"; is RomCheck.Unknown -> "Non reconnu"; else -> "Pas analysé" })
+                        }
+                        stats.chunked(if (wide) 5 else 2).forEach { line ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                line.forEach { (label, value) -> Stat(label, value, Modifier.weight(1f)) }
+                                if (!wide && line.size == 1) Box(Modifier.weight(1f))
+                            }
                         }
                         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Skin.surface).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Pour ce jeu", color = Skin.text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                             if (port) Info("Type", "Port ou jeu natif : il se lance tout seul, sans émulateur")
-                            else { Info("Émulateur", emulator ?: "aucun installé pour cette console"); Info("Fichier", game.fileName) }
+                            else {
+                                Info("Émulateur", emulator ?: "aucun installé pour cette console")
+                                // Plusieurs émulateurs installés savent lancer ce jeu : on peut en choisir un pour lui seul.
+                                if (emuChoices.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val chosen = ui.gameEmu[game.path]
+                                    Pill("Choix de la console", chosen == null, true) { vm.setGameEmulator(game, null) }
+                                    emuChoices.forEach { (pkg, name) -> Pill(name, chosen == pkg, true) { vm.setGameEmulator(game, pkg) } }
+                                }
+                                Info("Fichier", game.fileName)
+                            }
                             info?.publisher?.takeIf { it.isNotBlank() }?.let { Info("Éditeur", it) }
                             Info("Collections", if (mine.isEmpty()) "aucune" else mine.joinToString())
                             if (states.isNotEmpty()) Info("Sauvegardes rapides RetroArch", "${states.size}, la dernière le ${dateLabel(states.first().lastModified() / 1000)}")

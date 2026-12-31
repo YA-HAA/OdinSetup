@@ -14,16 +14,22 @@ import java.net.URLEncoder
 data class Homebrew(
     val slug: String, val title: String, val developer: String, val platform: String, val type: String,
     val license: String, val tags: List<String>, val file: String,
+    /** Dossier du jeu chez Homebrew Hub (« database-gb », « database-gba », « database-nes »). */
+    val basepath: String = "", val screenshot: String = "",
 ) {
     /** Console de la bibliothèque où ranger ce jeu ; null si l'appli ne la connaît pas. */
     val system: String? get() = HomebrewHub.platforms[platform.uppercase()]
-    val fileUrl: String get() = HomebrewHub.fileUrl(slug, file)
+    val fileUrl: String get() = HomebrewHub.fileUrl(basepath, slug, file)
+    /** Une capture du jeu, fournie par son auteur ; null s'il n'y en a pas. */
+    val screenshotUrl: String? get() = screenshot.takeIf { it.isNotEmpty() }?.let { HomebrewHub.fileUrl(basepath, slug, it) }
 }
 
 data class HomebrewPage(val entries: List<Homebrew>, val total: Int, val page: Int, val pages: Int)
 
 /**
  * Lecture du catalogue public de Homebrew Hub (API documentée dans gbdev/homebrewhub, API.md).
+ * Les fichiers d'un jeu se téléchargent sous /static/<dossier>/entries/<jeu>/<fichier> : la route « /api/entry/<jeu>/<fichier> » de la
+ * documentation répond 404 (vérifié depuis le test cloud).
  * Rien n'est embarqué dans l'appli : chaque page est demandée au site quand l'utilisateur la consulte, chaque jeu téléchargé chez lui à la demande.
  * Les « hackrom » (jeux du commerce modifiés) ne sont jamais demandés.
  */
@@ -48,7 +54,15 @@ object HomebrewHub {
             (if (title.isNotBlank()) "&title=${enc(title.trim())}" else "")
     }
 
-    fun fileUrl(slug: String, filename: String): String = "$API/entry/${enc(slug)}/${enc(filename)}"
+    const val STATIC = "https://hh3.gbdev.io/static"
+    private val basepaths = mapOf("GB" to "database-gb", "GBC" to "database-gb", "GBA" to "database-gba", "NES" to "database-nes")
+
+    /** Adresse d'un fichier du jeu (ROM ou capture) ; [filename] peut être dans un sous-dossier (« files/jeu.gb »). */
+    fun fileUrl(basepath: String, slug: String, filename: String): String =
+        "$STATIC/${enc(basepath)}/entries/${enc(slug)}/" + filename.split('/').joinToString("/") { enc(it) }
+
+    /** Chemin relatif sans danger : pas de retour en arrière, pas de segment caché ni vide. */
+    private fun safeRel(n: String) = n.isNotEmpty() && '\\' !in n && n.none { it.code < 0x20 } && n.split('/').all { it.isNotEmpty() && !it.startsWith(".") }
     fun pageUrl(slug: String): String = "$SITE/game/${enc(slug)}"
 
     private fun str(e: JsonElement?): String = when (e) {
@@ -69,13 +83,16 @@ object HomebrewHub {
         val files = (m["files"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
         fun ok(f: JsonObject): Boolean {
             val n = str(f["filename"])
-            return n.isNotEmpty() && '/' !in n && '\\' !in n && !n.startsWith(".") && n.substringAfterLast('.', "").lowercase() in romExt
+            return safeRel(n) && n.substringAfterLast('.', "").lowercase() in romExt
         }
         fun flag(f: JsonObject, k: String) = (f[k] as? JsonPrimitive)?.booleanOrNull == true
         val file = files.firstOrNull { ok(it) && flag(it, "default") } ?: files.firstOrNull { ok(it) && flag(it, "playable") } ?: files.firstOrNull { ok(it) } ?: return null
+        val base = str(m["basepath"]).ifEmpty { str(o["basepath"]) }.takeIf { b -> b.isNotEmpty() && b.all { it.isLetterOrDigit() || it == '-' || it == '_' } } ?: basepaths.getValue(platform)
+        val shot = (m["screenshots"] as? JsonArray).orEmpty().map { str(it) }
+            .firstOrNull { safeRel(it) && it.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "gif", "webp") }.orEmpty()
         return Homebrew(
-            slug, str(m["title"]).ifEmpty { slug }, str(m["developer"]), platform, type, str(m["license"]),
-            (m["tags"] as? JsonArray).orEmpty().map { str(it) }.filter { it.isNotBlank() }, str(file["filename"]),
+            slug, str(m["title"]).ifEmpty { slug }, str(m["developer"]), platform, type, str(m["gameLicense"]).ifEmpty { str(m["license"]) },
+            (m["tags"] as? JsonArray).orEmpty().map { str(it) }.filter { it.isNotBlank() }, str(file["filename"]), base, shot,
         )
     }
 

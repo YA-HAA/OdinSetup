@@ -79,6 +79,18 @@ def shot_ci(label):
         print(f"@@IMG {label}|" + base64.b64encode(b.getvalue()).decode(), flush=True)
     except Exception as e:
         print("  · capture impossible :", e, flush=True)
+def brightness(n):
+    """Luminosité moyenne (0 à 255) autour du centre d'un élément, lue sur une capture d'écran ; None si la capture échoue."""
+    try:
+        import io
+        from PIL import Image
+        png = subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True, timeout=30).stdout
+        im = Image.open(io.BytesIO(png)).convert("L")
+        x, y = n["cx"], n["cy"]; box = im.crop((max(0, x - n["w"] // 2 + 4), max(0, y - n["h"] // 2 + 2), x + n["w"] // 2 - 4, y + n["h"] // 2 - 2))
+        px = list(box.getdata())
+        return int(sum(px) / max(1, len(px)))
+    except Exception as e:
+        print("  · capture impossible :", e, flush=True); return None
 def close_diag(wait=8):
     """Ferme le diagnostic de lancement s'il s'affiche dans les secondes qui viennent ; renvoie l'écran lu avec lui, ou None."""
     t = time.time()
@@ -88,6 +100,15 @@ def close_diag(wait=8):
             tap("^Fermer$", 3, ns=cur); time.sleep(1); return cur
         time.sleep(1)
     return None
+def swipe_up(): sh("input swipe 960 820 960 430 300"); time.sleep(1.2)
+def swipe_down(): sh("input swipe 960 430 960 820 300"); time.sleep(1.2)
+def find_scroll(pat, tries=6):
+    """Cherche un texte en descendant dans la page ; renvoie (éléments trouvés, écran lu)."""
+    for _ in range(tries):
+        cur = scr(); f = has(cur, pat)
+        if f: return f, cur
+        swipe_up()
+    return [], scr()
 def hide_ime():
     # Clavier à l'écran ouvert : Retour le ferme (sans clavier, Retour quitterait les outils : on ne l'envoie donc que s'il est là).
     if "mInputShown=true" in sh("dumpsys input_method"): key("BACK"); time.sleep(1)
@@ -106,6 +127,184 @@ def mk(d, name, size=65536):
 def push(src, dst): subprocess.run(["adb", "push", src, dst], capture_output=True, stdin=subprocess.DEVNULL)
 
 # ---------------------------------------------------------------------------------------------------------------------------------------
+def etape_liste():
+    # Mode liste : chaque jeu a son rond « i » (fiche), et un appui sur le jeu joue l'insertion avant de le lancer.
+    i_btn = has(scr(), "^i$")
+    if i_btn:
+        tapn(i_btn[0]); time.sleep(2); cur = scr("(liste : fiche ouverte par « i »)"); shot_ci("liste-fiche")
+        if has(cur, "^Jouer$") and has(cur, "Ranger dans une collection"): ok("en mode liste, le rond « i » ouvre la fiche du jeu")
+        else: ko("en mode liste, « i » n'ouvre pas la fiche")
+        key("BACK"); time.sleep(1.5)
+    else: ko("en mode liste, aucun bouton de fiche sur les jeux")
+    g = has(scr(), r"^(zzessai|Jeu Test GBA \d|Pokemon Rouge|Super Test \d|Test 64|Sonic Test|Disque Test)$")
+    if g:
+        # L'insertion couvre tout l'écran d'un voile presque noir : l'onglet « Jeux », orange vif d'habitude, s'éteint.
+        # (Lire l'écran prend plus longtemps que l'animation : on regarde donc une capture, prise tout de suite.)
+        hide_ime(); cur = scr(); g = has(cur, r"^(zzessai|Jeu Test GBA \d|Pokemon Rouge|Super Test \d|Test 64|Sonic Test|Disque Test)$") or g
+        if "mInputShown=true" in sh("dumpsys input_method"): ko("le clavier reste ouvert par-dessus la liste après la fiche")
+        tab = has(cur, "^Jeux$")
+        before = brightness(tab[0]) if tab else None
+        tapn(g[0]); time.sleep(0.9)
+        during = brightness(tab[0]) if tab else None
+        shot_ci("liste-insertion")
+        info(f"onglet Jeux : luminosité {before} avant l'appui, {during} pendant")
+        if before is not None and during is not None and before > 90 and during < before * 0.35: ok("en mode liste, un appui sur le jeu joue l'insertion")
+        else: ko("en mode liste, pas d'insertion avant le lancement"); scr("(liste, après appui sur un jeu)")
+        time.sleep(5); d = close_diag(12)
+        if d: ok("après l'insertion le jeu est lancé (ici sans émulateur : le diagnostic s'affiche)")
+        else: info("pas de diagnostic après l'insertion"); front()
+        nocrash("insertion depuis la liste")
+    else: ko("aucun jeu connu à toucher dans la liste")
+
+
+def etape_reglages():
+    seen = {}
+    allt = []
+    m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1080, 2340)
+    info(f"écran : {W} × {H}")
+    CATS = ("Démarrage et Shizuku", "Bibliothèque", "Images et fiches des jeux", "Comptes et clés", "Émulateurs et configs", "Apparence", "Mon PC et autre appareil", "Test, diagnostic et mise à jour", "Crédits et licence")
+    ns = scr("(Réglages, menu)"); shot_ci("reglages-menu")
+    if all(has(ns, f"^{re.escape(c)}$") for c in CATS[:4]): ok("les réglages s'ouvrent sur leur menu de catégories")
+    else: ko("menu des réglages incomplet")
+    for cat in CATS:
+        f, _cur = find_scroll(f"^{re.escape(cat)}$", 4)
+        if not f: ko(f"catégorie « {cat} » introuvable dans les réglages"); scr("(catégorie introuvable)"); continue
+        tapn(f[0]); time.sleep(2); stale = 0
+        if not has(scr(), "^‹ Réglages$"): ko(f"« {cat} » ne s'ouvre pas"); continue
+        for i in range(25):
+            ns = scr(); new = [n["text"] for n in ns if n["text"] not in allt]; allt += new
+            f = has(ns, "Mot de passe développeur")
+            if f and "secret" not in seen:
+                tapn(f[0]); time.sleep(1); sh("input text Zz9secretZz"); time.sleep(1.5); ns2 = scr()
+                if has(ns2, "Zz9secretZz"): ko("le mot de passe tapé est affiché en clair")
+                else: ok("le mot de passe tapé est masqué")
+                if has(ns2, "^Voir$"): ok("bouton « Voir » présent")
+                key(*["DEL"] * 12, pause=0.12); hide_ime(); seen["secret"] = 1
+            b = has(ns, "^Récupérer ce qui manque$")
+            if b and "dl" not in seen:
+                tapn(b[0]); time.sleep(3); scr("(après « Récupérer ce qui manque » sans compte)"); nocrash("téléchargement sans compte"); seen["dl"] = 1
+                s = has(scr(), "^Arrêter"); 
+                if s: tapn(s[0]); time.sleep(1)
+            b = has(ns, "^Lancer l'auto-test$")
+            if b and "autotest" not in seen:
+                seen["autotest"] = 1
+                c = has(ns, "^Joindre des captures")
+                if c: sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); info("case « captures » cochée")
+                else: ko("case « Joindre des captures » introuvable")
+                tapn(b[0]); info("auto-test lancé")
+                # Pendant la phase « captures », l'appli montre le ruban, les vues et l'insertion au ralenti : on photographie l'écran toutes les 2 s.
+                seen_demo = False
+                for k in range(45):
+                    shot_ci(f"demo-{k:02d}")
+                    if k % 3 == 2:
+                        cur = scr()
+                        if has(cur, "Test de la manette"): break
+                        if has(cur, "Insertion"): seen_demo = True
+                    time.sleep(1.2)
+                if seen_demo: ok("la démonstration d'insertion s'est jouée pendant les captures")
+                else: info("écran « Insertion » non vu pendant les captures (entre deux relevés ?)")
+                if ui.wait("Test de la manette", 120): ok("l'auto-test arrive au test de manette")
+                else: ko("l'auto-test n'arrive pas au test de manette"); scr("(auto-test bloqué)")
+                key("BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", pause=0.1)
+                if ui.wait("Question 1", 15): ok("tous les boutons reçus : passage aux questions")
+                else: ko("le test de manette ne se termine pas après tous les boutons"); scr("(test de manette)")
+                sh("input tap 960 400"); sh("input tap 960 400")   # appuis parasites juste après le changement d'écran : ne doivent répondre à rien
+                if has(scr(), "^Question 1 / 4$"): ok("un double appui ne saute pas de question")
+                else: ko("la première question a été sautée")
+                for a in ("^Oui", "^Oui", "^Non", "^Je ne sais pas"): tap(a, 8)
+                if ui.wait("^Auto-test terminé$", 15): ok("l'auto-test affiche son résultat en plein écran")
+                else: ko("pas de résultat d'auto-test")
+                scr("(fin d'auto-test)"); key("BUTTON_B"); time.sleep(1.5)
+                if has(scr(), "^Auto-test terminé$"): ko("B ne ferme pas le résultat")
+                else: ok("B ferme le résultat")
+                rep = sh(f"run-as {PKG} sh -c 'cat files/last_selftest.log'"); print("  --- rapport d'auto-test :\n" + "\n".join("      " + l for l in rep.splitlines()), flush=True)
+                for w in ("✓ Shizuku", "✓ Bibliothèque : 17 jeu", "✓ Lecture par Shizuku : 17", "✓ Lecture directe : 17", "✗ Émulateurs : aucun émulateur installé", "✓ Musique : 2 piste", "✓ Boutons de la manette : tous reçus", "✗ Ton avis", "✓ Ton avis", "Je ne sais pas"):
+                    if w in rep: ok(f"rapport : {w}")
+                    else: ko(f"rapport sans « {w} »")
+                nocrash("auto-test"); new = ["suite"]
+            # Fin de page : trois relevés de suite sans rien de nouveau (un seul ne suffit pas, la page peut être revenue en haut après l'auto-test).
+            stale = 0 if new else stale + 1
+            if stale >= 3: break
+            sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
+        nocrash(f"réglages : {cat}")
+        # Le retour « ‹ Réglages » reste en haut de l'écran, où qu'on soit dans la page.
+        if not tap("^‹ Réglages$", 4): ko(f"pas de retour « ‹ Réglages » dans « {cat} »"); key("BACK"); time.sleep(1.2)
+        if not has(scr(), "^‹ Atelier$"): ko(f"« ‹ Réglages » ne ramène pas au menu des réglages depuis « {cat} »"); scr("(après ‹ Réglages)")
+    print("  --- tout Réglages : " + " | ".join(t[:70].replace("\n", " ⏎ ") for t in allt), flush=True)
+    for w, pat in (("lecture directe des fichiers", "Lecture directe des fichiers"), ("musique d'ambiance", "Musique d'ambiance"), ("vidéos d'aperçu", "Vidéos d'aperçu des jeux"), ("crédits", "Crédits")):
+        if any(re.search(pat, t) for t in allt): ok(f"section présente : {w}")
+        else: ko(f"section absente : {w}")
+    d = [t for t in allt if "Lecture directe" in t or re.search(r"\bactive\b|inactive", t)]
+    info(f"état de la lecture directe : {d}")
+    nocrash("réglages")
+
+
+
+def etape_telephone():
+    sh("wm size 1080x2400"); sh("wm density 440"); time.sleep(7); front(); time.sleep(3)
+    PW, PH = 1080, 2400
+    def p_up(): sh(f"input swipe {PW//2} {int(PH*0.72)} {PW//2} {int(PH*0.34)} 300"); time.sleep(1.2)
+    def inside(n): return n["cx"] - n["w"] // 2 >= 0 and n["cx"] + n["w"] // 2 <= PW and n["w"] > 60
+    try:
+        # Mode console (plein écran, sans onglets) : on revient d'abord à la liste.
+        cur = scr("(téléphone : à l'arrivée)")
+        if not has(cur, "^Accueil$"):
+            if has(cur, "jeux trouvés"): key("BUTTON_B"); time.sleep(1)
+            if not tap("^Liste$", 4): key("BUTTON_B"); time.sleep(1); tap("^Liste$", 4)
+        if tap("^Accueil$", 8):
+            time.sleep(2); ns = scr("(téléphone : accueil)"); shot_ci("tel-accueil")
+            r = has(ns, "^Reprendre la partie$"); a = has(ns, "^Tous mes jeux$")
+            if r and a and inside(r[0]) and inside(a[0]) and r[0]["w"] > PW * 0.6 and a[0]["cy"] > r[0]["cy"]:
+                ok(f"téléphone : « Reprendre la partie » et « Tous mes jeux » sont entiers, l'un sous l'autre ({r[0]['w']} px de large sur {PW})")
+            elif r and a: ko(f"téléphone : boutons de reprise mal placés ({r[0]} / {a[0]})")
+            else: info("téléphone : pas de jeu récent, la carte de reprise n'est pas affichée")
+            p_up(); p_up(); shot_ci("tel-accueil-bas")
+        else: ko("téléphone : onglet Accueil introuvable")
+        if tap("^Jeux$", 6):
+            time.sleep(2); ns = scr()
+            if not has(ns, "^Mode console$"): tap("^Liste$", 5); time.sleep(1.5)
+            ns = scr("(téléphone : jeux, liste)"); shot_ci("tel-jeux-liste")
+            if has(ns, "^i$") and has(ns, "^Mode console$"): ok("téléphone : la liste des jeux montre ses boutons de fiche")
+            else: ko("téléphone : liste des jeux incomplète")
+            i_btn = has(ns, "^i$")
+            if i_btn:
+                tapn(i_btn[0]); time.sleep(2); cur = scr("(téléphone : fiche)"); shot_ci("tel-fiche")
+                j = has(cur, "^Jouer$")
+                if j and inside(j[0]): ok("téléphone : la fiche s'ouvre, « Jouer » est entier")
+                else: ko("téléphone : fiche du jeu incomplète")
+                key("BACK"); time.sleep(1.5)
+            if tap("^Mode console$", 5):
+                time.sleep(2.5)
+                if has(scr(), "jeux trouvés"): key("BUTTON_B"); time.sleep(1)
+                shot_ci("tel-console-ruban"); key("BUTTON_A"); time.sleep(2); cur = scr("(téléphone : une console)"); shot_ci("tel-console")
+                if has(cur, "^Fiche du jeu$"): ok("téléphone : en mode console, le bouton « Fiche du jeu » est là")
+                else: ko("téléphone : pas de bouton « Fiche du jeu » en mode console")
+                key("BUTTON_B"); time.sleep(1); tap("^Liste$", 5)
+        else: ko("téléphone : onglet Jeux introuvable")
+        for m, subs in (("Ports", ("Recomp et décomp", "Jeux PC")), ("Découvrir", ("À la une", "Mes applis", "Homebrew", "Thèmes")), ("Atelier", ("À régler", "Appareil et profils", "Installation", "Optimisation", "Réglages"))):
+            if not tap(f"^{m}$", 6): ko(f"téléphone : onglet {m} introuvable"); continue
+            if m == "Atelier": time.sleep(1.5); shot_ci("tel-atelier-menu")
+            for t in subs:
+                if m == "Atelier": tap("^Atelier$", 5)
+                f, _cur = [], None
+                for _ in range(3):
+                    cur = scr(); f = has(cur, f"^{re.escape(t)}$")
+                    if f: break
+                    # Le sous-menu peut être plus loin dans la rangée : on la fait glisser.
+                    bar = has(cur, "^(À la une|Recomp et décomp)$")
+                    y = bar[0]["cy"] if bar else 330
+                    sh(f"input swipe {int(PW*0.85)} {y} {int(PW*0.2)} {y} 300"); time.sleep(1)
+                if not f: ko(f"téléphone : « {t} » introuvable dans {m}"); continue
+                tapn(f[0]); time.sleep(2.5); scr(f"(téléphone : {m} › {t})"); shot_ci(f"tel-{m}-{t}".lower().replace(" ", "-")); nocrash(f"téléphone : {m} › {t}")
+                if t == "Réglages":
+                    if tap("^Images et fiches des jeux$", 5): time.sleep(2); shot_ci("tel-reglages-images"); key("BACK"); time.sleep(1)
+                    if tap("^Comptes et clés$", 5): time.sleep(2); shot_ci("tel-reglages-comptes"); key("BACK"); time.sleep(1)
+    finally:
+        sh("wm size 1920x1080"); sh("wm density 320"); time.sleep(6); front(); time.sleep(2)
+    nocrash("format téléphone")
+
+
+
 step("Démarrage sans aucun jeu")
 scr()
 # Ouverture comme par l'icône ; les retours suivants passent par « am start -n » : l'appli ne doit jamais ouvrir un deuxième écran par-dessus le premier.
@@ -196,10 +395,18 @@ elif has(ns, r"jeu\(x\)"): ok("B passe l'écran de bienvenue, le ruban s'affiche
 else: ko("après B : ni bienvenue ni ruban")
 nocrash("écran de bienvenue")
 
+if os.path.exists(os.path.join(os.path.dirname(__file__), "focus")):
+    step("Passage ciblé : liste, réglages, format téléphone")
+    tap("^Liste$", 8); time.sleep(3); etape_liste()
+    tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(2); etape_reglages()
+    etape_telephone()
+    print(f"\n=========== RÉSULTAT : {len(fails)} échec(s) en {int(time.time()-T0)} s ===========")
+    for f in fails: print("  -", f)
+    sys.exit(1 if fails else 0)
 if QUICK:
     # Passage court : seulement la démonstration visuelle de l'auto-test (ruban, vues, insertion), photographiée toutes les 1,5 s.
     step("Passage court : démonstration visuelle")
-    tap("^Liste$"); tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(2)
+    tap("^Liste$"); tap("^Atelier$", 8); tap("^Réglages$", 8); tap("^Test, diagnostic et mise à jour$", 8); time.sleep(2)
     m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
     for i in range(25):
         ns = scr(); b = has(ns, "^Lancer l'auto-test$"); c = has(ns, "^Joindre des captures")
@@ -265,11 +472,11 @@ p0 = pos(ns); key("DPAD_RIGHT"); p1 = pos(scr())
 if p0 and p1 and p1[0] != p0[0]: ok(f"la manette pilote de nouveau l'étagère ({p0} → {p1})")
 elif p0 and p0[1] == 1:
     # Un seul jeu dans cette console : la croix ne peut rien montrer, on vérifie avec Y (favori), puis on le retire.
-    key("BUTTON_Y"); time.sleep(1); fav = has(scr(), "Retirer des favoris"); key("BUTTON_Y"); time.sleep(1)
+    key("BUTTON_Y"); time.sleep(1); fav = has(scr(), "^★ Favori$"); key("BUTTON_Y"); time.sleep(1)
     if fav: ok("la manette pilote de nouveau l'étagère (Y met le jeu en favori)")
     else: ko("après la fiche, l'étagère ne reçoit plus la manette (Y sans effet)")
 else: ko(f"après la fiche, la croix ne change plus de jeu ({p0} → {p1})")
-if tap(r"^Fiche du jeu \(X\)$", 4):
+if tap(r"^Fiche du jeu$", 4):
     ns = scr()
     if has(ns, "^Temps de jeu$"): ok("le bouton « Fiche du jeu » l'ouvre aussi au toucher")
     else: ko("le bouton « Fiche du jeu » n'ouvre rien")
@@ -287,12 +494,12 @@ if tap(r"^Fiche du jeu \(X\)$", 4):
     if has(ns, "^LE JEU NE S'EST PAS LANCÉ$"): ko("B ne ferme pas le diagnostic"); tap("^Fermer$", 3, ns=ns)
     elif title(ns) == t1: ok("B ferme le diagnostic, la console est toujours là")
     else: ko(f"après le diagnostic : titre « {title(ns)} » au lieu de « {t1} »")
-else: ko("bouton « Fiche du jeu (X) » introuvable sous le jeu")
+else: ko("bouton « Fiche du jeu » introuvable sous le jeu")
 nocrash("fiche du jeu")
 
 step("Favori avec Y, vues Grille et Liste, lancement sans émulateur")
 key("BUTTON_Y"); time.sleep(1); ns = scr()
-if has(ns, "Retirer des favoris"): ok("Y met le jeu en favori")
+if has(ns, "^★ Favori$"): ok("Y met le jeu en favori")
 else: ko("Y n'a pas mis le jeu en favori"); scr("(après Y)")
 if tap("^Vue : ", ns=ns):
     ns = scr("(vue suivante)"); shot_ci("vue-grille")
@@ -311,7 +518,7 @@ if tap("^Vue : ", ns=ns):
     # Le bouton de réparation mène à l'installation ; on revient ensuite à la console, restée ouverte.
     if tap("^Installer un émulateur$", 4, ns=ns):
         time.sleep(1.5); cur = scr("(après « Installer un émulateur »)")
-        if has(cur, "^Installation$") and has(cur, "^À régler$") and not has(cur, "^LE JEU NE S'EST PAS LANCÉ$"): ok("« Installer un émulateur » ouvre Atelier › Installation")
+        if has(cur, "^Installation$") and has(cur, "^‹ Atelier$") and not has(cur, "^LE JEU NE S'EST PAS LANCÉ$"): ok("« Installer un émulateur » ouvre Atelier › Installation")
         else: ko("le bouton de réparation n'ouvre pas l'installation")
         tap("^Jeux$", 6); time.sleep(2)
     else: ko("bouton « Installer un émulateur » absent du diagnostic"); close_diag(2)
@@ -438,6 +645,7 @@ for _ in range(40):
     time.sleep(5)
 else: ko("la reconnaissance des jeux ne se termine pas (plus de 4 minutes pour 17 jeux)")
 ns = scr("(liste, reconnaissance finie)")
+etape_liste()
 if tap("^Analyser les ROMs$", ns=ns):
     ns = scr("(analyse des ROMs)")
     if has(ns, "abîm|corromp|sain|ROM"): ok("le rapport d'analyse s'affiche")
@@ -451,15 +659,6 @@ if tap("^Renommer d'après les jaquettes$", ns=ns):
     nocrash("renommage")
 
 step("Collections : automatiques, création, rangement d'un jeu depuis sa fiche")
-def swipe_up(): sh("input swipe 960 820 960 430 300"); time.sleep(1.2)
-def swipe_down(): sh("input swipe 960 430 960 820 300"); time.sleep(1.2)
-def find_scroll(pat, tries=6):
-    """Cherche un texte en descendant dans la page ; renvoie (éléments trouvés, écran lu)."""
-    for _ in range(tries):
-        cur = scr(); f = has(cur, pat)
-        if f: return f, cur
-        swipe_up()
-    return [], scr()
 if tap("^Collections$", 6):
     ns = scr("(collections)"); shot_ci("collections")
     if has(ns, "^Collections automatiques$") and has(ns, "^Favoris$"): ok("le sous-menu Collections s'ouvre")
@@ -530,7 +729,7 @@ if tap("^Recherche$", 6):
     hide_ime()
     if tap("^Réglages$", 5):
         ns = scr("(après appui sur le résultat Réglages)")
-        if has(ns, "^Optimisation$") and has(ns, "^Installation$"): ok("un appui sur le résultat ouvre Atelier › Réglages")
+        if has(ns, "^‹ Atelier$") and has(ns, "^Comptes et clés$"): ok("un appui sur le résultat ouvre Atelier › Réglages")
         else: ko("le résultat « Réglages » n'ouvre pas l'Atelier")
     tap("^Accueil$", 6); time.sleep(1); key("BUTTON_START"); time.sleep(1.5)
     if has(scr("(après Start)"), "Rechercher un jeu, un port"): ok("Start ouvre la recherche depuis un autre onglet")
@@ -567,10 +766,34 @@ if tap("^Jeux PC$", 5):
     nocrash("jeux PC")
 else: ko("sous-menu Jeux PC introuvable")
 tap("^Recomp et décomp$", 5)
+# Garde-fous : une installation montre sa barre en bas de tous les écrans, et « Annuler » l'arrête pour de bon.
+b = has(scr(), "^Installer$")
+if b:
+    tapn(b[0]); bar = ui.wait("^Annuler$", 12)
+    if bar:
+        ok("une installation affiche la barre du bas avec « Annuler »"); shot_ci("installation-barre")
+        tap("^Accueil$", 4); time.sleep(1)
+        if has(scr(), "^Annuler$"): ok("la barre d'installation reste visible en changeant d'onglet")
+        else: info("barre déjà partie en changeant d'onglet (installation terminée ou refusée)")
+        tap("^Annuler$", 3); gone = False
+        for _ in range(12):
+            time.sleep(1.5)
+            if not has(scr(), "^Annuler$"): gone = True; break
+        if gone: ok("« Annuler » arrête l'installation et libère l'écran")
+        else: ko("« Annuler » n'arrête pas l'installation"); scr("(installation non arrêtée)")
+        tap("^Ports$", 4)
+    else: info("installation trop brève pour voir la barre (source injoignable ou refus immédiat)"); scr("(après « Installer »)")
+    nocrash("installation annulée")
+else: info("aucun port à installer à l'écran : annulation non testée")
 # ---- Atelier : à régler, appareil et profils, mode Salon, copie vers un autre appareil
 if tap("^Atelier$", 6):
-    # L'onglet rouvre son dernier sous-menu : on demande « À régler ».
+    # L'onglet s'ouvre sur son menu : chaque rayon y dit où il en est.
+    time.sleep(2); ns = scr("(Atelier, menu)"); shot_ci("atelier-menu")
+    if all(has(ns, f"^{t}$") for t in ("À régler", "Appareil et profils", "Installation", "Optimisation", "Réglages")) and has(ns, "^Profil "): ok("l'Atelier s'ouvre sur son menu, avec l'état de chaque rayon")
+    else: ko("menu de l'Atelier incomplet")
     tap("^À régler$", 5); time.sleep(3); ns = scr("(Atelier, à régler)"); shot_ci("a-regler")
+    if has(ns, "^‹ Atelier$"): ok("un rayon ouvert montre le retour « ‹ Atelier »")
+    else: ko("pas de bouton de retour dans un rayon de l'Atelier")
     if has(ns, "^Tout est prêt") and has(ns, "^Lancer l'auto-test complet$"): ok("l'Atelier s'ouvre sur « À régler »")
     else: ko("« À régler » incomplet")
     f, cur = find_scroll("^Aucun émulateur pour : ", 4)
@@ -582,6 +805,9 @@ if tap("^Atelier$", 6):
     t = [n["text"] for n in cur]
     if "Mode Salon" in t: info("mode Salon au démarrage : " + " · ".join(t[t.index("Mode Salon") + 1:t.index("Mode Salon") + 3]))
     for _ in range(3): swipe_down()
+    key("BACK"); time.sleep(1.5)
+    if has(scr(), "^Tout ce qui prépare et entretient ta console\\.$"): ok("Retour ramène au menu de l'Atelier")
+    else: ko("Retour ne ramène pas au menu de l'Atelier"); tap("^Atelier$", 5)
     if tap("^Appareil et profils$", 5):
         time.sleep(3); ns = scr("(appareil et profils)"); shot_ci("appareil")
         if has(ns, "^Ton appareil$") and has(ns, "^Mémoire$") and has(ns, "^Un profil règle tout d'un coup$"): ok("l'appareil est décrit et les profils sont proposés")
@@ -711,6 +937,26 @@ if tap("^Découvrir$", 6):
         else: ko("écran Homebrew incomplet")
         got = has(ns, "^Installer$"); err = has(ns, "Catalogue injoignable")
         info(f"catalogue en ligne : {len(got)} jeu(x) proposés à l'écran" + (f", message : {err[0]['text'][:120]}" if err else "") + "".join(f" | {n['text'][:60]}" for n in ns if "résultat(s)" in n["text"]))
+        if has(ns, "^NES$"): ok("le rayon NES est proposé")
+        else: ko("pas de rayon NES dans Homebrew")
+        if got:
+            before = set(sh("ls /sdcard/Gaming/Roms/gb/ 2>/dev/null").splitlines())
+            tapn(got[0]); done = []
+            for _ in range(20):
+                time.sleep(2); cur = scr(); done = has(cur, "^Installé dans "); bad = has(cur, " : .*(impossible|refus|réponse|coupé|trop gros)")
+                if done or bad: break
+            new = sorted(set(sh("ls /sdcard/Gaming/Roms/gb/ 2>/dev/null").splitlines()) - before)
+            if done and new:
+                size = sh(f"stat -c %s '/sdcard/Gaming/Roms/gb/{new[0]}'").strip()
+                ok(f"un homebrew se télécharge et se range dans sa console ({new[0]}, {size} octets)")
+                shot_ci("homebrew-installe")
+                if tap("^Retirer$", 5):
+                    time.sleep(2.5)
+                    if not (set(sh("ls /sdcard/Gaming/Roms/gb/ 2>/dev/null").splitlines()) - before): ok("« Retirer » enlève le fichier du homebrew")
+                    else: ko("« Retirer » laisse le fichier du homebrew")
+                else: ko("bouton « Retirer » absent après l'installation")
+            else: ko("l'installation d'un homebrew échoue : " + " | ".join(n["text"][:140] for n in (bad or [])) + f" (fichiers nouveaux : {new})"); scr("(homebrew, échec)")
+        else: info("aucun homebrew proposé (site injoignable ?) : installation non testée")
         nocrash("homebrew")
     else: ko("sous-menu Homebrew introuvable")
 else: ko("onglet Découvrir introuvable")
@@ -720,71 +966,7 @@ for m, t in (("Découvrir", "Émulateurs"), ("Découvrir", "Mes applis"), ("Atel
     else: ko(f"sous-menu {t} introuvable dans {m}")
 
 step("Réglages : tout le contenu, mots de passe masqués, téléchargement sans compte")
-allt = []
-m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1080, 2340)
-info(f"écran : {W} × {H}")
-for i in range(60):
-    ns = scr(); new = [n["text"] for n in ns if n["text"] not in allt]; allt += new
-    f = has(ns, "Mot de passe développeur")
-    if f and "secret" not in globals():
-        tapn(f[0]); time.sleep(1); sh("input text Zz9secretZz"); time.sleep(1.5); ns2 = scr()
-        if has(ns2, "Zz9secretZz"): ko("le mot de passe tapé est affiché en clair")
-        else: ok("le mot de passe tapé est masqué")
-        if has(ns2, "^Voir$"): ok("bouton « Voir » présent")
-        key(*["DEL"] * 12, pause=0.12); hide_ime(); secret = True
-    b = has(ns, "^Récupérer ce qui manque$")
-    if b and "dl" not in globals():
-        tapn(b[0]); time.sleep(3); scr("(après « Récupérer ce qui manque » sans compte)"); nocrash("téléchargement sans compte"); dl = True
-        s = has(scr(), "^Arrêter"); 
-        if s: tapn(s[0]); time.sleep(1)
-    b = has(ns, "^Lancer l'auto-test$")
-    if b and "autotest" not in globals():
-        autotest = True
-        c = has(ns, "^Joindre des captures")
-        if c: sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); info("case « captures » cochée")
-        else: ko("case « Joindre des captures » introuvable")
-        tapn(b[0]); info("auto-test lancé")
-        # Pendant la phase « captures », l'appli montre le ruban, les vues et l'insertion au ralenti : on photographie l'écran toutes les 2 s.
-        seen_demo = False
-        for k in range(45):
-            shot_ci(f"demo-{k:02d}")
-            if k % 3 == 2:
-                cur = scr()
-                if has(cur, "Test de la manette"): break
-                if has(cur, "Insertion"): seen_demo = True
-            time.sleep(1.2)
-        if seen_demo: ok("la démonstration d'insertion s'est jouée pendant les captures")
-        else: info("écran « Insertion » non vu pendant les captures (entre deux relevés ?)")
-        if ui.wait("Test de la manette", 120): ok("l'auto-test arrive au test de manette")
-        else: ko("l'auto-test n'arrive pas au test de manette"); scr("(auto-test bloqué)")
-        key("BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT", pause=0.1)
-        if ui.wait("Question 1", 15): ok("tous les boutons reçus : passage aux questions")
-        else: ko("le test de manette ne se termine pas après tous les boutons"); scr("(test de manette)")
-        sh("input tap 960 400"); sh("input tap 960 400")   # appuis parasites juste après le changement d'écran : ne doivent répondre à rien
-        if has(scr(), "^Question 1 / 4$"): ok("un double appui ne saute pas de question")
-        else: ko("la première question a été sautée")
-        for a in ("^Oui", "^Oui", "^Non", "^Je ne sais pas"): tap(a, 8)
-        if ui.wait("^Auto-test terminé$", 15): ok("l'auto-test affiche son résultat en plein écran")
-        else: ko("pas de résultat d'auto-test")
-        scr("(fin d'auto-test)"); key("BUTTON_B"); time.sleep(1.5)
-        if has(scr(), "^Auto-test terminé$"): ko("B ne ferme pas le résultat")
-        else: ok("B ferme le résultat")
-        rep = sh(f"run-as {PKG} sh -c 'cat files/last_selftest.log'"); print("  --- rapport d'auto-test :\n" + "\n".join("      " + l for l in rep.splitlines()), flush=True)
-        for w in ("✓ Shizuku", "✓ Bibliothèque : 17 jeu", "✓ Lecture par Shizuku : 17", "✓ Lecture directe : 17", "✗ Émulateurs : aucun émulateur installé", "✓ Musique : 2 piste", "✓ Boutons de la manette : tous reçus", "✗ Ton avis", "✓ Ton avis", "Je ne sais pas"):
-            if w in rep: ok(f"rapport : {w}")
-            else: ko(f"rapport sans « {w} »")
-        nocrash("auto-test"); new = ["suite"]
-    # Fin de page : trois relevés de suite sans rien de nouveau (un seul ne suffit pas, la page peut être revenue en haut après l'auto-test).
-    stale = 0 if new else globals().get("stale", 0) + 1
-    if stale >= 3: break
-    sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
-print("  --- tout Réglages : " + " | ".join(t[:70].replace("\n", " ⏎ ") for t in allt), flush=True)
-for w, pat in (("lecture directe des fichiers", "Lecture directe des fichiers"), ("musique d'ambiance", "Musique d'ambiance"), ("vidéos d'aperçu", "Vidéos d'aperçu des jeux"), ("crédits", "Crédits")):
-    if any(re.search(pat, t) for t in allt): ok(f"section présente : {w}")
-    else: ko(f"section absente : {w}")
-d = [t for t in allt if "Lecture directe" in t or re.search(r"\bactive\b|inactive", t)]
-info(f"état de la lecture directe : {d}")
-nocrash("réglages")
+etape_reglages()
 
 step("Installateur puis retour aux outils")
 if tap("^Atelier$", 6) and tap("^Installation$", 6):
@@ -821,7 +1003,7 @@ if tap("^Mode console$"):
     key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban, pastilles)")
     if has(ns, "^Collections$") and has(ns, "^Recherche$") and tap("^Accueil$", ns=ns):
         time.sleep(1.5); sh("input swipe 960 850 960 250 300"); time.sleep(1.5); ns = scr("(accueil, bas de page)"); shot_ci("accueil-consoles")
-        c = [n for i, n in enumerate(ns[:-1]) if re.fullmatch(r"\d+", ns[i + 1]["text"]) and re.search("Game Boy|Super N|Mega Drive|NES|Nintendo", n["text"])]
+        c = [n for i, n in enumerate(ns[:-1]) if re.fullmatch(r"\d+ jeux?", ns[i + 1]["text"]) and re.search("Game Boy|Super N|Mega Drive|NES|Nintendo", n["text"])]
         if c:
             tapn(c[0]); time.sleep(3); ns = scr("(après appui sur une console de l'accueil)")
             if title(ns) == c[0]["text"]: ok(f"l'accueil ouvre directement « {c[0]['text']} » dans Jeux")
@@ -850,6 +1032,9 @@ time.sleep(1.5); after = sh("am stack list")
 if re.search(r"taskId=\d+: com.android.settings/", before) and not re.search(r"taskId=\d+: com.android.settings/", after) and not sh("pidof com.android.settings").strip(): ok("l'appli est retirée des tâches et arrêtée")
 else: ko("l'appli n'a pas été retirée des tâches"); print(before[:600]); print(after[:600])
 nocrash("fermeture d'une autre appli")
+
+step("Format téléphone tenu debout : chaque écran tient dans la largeur")
+etape_telephone()
 
 step("Journaux")
 print(sh(f"run-as {PKG} sh -c 'tail -25 files/frontend.log 2>/dev/null'"))

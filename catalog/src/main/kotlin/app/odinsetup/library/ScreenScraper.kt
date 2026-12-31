@@ -81,6 +81,8 @@ object ScreenScraper {
 
     /** Vidéo d'aperçu : la version allégée d'abord. */
     val videoTypes = listOf("video-normalized", "video")
+    /** Ce que la console affiche au démarrage du jeu : son écran-titre, sinon une capture du jeu. */
+    val titleTypes = listOf("sstitle", "ss")
 
     /**
      * [hash] : MD5 (32 caractères) ou CRC (8 caractères) du contenu ; ScreenScraper reconnaît alors le jeu même si le fichier est mal nommé.
@@ -187,6 +189,8 @@ object ScreenScraper {
     private const val SYSTEMS = "https://api.screenscraper.fr/api2/systemesListe.php"
     /** Types d'images de console acceptés, du meilleur au moins bon (photo détourée d'abord). */
     val consoleTypes = listOf("photo", "illustration", "BoitierConsole3D", "wheel")
+    /** Logo d'une console, du meilleur au moins bon : le logo en couleurs détouré d'abord. */
+    val logoTypes = listOf("wheel", "wheel-carbon", "wheel-steel", "logo-monochrome")
 
     fun systemsUrl(login: ScreenScraperLogin): String {
         fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
@@ -199,7 +203,7 @@ object ScreenScraper {
     }
 
     /** numéro de système → (image choisie, types d'images disponibles) d'après la liste des systèmes. */
-    fun pickConsoleImages(json: String, wanted: Set<Int>): Map<Int, Pair<SupportResult.Image?, List<String>>> {
+    fun pickConsoleImages(json: String, wanted: Set<Int>, accepted: List<String> = consoleTypes): Map<Int, Pair<SupportResult.Image?, List<String>>> {
         val root = runCatching { Json.parseToJsonElement(json).jsonObject }.getOrNull() ?: return emptyMap()
         val systems = runCatching { root["response"]!!.jsonObject["systemes"]!!.jsonArray }.getOrNull() ?: return emptyMap()
         val out = HashMap<Int, Pair<SupportResult.Image?, List<String>>>()
@@ -214,7 +218,9 @@ object ScreenScraper {
                 val t = m["type"]?.jsonPrimitive?.content ?: continue
                 val url = m["url"]?.jsonPrimitive?.content ?: continue
                 val region = m["region"]?.jsonPrimitive?.content ?: "ss"
-                val tr = consoleTypes.indexOf(t); if (tr < 0) continue
+                val tr = accepted.indexOf(t); if (tr < 0) continue
+                // Un logo vectoriel ne s'affiche pas tel quel : on ne garde que les images.
+                if ((m["format"]?.jsonPrimitive?.content ?: "png").lowercase() == "svg") continue
                 val rr = regionOrder.indexOf(region).let { if (it < 0) regionOrder.size else it }
                 val rank = tr * 10 + rr
                 if (rank < bestRank) { bestRank = rank; best = SupportResult.Image(url, (m["format"]?.jsonPrimitive?.content ?: "png").lowercase()) }
@@ -293,6 +299,10 @@ object ScreenScraper {
 class SupportDownloader(private val http: Http, private val dir: File) {
     private val missFile = File(dir, "missing.txt")
     private val missVideoFile = File(dir, "missing_video.txt")
+    private val missTitleFile = File(dir, "missing_title.txt")
+
+    /** Écran-titre déjà téléchargé pour ce jeu (affiché sur l'écran de la console pendant l'insertion) ; null sinon. */
+    fun titleFile(g: Game): File? = listOf("png", "jpg", "jpeg", "webp", "gif").map { File(dir, "t_${key(g)}.$it") }.firstOrNull { it.isFile && it.length() > 0 }
     private val idFile = File(dir, "ids.tsv")
     private val infoFile = File(dir, "infos.tsv")
     private val missInfoFile = File(dir, "missing_info.txt")
@@ -349,7 +359,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
     /** (nombre de supports, nombre de vidéos, place totale en octets) : pour les réglages et le diagnostic. */
     fun usage(): Triple<Int, Int, Long> {
         val files = dir.listFiles().orEmpty().filter { it.isFile }
-        return Triple(files.count { !isMeta(it) && !isVideoFile(it) && !it.name.startsWith("console_") }, files.count { isVideoFile(it) && !isMeta(it) }, files.sumOf { it.length() })
+        return Triple(files.count { !isMeta(it) && !isVideoFile(it) && !it.name.startsWith("console_") && !it.name.startsWith("logo_") && !it.name.startsWith("t_") }, files.count { isVideoFile(it) && !isMeta(it) }, files.sumOf { it.length() })
     }
 
     /** Efface les images (supports, photos de consoles) et ce qu'on sait des jeux sans support ; les vidéos ne sont effacées que si [videos]. */
@@ -367,7 +377,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
 
     data class Report(
         val downloaded: Int, val notFound: Int, val stopped: String?, val done: Int, val total: Int, val missBySystem: Map<String, Int> = emptyMap(),
-        val videos: Int = 0, val videosMissing: Int = 0, val infos: Int = 0,
+        val videos: Int = 0, val videosMissing: Int = 0, val infos: Int = 0, val titles: Int = 0,
     )
 
     private sealed class Lookup {
@@ -437,9 +447,11 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         serialOf: (Game) -> String? = { null },
         wantSupports: Boolean = true, wantVideos: Boolean = false, onVideo: (Game, File) -> Unit = { _, _ -> },
         wantInfos: Boolean = false, onInfo: (Game, GameInfo) -> Unit = { _, _ -> },
+        wantTitles: Boolean = false,
     ): Report {
         dir.mkdirs()
         val missing = readSet(missFile)
+        val missingTitle = readSet(missTitleFile)
         val missingVideo = readSet(missVideoFile)
         val ids = readIds()
         val infos = readInfos()
@@ -463,8 +475,9 @@ class SupportDownloader(private val http: Http, private val dir: File) {
         fun needSupport(g: Game) = wantSupports && !have(g) && key(g) !in missing && key(g) !in present
         fun needVideo(g: Game) = wantVideos && key(g) !in missingVideo && "v_${key(g)}" !in present
         fun needInfo(g: Game) = wantInfos && key(g) !in infos && key(g) !in missingInfo
-        val todo = games.filter { ScreenScraper.systemIds.containsKey(it.system) && (needSupport(it) || needVideo(it) || needInfo(it)) }
-        var ok = 0; var nf = 0; var stop: String? = null; var n = 0; var videos = 0; var videosMissing = 0; var newInfos = 0
+        fun needTitle(g: Game) = wantTitles && key(g) !in missingTitle && "t_${key(g)}" !in present
+        val todo = games.filter { ScreenScraper.systemIds.containsKey(it.system) && (needSupport(it) || needVideo(it) || needInfo(it) || needTitle(it)) }
+        var ok = 0; var nf = 0; var stop: String? = null; var n = 0; var videos = 0; var videosMissing = 0; var newInfos = 0; var titles = 0
         val trace = mutableListOf<String>()
         val missBySystem = sortedMapOf<String, Int>()
         try {
@@ -474,6 +487,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             val wantS = needSupport(g)
             val wantV = needVideo(g)
             val wantI = needInfo(g)
+            val wantT = needTitle(g)
             val types = ScreenScraper.supportTypes(g.system)
             val steps = mutableListOf<String>()
             val h = hashOf(g)
@@ -488,7 +502,7 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             fun noSupport() { missing.add(key(g)); nf++; missBySystem.merge(g.system, 1, Int::plus); trace += "${g.system} .${g.fileName.substringAfterLast('.')} : " + steps.joinToString(" | ") }
             when (found) {
                 is Lookup.Stop -> { stop = found.reason; break }
-                is Lookup.NotFound -> { if (wantS) noSupport(); if (wantV) { missingVideo.add(key(g)); videosMissing++ }; if (wantI) missingInfo.add(key(g)) }
+                is Lookup.NotFound -> { if (wantS) noSupport(); if (wantV) { missingVideo.add(key(g)); videosMissing++ }; if (wantI) missingInfo.add(key(g)); if (wantT) missingTitle.add(key(g)) }
                 is Lookup.Found -> {
                     found.id?.let { ids[key(g)] = it }
                     // La fiche est gardée dès qu'on la reçoit, même si elle n'était pas demandée cette fois-ci.
@@ -504,6 +518,18 @@ class SupportDownloader(private val http: Http, private val dir: File) {
                             else {
                                 val f = File(dir, "${key(g)}.${img.extension.filter { it.isLetterOrDigit() }.ifBlank { "png" }}")
                                 f.writeBytes(bytes); present += key(g); ok++; onFile(g, f)
+                            }
+                        }
+                    }
+                    if (wantT) {
+                        val t = ScreenScraper.pickMedia(found.medias, g.fileName, ScreenScraper.titleTypes)
+                        if (t == null) missingTitle.add(key(g))
+                        else {
+                            kotlinx.coroutines.delay(PAUSE)
+                            val bytes = ScreenScraper.mediaUrl(t.url, login)?.let { u -> try { http.getBytes(u, 3_000_000) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null } }
+                            // Image refusée ou illisible : rien n'est noté, on la redemandera au prochain passage.
+                            if (bytes != null && ScreenScraper.isImage(bytes)) {
+                                File(dir, "t_${key(g)}.${t.extension.filter { it.isLetterOrDigit() }.ifBlank { "png" }}").writeBytes(bytes); present += "t_${key(g)}"; titles++
                             }
                         }
                     }
@@ -529,29 +555,53 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             // Écrit même si le téléchargement est arrêté en route : ce qui a été appris (jeux sans support, numéros des jeux) n'est pas redemandé.
             runCatching { missFile.writeText(missing.joinToString("\n")) }
             runCatching { missVideoFile.writeText(missingVideo.joinToString("\n")) }
+            if (wantTitles) runCatching { missTitleFile.writeText(missingTitle.joinToString("\n")) }
             runCatching { idFile.writeText(ids.entries.joinToString("\n") { it.key + "\t" + it.value }) }
             if (wantInfos) { runCatching { writeInfos(infos) }; runCatching { missInfoFile.writeText(missingInfo.joinToString("\n")) } }
             runCatching { File(dir, "trace.txt").writeText(trace.joinToString("\n")) }
         }
         onProgress(n, todo.size)
-        return Report(ok, nf, stop, n, todo.size, missBySystem, videos, videosMissing, newInfos)
+        return Report(ok, nf, stop, n, todo.size, missBySystem, videos, videosMissing, newInfos, titles)
     }
 
     /** Photos de consoles déjà sur l'appareil : console → fichier. */
     fun consolePhotos(): Map<String, String> =
         dir.listFiles()?.filter { it.name.startsWith("console_") && !isMeta(it) }?.associate { it.nameWithoutExtension.removePrefix("console_") to it.absolutePath }.orEmpty()
 
-    /** Télécharge la photo des consoles demandées qui manquent (une seule demande de liste, puis une image par console). Renvoie un compte rendu pour le diagnostic. */
-    suspend fun downloadConsoles(login: ScreenScraperLogin, systems: Set<String>): String {
+    /** Logos de consoles déjà sur l'appareil : console → fichier. */
+    fun consoleLogos(): Map<String, String> =
+        dir.listFiles()?.filter { it.name.startsWith("logo_") && !isMeta(it) }?.associate { it.nameWithoutExtension.removePrefix("logo_") to it.absolutePath }.orEmpty()
+
+    /** Télécharge la photo et le logo des consoles demandées qui manquent (une seule demande de liste, puis une image à la fois). Renvoie un compte rendu pour le diagnostic. */
+    suspend fun downloadConsoles(login: ScreenScraperLogin, systems: Set<String>, photos: Boolean = true): String {
         dir.mkdirs()
         val have = consolePhotos().keys
-        val todo = systems.filter { it !in have && ScreenScraper.systemIds.containsKey(it) }
-        if (todo.isEmpty()) return "consoles : rien à télécharger"
+        val haveLogos = consoleLogos().keys
+        val known = systems.filter { ScreenScraper.systemIds.containsKey(it) }
+        val todo = if (photos) known.filter { it !in have } else emptyList()
+        // Consoles pour lesquelles ScreenScraper n'a pas de logo : notées une fois, pour ne pas redemander la liste à chaque ouverture.
+        val noLogoFile = File(dir, "logos_absents.txt")
+        val noLogo = readSet(noLogoFile)
+        val todoLogos = known.filter { it !in haveLogos && it !in noLogo }
+        if (todo.isEmpty() && todoLogos.isEmpty()) return "consoles : rien à télécharger"
         val resp = runCatching { http.get(ScreenScraper.systemsUrl(login), useToken = false) }.getOrNull() ?: return "consoles : pas de connexion"
         if (resp.code != 200) return "consoles : code ${resp.code} " + resp.body.take(60).replace('\n', ' ')
         val picks = ScreenScraper.pickConsoleImages(resp.body, todo.map { ScreenScraper.systemIds.getValue(it) }.toSet())
         val lines = mutableListOf<String>()
         var ok = 0
+        var logos = 0
+        val logoPicks = ScreenScraper.pickConsoleImages(resp.body, todoLogos.map { ScreenScraper.systemIds.getValue(it) }.toSet(), ScreenScraper.logoTypes)
+        for (sys in todoLogos) {
+            val img = logoPicks[ScreenScraper.systemIds.getValue(sys)]?.first
+            if (img == null) { noLogo.add(sys); continue }
+            val url = ScreenScraper.mediaUrl(img.url, login)
+            val bytes = url?.let { runCatching { http.getBytes(it, 4_000_000) }.getOrNull() }
+            if (bytes == null || !ScreenScraper.isImage(bytes)) continue
+            File(dir, "logo_$sys.${img.extension.filter { it.isLetterOrDigit() }.ifBlank { "png" }}").writeBytes(bytes); logos++
+            kotlinx.coroutines.delay(PAUSE)
+        }
+        if (noLogo.isNotEmpty()) runCatching { noLogoFile.writeText(noLogo.joinToString("\n")) }
+        if (todo.isEmpty()) return "consoles : $logos logo(s)"
         for (sys in todo) {
             val (img, types) = picks[ScreenScraper.systemIds.getValue(sys)] ?: (null to emptyList())
             if (img == null) { lines += "$sys : aucune image utilisable (types : ${types.joinToString(",").ifEmpty { "système absent de la liste" }})"; continue }
@@ -562,9 +612,9 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             lines += "$sys : ok (${bytes.size / 1024} Ko, types : ${types.joinToString(",")})"
             kotlinx.coroutines.delay(PAUSE)
         }
-        val report = "consoles : $ok/${todo.size} photo(s)\n" + lines.joinToString("\n")
+        val report = "consoles : $ok/${todo.size} photo(s), $logos logo(s)\n" + lines.joinToString("\n")
         runCatching { File(dir, "consoles.txt").writeText(report) }
-        return "consoles : $ok/${todo.size} photo(s)"
+        return "consoles : $ok/${todo.size} photo(s), $logos logo(s)"
     }
 
     /**
@@ -576,7 +626,8 @@ class SupportDownloader(private val http: Http, private val dir: File) {
             val gone = readSet(missFile)
             if (gone.isNotEmpty()) { val ids = readIds(); if (ids.keys.removeAll(gone)) idFile.writeText(ids.entries.joinToString("\n") { it.key + "\t" + it.value }) }
         }
-        runCatching { missFile.delete() }; runCatching { missVideoFile.delete() }; runCatching { missInfoFile.delete() }
+        runCatching { missFile.delete() }; runCatching { missVideoFile.delete() }; runCatching { missInfoFile.delete() }; runCatching { missTitleFile.delete() }
+        runCatching { File(dir, "logos_absents.txt").delete() }
     }
 
     /**

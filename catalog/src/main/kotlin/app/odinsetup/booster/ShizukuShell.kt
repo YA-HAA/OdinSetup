@@ -8,6 +8,7 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import rikka.shizuku.Shizuku
@@ -64,7 +65,16 @@ class ShizukuShell(private val context: Context) : PrivilegedShell {
         return withTimeout(15_000) { ready.await() }.also { service = it }
     }
 
-    override suspend fun exec(command: String, stdin: File?): ShellResult = withContext(Dispatchers.IO) {
+    /** Les appels au shell tournent à part : ils ne peuvent pas être interrompus, mais celui qui attend, si. */
+    private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Lance la commande et attend sa réponse. Si l'appelant est annulé ou dépasse son délai, il reprend la main tout de suite ;
+     * la commande finit seule en arrière-plan (à l'appelant d'arrêter le processus s'il le faut).
+     */
+    override suspend fun exec(command: String, stdin: File?): ShellResult = background.async { execBlocking(command, stdin) }.await()
+
+    private suspend fun execBlocking(command: String, stdin: File?): ShellResult = withContext(Dispatchers.IO) {
         if (testMode) {
             val p = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).also { if (stdin != null) it.redirectInput(stdin) }.start()
             if (stdin == null) p.outputStream.close()

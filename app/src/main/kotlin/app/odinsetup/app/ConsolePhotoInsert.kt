@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,6 +24,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -256,20 +258,11 @@ internal fun PhotoInsert(
             if (scr != null && boot > 0f) {
                 val w = scr.w * cw * 0.94f
                 val h = scr.h * ch * 0.94f
-                Box(
+                BootScreen(
+                    boot, title, cover, scr.lit,
                     Modifier.offset { IntOffset((sx - w / 2f).roundToInt(), (sy - h / 2f).roundToInt()) }.size(with(density) { w.toDp() }, with(density) { h.toDp() })
-                        .graphicsLayer { rotationZ = scr.angle; alpha = (boot * 5f).coerceAtMost(1f) }.clip(RoundedCornerShape(2.dp)).background(scr.lit),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    // Le titre descend du haut de l'écran et s'arrête au milieu, puis la jaquette prend sa place.
-                    val fallIn = ((boot - 0.08f) / 0.42f).coerceIn(0f, 1f)
-                    Text(
-                        title, Modifier.padding(horizontal = 2.dp).graphicsLayer { translationY = -(1f - fallIn) * h * 0.75f },
-                        color = Color(0xFF14210A), fontSize = with(density) { (w * 0.115f).toSp() }, lineHeight = with(density) { (w * 0.13f).toSp() },
-                        fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    )
-                    if (cover != null) AsyncImage(cover, null, Modifier.fillMaxSize().graphicsLayer { alpha = ((boot - 0.62f) / 0.25f).coerceIn(0f, 1f) }.background(Color.Black), contentScale = ContentScale.Fit)
-                }
+                        .graphicsLayer { rotationZ = scr.angle },
+                )
             }
         }
     }
@@ -294,5 +287,59 @@ internal fun ConsoleBoard(photos: Map<String, String>, page: Int) {
                 }
             }
         }
+    }
+}
+
+
+/** Vrai pour un écran à cristaux verts (Game Boy) : tout y est affiché en nuances de vert. */
+private fun Color.isGreenScreen() = green > red + 0.12f && green > blue + 0.3f
+
+/**
+ * Ce que l'écran de la console affiche quand le jeu démarre : il s'allume, le nom du jeu descend comme un logo de démarrage,
+ * puis l'écran-titre du jeu (à défaut, sa jaquette) remplit tout l'écran, pixels nets. Sur un écran vert, l'image passe en nuances de vert.
+ * [lit] : couleur de l'écran allumé ; clair = écran à cristaux, le reste démarre sur fond sombre.
+ */
+@Composable
+internal fun BootScreen(boot: Float, title: String, image: String?, lit: Color, modifier: Modifier) {
+    val green = lit.isGreenScreen()
+    val back = if (green) lit else Color(0xFF0B0E14)
+    val ink = if (green) Color(0xFF14210A) else Color(0xFFF2F4F8)
+    BoxWithConstraints(
+        modifier.graphicsLayer { alpha = (boot * 5f).coerceAtMost(1f) }.clip(RoundedCornerShape(2.dp)).background(back),
+        contentAlignment = Alignment.Center,
+    ) {
+        val density = LocalDensity.current
+        val w = constraints.maxWidth.toFloat()
+        val h = constraints.maxHeight.toFloat()
+        // Lueur d'allumage, du centre vers les bords.
+        if (!green) Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color(0xFF263247).copy(alpha = (boot * 4f).coerceAtMost(1f)), Color.Transparent))))
+        // Le nom descend du haut et s'arrête au milieu ; sa taille suit sa longueur pour toujours tenir dans l'écran.
+        val fallIn = ((boot - 0.08f) / 0.42f).coerceIn(0f, 1f)
+        val size = w * when { title.length > 30 -> 0.066f; title.length > 18 -> 0.082f; else -> 0.105f }
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = with(density) { (w * 0.05f).toDp() }).graphicsLayer { translationY = -(1f - fallIn) * h * 0.8f },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                title, color = ink, fontSize = with(density) { size.toSp() }, lineHeight = with(density) { (size * 1.14f).toSp() },
+                fontWeight = FontWeight.Black, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
+            )
+            Box(Modifier.padding(top = with(density) { (h * 0.04f).toDp() }).size(with(density) { (w * 0.28f).toDp() }, with(density) { (h * 0.022f).coerceAtLeast(1.5f).toDp() }).background(ink.copy(alpha = 0.55f)))
+        }
+        if (image != null) {
+            // Écran vert : l'image est ramenée à sa luminosité puis teintée, comme sur le vrai écran.
+            val filter = if (green) androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
+                0.299f * lit.red, 0.587f * lit.red, 0.114f * lit.red, 0f, 8f,
+                0.299f * lit.green, 0.587f * lit.green, 0.114f * lit.green, 0f, 14f,
+                0.299f * lit.blue, 0.587f * lit.blue, 0.114f * lit.blue, 0f, 4f,
+                0f, 0f, 0f, 1f, 0f,
+            ))) else null
+            AsyncImage(
+                image, null, Modifier.fillMaxSize().graphicsLayer { alpha = ((boot - 0.6f) / 0.25f).coerceIn(0f, 1f) }.background(back),
+                contentScale = ContentScale.Crop, colorFilter = filter, filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+            )
+        }
+        // Reflet de la vitre : un voile clair en biais, très léger.
+        Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color.White.copy(alpha = 0.10f), Color.Transparent, Color.Transparent))))
     }
 }

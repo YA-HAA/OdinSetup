@@ -114,7 +114,7 @@ internal const val SYS_RECENTS = "recents"
 internal fun sysLabel(key: String?): String = when (key) { SYS_FAVORITES -> "Favoris"; SYS_RECENTS -> "Récents"; else -> RomSystems.label(key) }
 
 /** Couleur d'ambiance de chaque console (fond de sa tuile et halo). */
-private fun tint(system: String): Color = when (system) {
+internal fun tint(system: String): Color = when (system) {
     SYS_FAVORITES -> Color(0xFFE0A526); SYS_RECENTS -> Color(0xFF26A69A)
     "gb", "gbc" -> Color(0xFF8BAC0F); "gba" -> Color(0xFF5B4FCF); "nes" -> Color(0xFFC62828); "snes" -> Color(0xFF7B1FA2)
     "n64" -> Color(0xFF2E7D32); "nds", "n3ds" -> Color(0xFF0097A7); "gc" -> Color(0xFF512DA8); "wii", "wiiu" -> Color(0xFF29B6F6)
@@ -154,6 +154,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel(), onGoto: (
     LaunchedEffect(ui.demo) {
         val d = ui.demo ?: return@LaunchedEffect
         system = d.system; selectedGame = null
+        inserting = null; demoInsert = false
         if (d.insert && d.system != null) {
             kotlinx.coroutines.delay(300)
             bySystem[d.system].orEmpty().minByOrNull { it.title.lowercase() }?.let { demoInsert = true; inserting = it }
@@ -243,8 +244,15 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel(), onGoto: (
         if (welcoming) WelcomeOverlay(ui, vm, bySystem, welcomeStep) { welcomeStep = it }
         ui.demo?.takeIf { it.board >= 0 }?.let { ConsoleBoard(ui.consolePhotos, it.board) }
         inserting?.let { g ->
-            InsertAnimation(g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system], slow = if (demoInsert) 3 else 1, views = remember(g.system) { scanConsoleViews()[g.system] }) {
-                if (demoInsert) { demoInsert = false; inserting = null } else { hush = true; vm.launchGame(g); inserting = null }
+            // Une animation par jeu : un autre jeu repart toujours du début (sinon la suivante reprenait là où la précédente en était).
+            androidx.compose.runtime.key(g.path, demoInsert) {
+                InsertAnimation(
+                    g, mediaFor(g, ui), LibrarySystems.coverUrl(g, ui.covers[g.path]) ?: ui.coverUrls[g.path], ui.supportImages[g.path], ui.consolePhotos[g.system],
+                    slow = if (demoInsert) 3 else 1, views = remember(g.system) { scanConsoleViews()[g.system] }, screen = remember(g.path) { vm.titleShot(g) },
+                    onStart = { ms -> if (demoInsert) vm.demoInsertStarted(ms) },
+                ) {
+                    if (demoInsert) { demoInsert = false; inserting = null } else { hush = true; vm.launchGame(g); inserting = null }
+                }
             }
         }
     }
@@ -255,7 +263,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel(), onGoto: (
 internal fun PlayWithInsert(game: Game, ui: AppUi, vm: AppViewModel, onDone: () -> Unit) {
     InsertAnimation(
         game, mediaFor(game, ui), LibrarySystems.coverUrl(game, ui.covers[game.path]) ?: ui.coverUrls[game.path], ui.supportImages[game.path], ui.consolePhotos[game.system],
-        views = remember(game.system) { scanConsoleViews()[game.system] },
+        views = remember(game.system) { scanConsoleViews()[game.system] }, screen = remember(game.path) { vm.titleShot(game) },
     ) { vm.launchGame(game); onDone() }
 }
 
@@ -436,9 +444,9 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
                 val fav = g != null && g.path in ui.favorites
                 Text((if (fav) "★ " else "") + g?.title.orEmpty(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 22.sp, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
                 Text("${centered + 1} / ${games.size} · glisser vers le bas ou A pour insérer", color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
-                if (g != null) Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton({ vm.toggleFavorite(g) }) { Text(if (fav) "★ Retirer des favoris" else "☆ Ajouter aux favoris (Y)", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp) }
-                    TextButton({ vm.openFiche(g) }) { Text("Fiche du jeu (X)", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp) }
+                if (g != null) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Pill(if (fav) "★ Favori" else "☆ Favori", fav, true) { vm.toggleFavorite(g) }
+                    Pill("Fiche du jeu", false, false) { vm.openFiche(g) }
                 }
                 when (g?.let { ui.romChecks[it.path] }) {
                     is app.odinsetup.library.RomCheck.Broken -> Text("⚠️ ROM abîmée : voir « Analyser les ROMs » dans la liste", color = Color(0xFFFF8A80), fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
@@ -451,9 +459,18 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
                     app.odinsetup.library.PeanutsBadge.Emulator -> Text("🔵 Émulateur (Eden / Sudachi)", color = Color.White, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
                     null -> {}
                 }
-                if (ui.romChecks.isNotEmpty()) TextButton({ vm.openRomReport(true) }, enabled = !ui.libraryBusy) { Text("Analyser les ROMs", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
-                if (ui.canRestoreRoms) TextButton({ vm.restoreIsolated() }, enabled = !ui.libraryBusy) { Text("Remettre les ROMs isolées", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
-                if (ui.covers.isNotEmpty()) TextButton(onRename, enabled = !ui.libraryBusy) { Text("Renommer d'après les jaquettes", color = Color.White.copy(alpha = 0.8f), fontSize = 13.sp) }
+                // Outils de la bibliothèque : rangés dans un seul bouton, au lieu de trois lignes sous chaque jeu.
+                if (!ui.libraryBusy && (ui.romChecks.isNotEmpty() || ui.canRestoreRoms || ui.covers.isNotEmpty())) {
+                    var tools by remember { mutableStateOf(false) }
+                    Box(Modifier.padding(top = 10.dp)) {
+                        Pill("Outils", false, false) { tools = true }
+                        androidx.compose.material3.DropdownMenu(tools, { tools = false }) {
+                            if (ui.romChecks.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text("Analyser les ROMs") }, { tools = false; vm.openRomReport(true) })
+                            if (ui.canRestoreRoms) androidx.compose.material3.DropdownMenuItem({ Text("Remettre les ROMs isolées") }, { tools = false; vm.restoreIsolated() })
+                            if (ui.covers.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text("Renommer d'après les jaquettes") }, { tools = false; onRename() })
+                        }
+                    }
+                }
             }
         }
         if (wide) Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
@@ -491,7 +508,7 @@ private fun ShelfBar(games: List<Game>, ui: AppUi, vm: AppViewModel, selected: G
                 Text("Vue : " + when (ui.frontView) { "grid" -> "Grille"; "list" -> "Liste"; else -> "Carrousel" }, color = Color.White, fontSize = 13.sp)
             }
             TextButton({ vm.setGlassStyle(!ui.glassStyle) }) { Text("Style : " + if (ui.glassStyle) "Verre" else "Supports", color = Color.White, fontSize = 13.sp) }
-            if (selected != null && ui.frontView != "carousel") TextButton({ vm.openFiche(selected) }) { Text("Fiche du jeu", color = Color.White, fontSize = 13.sp) }
+            if (selected != null && ui.frontView != "carousel") Pill("Fiche du jeu", false, false) { vm.openFiche(selected) }
         }
         Text("L2 / R2 : console voisine · X : fiche · Y ou appui long : favori · B : retour", color = Color.White.copy(alpha = 0.5f), fontSize = 11.sp)
     }
@@ -815,7 +832,14 @@ private fun ConsoleArt(system: String, modifier: Modifier = Modifier) {
  * Le gros plan rentre ensuite dans la console, qui s'allume, puis l'écran passe au noir et le jeu se lance.
  */
 @Composable
-private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: String?, consolePhoto: String?, slow: Int = 1, views: Map<String, String>? = null, onDone: () -> Unit) {
+private fun InsertAnimation(
+    game: Game, media: String, url: String?, scanFile: String?, consolePhoto: String?, slow: Int = 1, views: Map<String, String>? = null,
+    /** Écran-titre du jeu : ce que l'écran de la console affiche au démarrage (à défaut, la jaquette). */
+    screen: String? = null,
+    /** Prévenu au départ, avec la durée totale de l'animation (pour les captures de l'auto-test). */
+    onStart: (Long) -> Unit = {},
+    onDone: () -> Unit,
+) {
     val p = remember { Animatable(0f) }
     val isDisc = media == "disc"
     val topLoad = isDisc && game.system in setOf("gc", "psx", "saturn", "dreamcast", "pcengine")
@@ -829,7 +853,7 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
     val flips = mode == "portable" || (real && zone?.kind == ZoneKind.FLIP)
     val screened = mode == "portable" || (real && zone?.screen != null)
     val length = (if (flips) 4600 else if (isDisc) 3900 else 2900) + (if (screened) 900 else 0)
-    LaunchedEffect(Unit) { kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(length * slow, easing = LinearEasing)) }; onDone() }
+    LaunchedEffect(Unit) { onStart(length.toLong() * slow); kotlinx.coroutines.withContext(FixedMotion) { p.animateTo(1f, tween(length * slow, easing = LinearEasing)) }; onDone() }
     fun seg(a: Float, b: Float): Float = ((p.value - a) / (b - a)).coerceIn(0f, 1f)
     fun ease(x: Float): Float = x * x * (3f - 2f * x)
     BoxWithConstraints(
@@ -864,10 +888,10 @@ private fun InsertAnimation(game: Game, media: String, url: String?, scanFile: S
             Box(Modifier.align(Alignment.BottomCenter).size(380.dp).offset(y = 50.dp).graphicsLayer { alpha = lit * 0.6f }.background(Brush.radialGradient(listOf(color, Color.Transparent))))
             val shake = if (p.value in 0.56f..0.66f) kotlin.math.sin(click * Math.PI * 3).toFloat() * 3f else 0f
             val stage = Modifier.align(Alignment.Center).offset(y = 20.dp).size(336.dp, 470.dp).graphicsLayer { translationY = shake * density }
-            if (mode == "portable") HandheldInsert(views!!, handheldSpec(game.system)!!, open, drop, click, close, boot, fade, game.title, url, stage, support)
+            if (mode == "portable") HandheldInsert(views!!, handheldSpec(game.system)!!, open, drop, click, close, boot, fade, game.title, screen ?: url, stage, support)
             if (mode == "couvercle") LidInsert(views!!, lidSpec(game.system)!!, open, drop, click, close, fade, stage, support)
             if (real) PhotoInsert(
-                consolePhoto!!, frame!!, zone!!, open, drop, click, close, boot, fade, game.title, url,
+                consolePhoto!!, frame!!, zone!!, open, drop, click, close, boot, fade, game.title, screen ?: url,
                 Modifier.align(Alignment.Center).offset(y = 30.dp).size(336.dp, 380.dp).graphicsLayer { translationY = shake * density; val sc = 1f + 0.03f * lit; scaleX = sc; scaleY = sc },
                 support,
             )

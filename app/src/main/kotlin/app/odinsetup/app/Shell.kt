@@ -98,17 +98,34 @@ internal fun SkinButton(text: String, primary: Boolean = false, modifier: Modifi
     Text(
         text, modifier.focusRing(shape).clip(shape).background(if (primary) Skin.accent else Skin.line).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 18.dp, vertical = 12.dp),
         color = if (primary) Skin.onAccent else Skin.text, fontSize = 15.sp, fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false,
+        // Bouton élargi (toute la largeur, ou une part de la rangée) : le texte reste au milieu ; trop étroit, il se termine par « … » au lieu d'être coupé net.
+        textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
     )
 }
 
 /** Barre du haut : le nom de l'appli (sur écran large) et les cinq onglets. */
 @Composable
 internal fun TopBar(tab: Int, wide: Boolean, onTab: (Int) -> Unit) {
+    // Écran étroit (téléphone tenu debout) : les cinq onglets se partagent la largeur, aucun ne sort de l'écran.
+    if (!wide) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+            mainTabs.forEachIndexed { i, t ->
+                val shape = RoundedCornerShape(50)
+                Text(
+                    t, Modifier.weight(t.length + 2f).focusRing(shape).clip(shape).background(if (tab == i) Skin.accent else Color.Transparent)
+                        .clickable(role = Role.Tab) { onTab(i) }.padding(vertical = 9.dp),
+                    color = if (tab == i) Skin.onAccent else Skin.muted, fontSize = 13.5.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        if (wide) Text("ODIN·SETUP", Modifier.padding(end = 14.dp), color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+        Text("ODIN·SETUP", Modifier.padding(end = 14.dp), color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
         mainTabs.forEachIndexed { i, t -> Pill(t, tab == i, accent = true) { onTab(i) } }
     }
 }
@@ -120,4 +137,58 @@ internal fun SubBar(items: List<String>, selected: Int, onPick: (Int) -> Unit) {
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) { items.forEachIndexed { i, t -> Pill(t, selected == i, accent = false) { onPick(i) } } }
+}
+
+
+/**
+ * Habille tous les écrans, anciens compris, aux couleurs du thème choisi : cartes, boutons, interrupteurs, champs et fenêtres
+ * reprennent la même palette et les mêmes arrondis que les nouveaux écrans.
+ */
+@Composable
+internal fun SkinTheme(content: @Composable () -> Unit) {
+    val scheme = androidx.compose.material3.darkColorScheme(
+        primary = Skin.accent, onPrimary = Skin.onAccent, primaryContainer = Skin.line, onPrimaryContainer = Skin.text,
+        secondary = Skin.accent, onSecondary = Skin.onAccent, secondaryContainer = Skin.line, onSecondaryContainer = Skin.text,
+        tertiary = Skin.blue, onTertiary = Color.Black,
+        background = Skin.bg, onBackground = Skin.text,
+        surface = Skin.surface, onSurface = Skin.text, surfaceVariant = Skin.surface2, onSurfaceVariant = Skin.muted,
+        surfaceContainerLowest = Skin.bg, surfaceContainerLow = Skin.surface, surfaceContainer = Skin.surface,
+        surfaceContainerHigh = Skin.surface2, surfaceContainerHighest = Skin.surface2, surfaceTint = Color.Transparent,
+        outline = Skin.muted, outlineVariant = Skin.line,
+        error = Color(0xFFFF7A7A), onError = Color.Black,
+    )
+    val shapes = androidx.compose.material3.Shapes(
+        extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(12.dp), medium = RoundedCornerShape(14.dp),
+        large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(24.dp),
+    )
+    androidx.compose.material3.MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
+}
+
+/** Ligne de menu : un titre, ce qu'on y trouve, et une flèche. Sert aux rayons de l'Atelier et aux catégories des réglages. */
+@Composable
+internal fun MenuRow(title: String, note: String, state: String? = null, stateColor: Color = Skin.accent, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Row(
+        modifier.fillMaxWidth().focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        androidx.compose.foundation.layout.Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, color = Skin.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(note, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (state != null) Text(state, color = stateColor, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        }
+        Text("›", color = Skin.muted, fontSize = 24.sp)
+    }
+}
+
+/** En-tête d'une page ouverte depuis un menu : le bouton qui ramène au menu, puis le nom de la page. */
+@Composable
+internal fun BackHeader(back: String, title: String, onBack: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Pill("‹ $back", false, false, onBack)
+        Text(title, color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+    }
 }

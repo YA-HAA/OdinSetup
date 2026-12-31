@@ -134,6 +134,9 @@ class Prefs(context: Context) {
     var dlInfos: Boolean
         get() = p.getBoolean("dl_infos", true)
         set(v) { p.edit().putBoolean("dl_infos", v).apply() }
+    var dlTitles: Boolean
+        get() = p.getBoolean("dl_titles", true)
+        set(v) { p.edit().putBoolean("dl_titles", v).apply() }
     /** Télécharger aussi les vidéos d'aperçu des jeux depuis ScreenScraper. */
     var dlVideos: Boolean
         get() = p.getBoolean("dl_videos", false)

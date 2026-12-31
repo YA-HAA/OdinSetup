@@ -98,7 +98,8 @@ class DiscoverTests {
         assertNotNull(h)
         h!!
         assertEquals("2048gb", h.slug); assertEquals("Sanqui", h.developer); assertEquals("gb", h.system); assertEquals("Zlib", h.license); assertEquals("2048.gb", h.file)
-        assertEquals("https://hh3.gbdev.io/api/entry/2048gb/2048.gb", h.fileUrl)
+        assertEquals("https://hh3.gbdev.io/static/database-gb/entries/2048gb/2048.gb", h.fileUrl)
+        assertEquals("https://hh3.gbdev.io/static/database-gb/entries/2048gb/1.png", h.screenshotUrl)
         assertEquals("2048gb (Homebrew).gb", HomebrewHub.fileName(h))
         val wrapped = HomebrewHub.parseEntry(json.parseToJsonElement("""{"basepath":"database-gb","data":$manifest}"""))
         assertEquals(h, wrapped)
@@ -118,6 +119,15 @@ class DiscoverTests {
         assertEquals("Ana, Bo", ok.developer); assertEquals("x.gba", ok.file); assertEquals("gba", ok.system)
         assertEquals("X le jeu (Homebrew).gba", HomebrewHub.fileName(ok))
         assertNull(HomebrewHub.parseEntry(json.parseToJsonElement("""{"slug":"y","platform":"SNES","files":[{"filename":"y.sfc"}]}""")))
+        // Fichier rangé dans un sous-dossier, dossier donné par le site, licence sous « gameLicense », console NES.
+        val sub = HomebrewHub.parseEntry(json.parseToJsonElement("""{"slug":"a_b","platform":"NES","basepath":"database-nes","gameLicense":"MIT","screenshots":["../x.png","files/shot 1.png"],"files":[{"filename":"files/mon jeu.nes","default":true}]}"""))!!
+        assertEquals("nes", sub.system); assertEquals("MIT", sub.license)
+        assertEquals("https://hh3.gbdev.io/static/database-nes/entries/a_b/files/mon%20jeu.nes", sub.fileUrl)
+        assertEquals("https://hh3.gbdev.io/static/database-nes/entries/a_b/files/shot%201.png", sub.screenshotUrl)
+        assertEquals("a_b (Homebrew).nes", HomebrewHub.fileName(sub))
+        // Sans dossier annoncé : celui de la console.
+        assertTrue("/static/database-gba/entries/x/x.gba" in ok.fileUrl)
+        assertNull(ok.screenshotUrl)
         val url = HomebrewHub.searchUrl("GBC", "hackrom", "super jeu", 3)
         assertTrue("type=game" in url && "platform=GBC" in url && "page=3" in url && "title=super%20jeu" in url && "hackrom" !in url)
     }

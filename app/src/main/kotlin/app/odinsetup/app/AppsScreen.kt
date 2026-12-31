@@ -26,6 +26,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalView
@@ -46,65 +54,70 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
     val busy = ui.appsBusy != null || ui.running || ui.resetting
     val updatable = apps.count { vm.appHasUpdate(it) }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("Mes applis installées (${apps.size})", style = MaterialTheme.typography.titleMedium)
-        if (ui.appsBusy != null) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${ui.appsBusy} en cours… ${((ui.appsProgress ?: 0f) * 100).toInt()} %", color = MaterialTheme.colorScheme.primary)
-                LinearProgressIndicator(progress = { ui.appsProgress ?: 0f }, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
-                ui.appsItem?.let { Text(it + (ui.appsItemProgress?.let { f -> "  ${(f * 100).toInt()} %" } ?: ""), style = MaterialTheme.typography.bodySmall) }
-                ui.appsItemProgress?.let { LinearProgressIndicator(progress = { it }, modifier = Modifier.fillMaxWidth()) }
-                Text(
-                    "Ne touche à rien et ne quitte pas l'appli. Si Android te demande « Installer » ou « Installer quand même », valide-le.",
-                    color = Color(0xFFFFB74D), style = MaterialTheme.typography.bodySmall,
-                )
-            }
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Mes applis installées (${apps.size})", color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text(
+                when { ui.appsChecking -> "Recherche des nouvelles versions…"; updatable > 0 -> "$updatable mise(s) à jour disponible(s)"; apps.isEmpty() -> "Rien d'installé pour l'instant"; else -> "Tout est à jour" },
+                color = if (updatable > 0) Skin.warn else Skin.muted, fontSize = 13.sp,
+            )
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton(vm::checkAppUpdates, enabled = !busy && !ui.appsChecking) { Text(if (ui.appsChecking) "Vérification…" else "Vérifier") }
-            Button({ vm.updateApps(emptyList()) }, enabled = !busy && updatable > 0) { Text("Tout mettre à jour ($updatable)") }
+        if (ui.appsBusy != null) Text(
+            "Tu peux changer d'écran : l'avancement reste en bas. Si Android demande « Installer » ou « Installer quand même », valide-le.",
+            color = Skin.warn, fontSize = 13.sp, lineHeight = 17.sp,
+        )
+        // Une seule ligne d'actions qui défile ; celles de la sélection n'apparaissent que si quelque chose est coché.
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (updatable > 0) SkinButton("Tout mettre à jour ($updatable)", primary = true) { if (!busy) vm.updateApps(emptyList()) }
+            SkinButton(if (ui.appsChecking) "Vérification…" else "Vérifier") { if (!busy && !ui.appsChecking) vm.checkAppUpdates() }
+            if (ui.appsSel.isNotEmpty()) {
+                SkinButton("Mettre à jour (${ui.appsSel.size})") { if (!busy) vm.updateApps(ui.appsSel) }
+                SkinButton("Désinstaller (${ui.appsSel.size})") { if (!busy) confirmUninstall = ui.appsSel.toList() }
+                SkinButton("Tout décocher") { if (!busy) vm.clearAppSel() }
+            } else if (apps.isNotEmpty()) SkinButton("Tout cocher") { if (!busy) vm.selectAllApps() }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedButton({ vm.updateApps(ui.appsSel) }, enabled = !busy && ui.appsSel.isNotEmpty()) { Text("Mettre à jour (${ui.appsSel.size})") }
-            OutlinedButton(
-                { confirmUninstall = ui.appsSel.toList() }, enabled = !busy && ui.appsSel.isNotEmpty(),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80)),
-            ) { Text("Désinstaller (${ui.appsSel.size})") }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Pill("Garder la version d'avant : " + if (ui.keepPrevious) "oui" else "non", ui.keepPrevious, true) { if (!busy) vm.setKeepPrevious(!ui.keepPrevious) }
+            if (ui.rollbacks.isNotEmpty()) Pill("Vider les versions gardées (${ui.rollbacks.size})", false, true) { if (!busy) vm.clearRollbacks() }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(vm::selectAllApps, enabled = !busy) { Text("Tout cocher") }
-            TextButton(vm::clearAppSel, enabled = !busy) { Text("Tout décocher") }
-            TextButton({ confirmUninstall = apps.map { it.id } }, enabled = !busy && apps.isNotEmpty()) { Text("Tout désinstaller", color = Color(0xFFFF8A80)) }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton({ vm.setKeepPrevious(!ui.keepPrevious) }, enabled = !busy) { Text("Garder la version d'avant : " + if (ui.keepPrevious) "oui" else "non") }
-            if (ui.rollbacks.isNotEmpty()) TextButton(vm::clearRollbacks, enabled = !busy) { Text("Vider les versions gardées (${ui.rollbacks.size})") }
-        }
-        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (apps.isEmpty()) item { Text("Aucun émulateur du catalogue n'est installé.", style = MaterialTheme.typography.bodySmall) }
+        LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (apps.isEmpty()) item { Text("Aucun émulateur du catalogue n'est installé. Va dans Découvrir, Émulateurs, ou dans l'Atelier, Installation.", color = Skin.muted, fontSize = 13.sp) }
             items(apps, key = { it.id }) { e ->
                 val remote = ui.appsRemote[e.id]
                 val previous = vm.previousOf(e)
                 val heldVersion = ui.held[e.id]
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(e.id in ui.appsSel, { vm.toggleAppSel(e.id) }, enabled = !busy)
-                    Column(Modifier.weight(1f)) {
-                        Text(e.name, style = MaterialTheme.typography.titleSmall)
-                        if (heldVersion != null && heldVersion == remote) Text("Mise à jour v$heldVersion mise de côté après ton retour en arrière.", color = Color(0xFF7CC4F2), style = MaterialTheme.typography.bodySmall)
-                        Text(
-                            when {
-                                vm.appHasUpdate(e) -> "v${e.installedVersion} → v$remote disponible"
-                                remote != null -> "À jour (v${e.installedVersion})"
-                                else -> "v${e.installedVersion}"
-                            },
-                            color = if (vm.appHasUpdate(e)) Color(0xFFFFB74D) else Color(0xFFB0B0BA), style = MaterialTheme.typography.bodySmall,
-                        )
+                val picked = e.id in ui.appsSel
+                val shape = RoundedCornerShape(14.dp)
+                // Toucher la ligne la coche ; ses propres actions sont à droite (ou dessous sur un écran étroit).
+                Column(
+                    Modifier.fillMaxWidth().focusRing(shape).clip(shape).background(if (picked) Skin.surface2 else Skin.surface)
+                        .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Checkbox) { vm.toggleAppSel(e.id) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text(if (picked) "☑" else "☐", color = if (picked) Skin.accent else Skin.muted, fontSize = 20.sp)
+                        Column(Modifier.weight(1f)) {
+                            Text(e.name, color = Skin.text, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(
+                                when {
+                                    vm.appHasUpdate(e) -> "v${e.installedVersion} → v$remote disponible"
+                                    remote != null -> "À jour (v${e.installedVersion})"
+                                    else -> "v${e.installedVersion}"
+                                },
+                                color = if (vm.appHasUpdate(e)) Skin.warn else Skin.muted, fontSize = 13.sp,
+                            )
+                            if (heldVersion != null && heldVersion == remote) Text("Mise à jour v$heldVersion mise de côté après ton retour en arrière.", color = Skin.blue, fontSize = 12.5.sp)
+                        }
                     }
-                    if (heldVersion != null && heldVersion == remote) TextButton({ vm.unhold(e.id) }, enabled = !busy) { Text("La reproposer") }
-                    if (previous != null) TextButton({ confirmRollback = e }, enabled = !busy) { Text("Revenir à la v$previous") }
+                    if (vm.appHasUpdate(e) || previous != null || (heldVersion != null && heldVersion == remote)) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (vm.appHasUpdate(e)) SkinButton("Mettre à jour", primary = true) { if (!busy) vm.updateApps(listOf(e.id)) }
+                        if (heldVersion != null && heldVersion == remote) SkinButton("La reproposer") { if (!busy) vm.unhold(e.id) }
+                        if (previous != null) SkinButton("Revenir à la v$previous") { if (!busy) confirmRollback = e }
+                    }
                 }
             }
-            items(ui.appsLog) { l -> Text(l.text, color = if (l.error) Color(0xFFFF6B6B) else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall) }
+            items(ui.appsLog) { l -> Text(l.text, color = if (l.error) Color(0xFFFF7A7A) else Skin.soft, fontSize = 12.5.sp, lineHeight = 16.sp) }
+            item { androidx.compose.foundation.layout.Spacer(Modifier.padding(4.dp)) }
         }
     }
 

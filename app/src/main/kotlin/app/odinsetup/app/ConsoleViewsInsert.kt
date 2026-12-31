@@ -144,20 +144,7 @@ internal fun HandheldInsert(
                         val w = (spec.sr - spec.sl) * wf
                         val h = (spec.sb - spec.st) * hc
                         Box(Modifier.offset { IntOffset((spec.ledX * wf - hc * 0.008f).roundToInt(), (spec.ledY * hc - hc * 0.008f).roundToInt()) }.size(dp(hc * 0.016f)).clip(CircleShape).background(Color(0xFFFF3B30)))
-                        Box(
-                            Modifier.offset { IntOffset((spec.sl * wf).roundToInt(), (spec.st * hc).roundToInt()) }.size(dp(w), dp(h))
-                                .graphicsLayer { alpha = (boot * 5f).coerceAtMost(1f) }.background(spec.lit),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            // Le titre descend du haut de l'écran et s'arrête au milieu, comme au démarrage d'origine, puis la jaquette prend sa place.
-                            val fallIn = ((boot - 0.08f) / 0.42f).coerceIn(0f, 1f)
-                            Text(
-                                title, Modifier.padding(horizontal = 3.dp).graphicsLayer { translationY = -(1f - fallIn) * h * 0.75f },
-                                color = Color(0xFF14210A), fontSize = with(density) { (w * 0.105f).toSp() }, lineHeight = with(density) { (w * 0.12f).toSp() },
-                                fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            )
-                            if (cover != null) AsyncImage(cover, null, Modifier.fillMaxSize().graphicsLayer { alpha = ((boot - 0.62f) / 0.25f).coerceIn(0f, 1f) }.background(Color.Black), contentScale = ContentScale.Fit)
-                        }
+                        BootScreen(boot, title, cover, spec.lit, Modifier.offset { IntOffset((spec.sl * wf).roundToInt(), (spec.st * hc).roundToInt()) }.size(dp(w), dp(h)))
                     }
                 }
                 plane(x0 + wf * c, ws, s) { img(side, 0.12f + 0.3f * (1f - s)) }
