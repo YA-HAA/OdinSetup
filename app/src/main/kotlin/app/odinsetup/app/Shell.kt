@@ -5,9 +5,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -25,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -103,6 +107,15 @@ internal fun SkinButton(text: String, primary: Boolean = false, modifier: Modifi
     )
 }
 
+/** Pictos des cinq onglets, dans l'ordre de [mainTabs]. Tous les pictos viennent de Material Symbols (Google, licence Apache 2.0). */
+internal val tabIcons = listOf(R.drawable.ic_m_home, R.drawable.ic_m_sports_esports, R.drawable.ic_m_desktop_windows, R.drawable.ic_m_explore, R.drawable.ic_m_build)
+
+/** Picto d'un menu, teinté : il prend la couleur du thème choisi. */
+@Composable
+internal fun Picto(id: Int, tint: Color, size: Dp, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(id), null, modifier.size(size), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
+}
+
 /** Barre du haut : le nom de l'appli (sur écran large) et les cinq onglets. */
 @Composable
 internal fun TopBar(tab: Int, wide: Boolean, onTab: (Int) -> Unit) {
@@ -110,13 +123,17 @@ internal fun TopBar(tab: Int, wide: Boolean, onTab: (Int) -> Unit) {
     if (!wide) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             mainTabs.forEachIndexed { i, t ->
-                val shape = RoundedCornerShape(50)
-                Text(
-                    t, Modifier.weight(t.length + 2f).focusRing(shape).clip(shape).background(if (tab == i) Skin.accent else Color.Transparent)
-                        .clickable(role = Role.Tab) { onTab(i) }.padding(vertical = 9.dp),
-                    color = if (tab == i) Skin.onAccent else Skin.muted, fontSize = 13.5.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium,
-                    maxLines = 1, softWrap = false, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                )
+                // Le picto au-dessus du nom : cinq onglets tiennent côte à côte sans que le texte soit serré.
+                val shape = RoundedCornerShape(16.dp)
+                val fg = if (tab == i) Skin.onAccent else Skin.muted
+                Column(
+                    Modifier.weight(1f).focusRing(shape).clip(shape).background(if (tab == i) Skin.accent else Color.Transparent)
+                        .clickable(role = Role.Tab) { onTab(i) }.padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Picto(tabIcons[i], fg, 20.dp)
+                    Text(t, color = fg, fontSize = 11.5.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
+                }
             }
         }
         return
@@ -126,7 +143,17 @@ internal fun TopBar(tab: Int, wide: Boolean, onTab: (Int) -> Unit) {
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Text("ODIN·SETUP", Modifier.padding(end = 14.dp), color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-        mainTabs.forEachIndexed { i, t -> Pill(t, tab == i, accent = true) { onTab(i) } }
+        mainTabs.forEachIndexed { i, t ->
+            val shape = RoundedCornerShape(50)
+            val fg = if (tab == i) Skin.onAccent else Skin.muted
+            Row(
+                Modifier.focusRing(shape).clip(shape).background(if (tab == i) Skin.accent else Color.Transparent).clickable(role = Role.Tab) { onTab(i) }.padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                Picto(tabIcons[i], fg, 18.dp)
+                Text(t, color = fg, fontSize = 15.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
+            }
+        }
     }
 }
 
@@ -166,12 +193,15 @@ internal fun SkinTheme(content: @Composable () -> Unit) {
 
 /** Ligne de menu : un titre, ce qu'on y trouve, et une flèche. Sert aux rayons de l'Atelier et aux catégories des réglages. */
 @Composable
-internal fun MenuRow(title: String, note: String, state: String? = null, stateColor: Color = Skin.accent, modifier: Modifier = Modifier, onClick: () -> Unit) {
+internal fun MenuRow(
+    title: String, note: String, state: String? = null, stateColor: Color = Skin.accent, modifier: Modifier = Modifier, icon: Int? = null, onClick: () -> Unit,
+) {
     val shape = RoundedCornerShape(16.dp)
     Row(
         modifier.fillMaxWidth().focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (icon != null) Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(Skin.accent.copy(alpha = 0.13f)), contentAlignment = Alignment.Center) { Picto(icon, Skin.accent, 24.dp) }
         androidx.compose.foundation.layout.Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, color = Skin.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(note, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
