@@ -43,7 +43,11 @@ L'appli ne télécharge jamais de jeux du commerce, de BIOS ni de clés.
 
 ## À vérifier avant de coder le lot concerné
 
-- Licence et accès des sources du lot 4 (Homebrew Hub, GameBanana).
+- Lot 4, déjà relevé : Homebrew Hub (gbdev/database) est en GPLv3 pour le projet, mais chaque jeu garde sa propre licence : ne proposer
+  que les entrées dont la licence autorise la redistribution, et lire le schéma (`schemas/`) pour le champ exact. Game Boy et Game Boy Color
+  seulement dans ce dépôt (GBA et NES ont leurs propres bases). PCSX2/pcsx2_patches : aucune licence affichée, patchs faits pour être
+  livrés avec PCSX2 ; vérifier d'abord ce que NetherSX2 embarque déjà avant d'en télécharger.
+- Lot 4, reste à vérifier : NXGraphicsPatches (licence), GameBanana (conditions de l'API), sources de thèmes.
 
 ## Vues de console (insertion réaliste)
 
