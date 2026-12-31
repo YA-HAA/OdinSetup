@@ -215,6 +215,10 @@ class Prefs(context: Context) {
     var coresNoGame: Set<String>
         get() = p.getStringSet("cores_nogame", emptySet()).orEmpty().toSet()
         set(v) { p.edit().putStringSet("cores_nogame", v).apply() }
+    /** Nombre de fichiers compressés déjà annoncés : le bandeau ne revient que si ce nombre change. */
+    var archivesSeen: Int
+        get() = p.getInt("archives_seen", 0)
+        set(v) { p.edit().putInt("archives_seen", v).apply() }
     /** Ma Bibliothèque en mode console (étagère 2.5D) plutôt qu'en liste. */
     var frontEnd: Boolean
         get() = p.getBoolean("front_end", true)

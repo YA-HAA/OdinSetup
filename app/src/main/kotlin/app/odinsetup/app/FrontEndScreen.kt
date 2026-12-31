@@ -206,7 +206,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel(), onGoto: (
         }) {
         RomReportDialogs(ui, vm)
         Backdrop(ui, vm, system, selectedGame, bySystem, playVideo = !quiet)
-        system?.let { FloatingBackground(it, ui.frontBg, ui.customAssets[it], tint(it)) }
+        system?.let { FloatingBackground(it, ui.frontBg, ui.customAssets[it], Skin.accent) }
         Column(Modifier.fillMaxSize()) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (system != null) TextButton({ system = null }) { Text("◀ Consoles", color = Color.White) }
@@ -275,8 +275,8 @@ private fun Backdrop(ui: AppUi, vm: AppViewModel, system: String?, game: Game?, 
     val c2 by rememberClock(28000)
     val drift = 1f - abs(2f * c1 - 1f)
     val zoom = 1.08f + 0.14f * (1f - abs(2f * c2 - 1f))
-    val accent = tint(game?.system ?: system ?: "")
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(accent.copy(alpha = 0.35f), Color.Black))))
+    // Le fond du thème choisi, plus sombre vers le bas pour que les jeux ressortent.
+    Box(Modifier.fillMaxSize().themeBackdrop())
     if (game != null) {
         val url = LibrarySystems.snapUrl(game, ui.covers[game.path]) ?: LibrarySystems.coverUrl(game, ui.covers[game.path])
         Crossfade(url, Modifier.fillMaxSize(), animationSpec = tween(700), label = "snap") { u ->
@@ -346,7 +346,7 @@ private fun ConsoleRibbon(systems: List<String>, bySystem: Map<String, List<Game
                     Modifier.width(190.dp).height(240.dp)
                         .graphicsLayer { cameraDistance = 14f * density.density; rotationY = -dist * 38f; val sc = 0.72f + 0.38f * near; scaleX = sc; scaleY = sc; alpha = 0.45f + 0.55f * near }
                         .clip(RoundedCornerShape(22.dp))
-                        .background(Brush.linearGradient(listOf(tint(s), tint(s).copy(alpha = 0.45f), Color(0xFF101114))))
+                        .background(Brush.linearGradient(listOf(Skin.accent.copy(alpha = 0.85f).compositeOver(Skin.surface2), Skin.line, Skin.surface)))
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onOpen(s) },
                     contentAlignment = Alignment.Center,
                 ) {
@@ -461,7 +461,7 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
                     null -> {}
                 }
                 // Outils de la bibliothèque : rangés dans un seul bouton, au lieu de trois lignes sous chaque jeu.
-                if (!ui.libraryBusy && (ui.romChecks.isNotEmpty() || ui.canRestoreRoms || ui.covers.isNotEmpty())) {
+                if (!ui.libraryBusy) {
                     var tools by remember { mutableStateOf(false) }
                     Box(Modifier.padding(top = 10.dp)) {
                         Pill("Outils", false, false) { tools = true }
@@ -469,6 +469,7 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
                             if (ui.romChecks.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text("Analyser les ROMs") }, { tools = false; vm.openRomReport(true) })
                             if (ui.canRestoreRoms) androidx.compose.material3.DropdownMenuItem({ Text("Remettre les ROMs isolées") }, { tools = false; vm.restoreIsolated() })
                             if (ui.covers.isNotEmpty()) androidx.compose.material3.DropdownMenuItem({ Text("Renommer d'après les jaquettes") }, { tools = false; onRename() })
+                            androidx.compose.material3.DropdownMenuItem({ Text("Fichiers compressés : zip, 7z, rar") }, { tools = false; vm.showArchives(true) })
                         }
                     }
                 }
@@ -672,7 +673,7 @@ private fun Support(
     val h = 260.dp
     val url = coverUrl ?: LibrarySystems.coverUrl(game, cover)
     val ctx = LocalContext.current
-    var halo by remember(url) { mutableStateOf(tint(game.system)) }
+    var halo by remember(url) { mutableStateOf(Skin.accent) }
     LaunchedEffect(url, selected) {
         if (selected && url != null) runCatching {
             val res = coil.ImageLoader(ctx).execute(coil.request.ImageRequest.Builder(ctx).data(url).allowHardware(false).size(96).build())
@@ -846,15 +847,21 @@ private fun InsertAnimation(
     val p = remember { Animatable(0f) }
     val isDisc = media == "disc"
     val topLoad = isDisc && game.system in setOf("gc", "psx", "saturn", "dreamcast", "pcengine", "segacd")
-    val color = tint(game.system)
+    val color = Skin.accent
     // Photo de la console et emplacement connu du couvercle ou de la fente : c'est la vraie console qui s'ouvre. Sinon, gros plan dessiné.
     val frame = remember(consolePhoto) { consolePhoto?.let { photoFrame(it) } }
     val zone = photoZone(game.system)?.takeIf { z -> if (z.kind == ZoneKind.LID) isDisc else media == "cart" }
     // Vues détourées fournies pour cette console (face, dos, tranche ou fermée, ouverte) : elles passent avant la photo unique.
     val slot = slotSpec(game.system)
     val mode = viewMode(game.system, views)?.takeIf {
-        when (it) { "couvercle", "tiroir" -> isDisc; "fente" -> slot != null && (slot.coin || slot.disc || media == "cart"); else -> media == "cart" }
+        when (it) {
+            "couvercle", "tiroir" -> isDisc
+            "fente" -> slot != null && (slot.coin || slot.disc || media == "cart")
+            // Un jeu Switch compilé en natif est rangé dans un boîtier sur l'étagère, mais c'est bien une carte qu'on glisse dans la console.
+            else -> media == "cart" || (game.system == "switch" && media == "box")
+        }
     }
+    val asCart = media == "cart" || mode == "portable"
     // Sur une vue dont la fente avale un disque (Wii U…), c'est un disque qui entre, même si le jeu est rangé dans un boîtier.
     val asDisc = isDisc || (mode == "fente" && slot?.disc == true)
     val real = mode == null && consolePhoto != null && frame != null && zone != null
@@ -865,7 +872,7 @@ private fun InsertAnimation(
     fun seg(a: Float, b: Float): Float = ((p.value - a) / (b - a)).coerceIn(0f, 1f)
     fun ease(x: Float): Float = x * x * (3f - 2f * x)
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color(0xF7000000)).pointerInput(Unit) { detectDragGestures { c, _ -> c.consume() } }
+        Modifier.fillMaxSize().themeBackdrop(strength = 0.8f).pointerInput(Unit) { detectDragGestures { c, _ -> c.consume() } }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
         contentAlignment = Alignment.Center,
     ) {
@@ -883,9 +890,12 @@ private fun InsertAnimation(
         val turn = if (asDisc) click * 60f + close * 500f + merge * 400f else 0f
         // Le vrai support scanné s'il existe (le même que sur l'étagère), sinon le dessin.
         val support: @Composable (Dp, Modifier) -> Unit = { w, m ->
-            if (scanFile != null) ScanView(scanFile, asDisc, w, turn, m)
+            // Disque : dans son carré, il tourne. Cartouche : cadrée au plus juste, pour avoir exactement la largeur de la fente.
+            if (scanFile != null && asDisc) ScanView(scanFile, true, w, turn, m)
+            else if (scanFile != null && asCart) TightScan(scanFile, w, m)
+            else if (scanFile != null) ScanView(scanFile, false, w, turn, m)
             else if (asDisc) DiscView(url, null, game.title, turn, m.size(w))
-            else if (media == "cart") CartridgeView(game.system, game.title, url, null, w, 0f, 0.5f, m)
+            else if (asCart) CartridgeView(game.system, game.title, url, null, w, 0f, 0.5f, m)
             else Box(m.width(w * 0.8f).height(w).clip(RoundedCornerShape(8.dp)).background(Color(0xFF3A414B))) {
                 Text(game.title, Modifier.align(Alignment.Center).padding(8.dp), color = Color.White, textAlign = TextAlign.Center, fontSize = 12.sp, maxLines = 4)
                 url?.let { AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = if (game.system == RomSystems.PORTS) ContentScale.Fit else ContentScale.Crop) }
@@ -1081,8 +1091,8 @@ private fun SystemPills(systems: List<String>, current: String, onPick: (String)
         itemsIndexed(systems, key = { _, s -> s }) { _, s ->
             val on = s == current
             Text(
-                sysLabel(s).uppercase(), color = if (on) Color.Black else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
-                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) tint(s).copy(alpha = 0.95f).compositeOver(Color.White) else Color.White.copy(alpha = 0.14f))
+                sysLabel(s).uppercase(), color = if (on) Skin.onAccent else Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.clip(RoundedCornerShape(50)).background(if (on) Skin.accent else Color.White.copy(alpha = 0.14f))
                     .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onPick(s) }.padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }

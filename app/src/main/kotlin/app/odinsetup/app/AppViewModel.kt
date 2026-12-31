@@ -230,6 +230,14 @@ data class AppUi(
     val libraryBusy: Boolean = false,
     val libraryScanned: Boolean = false,
     val libraryMsg: String? = null,
+    /** Fichiers compressés trouvés dans les dossiers de jeux et que l'appli ne lit pas : console → (extension → nombre). */
+    val skippedArchives: Map<String, Map<String, Int>> = emptyMap(),
+    /** Nombre de fichiers compressés déjà annoncés (la fenêtre a été ouverte) : le bandeau ne revient que si ce nombre change. */
+    val archivesSeen: Int = 0,
+    /** Fenêtre « Fichiers compressés » ouverte. */
+    val archivesOpen: Boolean = false,
+    /** Applis installées par l'utilisateur (nom affiché, paquet) : sert à relier un dépôt ajouté à l'une d'elles. Null : pas encore lues. */
+    val userApps: List<Pair<String, String>>? = null,
     /** chemin du jeu → nom de la jaquette libretro la plus proche. */
     val covers: Map<String, String> = emptyMap(),
     val coversBusy: Boolean = false,
@@ -313,6 +321,8 @@ data class AppUi(
     val boosterLines: List<LogLine> = emptyList(),
     val message: String? = null,
 ) {
+    /** Fichiers compressés à annoncer par le bandeau : zéro une fois la fenêtre lue, tant que leur nombre ne change pas. */
+    val archivesToTell: Int get() = skippedArchives.values.sumOf { it.values.sum() }.let { if (it == archivesSeen) 0 else it }
     val active: DeviceProfile? get() = profiles.firstOrNull { it.id == manualProfileId } ?: detected
     val gamepadConnected: Boolean get() = controllers.isNotEmpty()
     val touchOverlays: Boolean get() = ControlsResolver.touchOverlays(controlMode, active, gamepadConnected)
@@ -401,7 +411,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
             libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos, dlTitles = prefs.dlTitles,
-            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, theme = prefs.theme, powerProfile = prefs.powerProfile, salonMode = prefs.salonMode, keepPrevious = prefs.keepPrevious, history = readHistory(prefs), followed = readFollowed(prefs),
+            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, theme = prefs.theme, powerProfile = prefs.powerProfile, salonMode = prefs.salonMode, keepPrevious = prefs.keepPrevious, history = readHistory(prefs), followed = readFollowed(prefs), archivesSeen = prefs.archivesSeen,
             hbInstalled = readMap(prefs, "homebrew"), gameEmu = readMap(prefs, "game_emu"), patched = readMap(prefs, "patched"), held = readMap(prefs, "held"),
             playTotals = prefs.playTotals, playDays = prefs.playDays, playCounts = prefs.playCounts, playLast = prefs.playLast, finished = prefs.finished, collections = prefs.collections,
             directFilesWanted = prefs.directFiles,
@@ -417,6 +427,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         CatalogExtras.bind(getApplication<Application>().getSharedPreferences("odinsetup", 0))
+        runCatching { adoptOwnRepos() }
         Shizuku.addRequestPermissionResultListener(permListener)
         Shizuku.addBinderReceivedListener(binderListener)
         Shizuku.addBinderDeadListener(deadListener)
@@ -1495,7 +1506,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             val msg = res.fold(
                 { tag ->
                     if (tag == null) "${ref.label} ne publie pas de versions : il n'y a rien à suivre. Tu peux toujours ouvrir sa page."
-                    else { saveFollowed(_ui.value.followed + Followed(ref.key, tag, tag, System.currentTimeMillis())); "${ref.label} suivi. Dernière version : $tag." }
+                    else {
+                        saveFollowed(_ui.value.followed + Followed(ref.key, tag, tag, System.currentTimeMillis()))
+                        // Un dépôt que tu ajoutes toi-même devient aussi une appli du catalogue : on peut l'installer d'ici ou le relier à une appli déjà là.
+                        if (app.odinsetup.catalog.Repos.curated.none { it.ref.key == ref.key }) { CatalogExtras.addCustom(ref); loadEmulators() }
+                        "${ref.label} suivi. Dernière version : $tag."
+                    }
                 },
                 { e -> "${ref.label} : ${e.message ?: "pas de réponse"}." },
             )
@@ -1503,7 +1519,46 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun unfollowRepo(key: String) = saveFollowed(_ui.value.followed.filter { it.key != key })
+    /** Les dépôts que l'utilisateur avait ajoutés avant que l'appli sache les relier à une appli deviennent eux aussi des applis du catalogue. */
+    private fun adoptOwnRepos() {
+        val curated = app.odinsetup.catalog.Repos.curated.map { it.ref.key }.toSet()
+        val known = CatalogExtras.customApps.map { it.id }.toSet()
+        readFollowed(prefs).filter { it.key !in curated }.mapNotNull { app.odinsetup.catalog.Repos.parse(it.key) }
+            .filter { CatalogExtras.customId(it) !in known }.forEach { CatalogExtras.addCustom(it) }
+    }
+
+    fun unfollowRepo(key: String) {
+        saveFollowed(_ui.value.followed.filter { it.key != key })
+        app.odinsetup.catalog.Repos.parse(key)?.let { ref ->
+            if (CatalogExtras.customApps.any { it.id == CatalogExtras.customId(ref) }) { CatalogExtras.removeCustom(ref); viewModelScope.launch { loadEmulators() } }
+        }
+    }
+
+    /** Liste les applis installées par l'utilisateur (hors système), pour choisir celle qu'on relie à un dépôt. */
+    fun loadUserApps() {
+        viewModelScope.launch {
+            val list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val pm = getApplication<Application>().packageManager
+                runCatching {
+                    @Suppress("DEPRECATION") pm.getInstalledApplications(0)
+                        .filter { (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) == 0 && it.packageName != "app.odinsetup" }
+                        .map { pm.getApplicationLabel(it).toString() to it.packageName }.sortedBy { it.first.lowercase() }
+                }.getOrDefault(emptyList())
+            }
+            _ui.update { it.copy(userApps = list) }
+        }
+    }
+
+    /** Relie un dépôt ajouté par l'utilisateur à une appli déjà installée : l'appli connaît alors sa version et sait la mettre à jour depuis ce dépôt. */
+    fun linkRepoApp(key: String, pkg: String?) {
+        val ref = app.odinsetup.catalog.Repos.parse(key) ?: return
+        val id = CatalogExtras.customId(ref)
+        if (pkg == null) CatalogExtras.unlink(id) else CatalogExtras.link(id, pkg)
+        viewModelScope.launch {
+            loadEmulators()
+            _ui.update { it.copy(reposMsg = if (pkg == null) "${ref.label} n'est plus relié à une appli." else "${ref.label} est relié à $pkg.") }
+        }
+    }
 
     /** L'utilisateur a vu la nouvelle version : elle n'est plus signalée. */
     fun markRepoSeen(key: String) = saveFollowed(_ui.value.followed.map { if (it.key == key) it.copy(seen = it.latest) else it })
@@ -2292,6 +2347,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun playWithInsert(game: Game) = _ui.update { it.copy(fiche = null, insertPath = game.path) }
     fun endInsert() = _ui.update { it.copy(insertPath = null) }
     fun openConsole(system: String) = _ui.update { it.copy(openSystem = system) }
+    /** Ouvre ou ferme la fenêtre « Fichiers compressés ». Une fois lue, le bandeau se retire jusqu'à ce que le nombre de fichiers change. */
+    fun showArchives(open: Boolean) {
+        if (open) prefs.archivesSeen = _ui.value.skippedArchives.values.sumOf { it.values.sum() }
+        _ui.update { it.copy(archivesOpen = open, archivesSeen = prefs.archivesSeen) }
+    }
     fun consoleOpened() = _ui.update { it.copy(openSystem = null) }
     /** Ferme un jeu resté ouvert en arrière-plan. */
     fun closeOpenGame(pkg: String) {
@@ -2456,16 +2516,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         var games: List<Game> = emptyList()
         try {
             ensureFileAccess()
-            games = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot).scan()
+            val scanner = app.odinsetup.library.LibraryScanner(shizuku, _ui.value.romsRoot)
+            games = scanner.scan()
+            var skipped = scanner.skipped
             if (games.isEmpty() && _ui.value.romsRootOverride == null) {
                 // Le dossier par défaut est vide : on essaie les emplacements habituels et on garde celui qui contient des jeux.
                 val base = _ui.value.storageBase
                 val best = listOf("$base/Roms", "$base/ROMs", "$base/roms", "$base/Games/Roms", "$base/Gaming/ROMs")
                     .distinct().filter { it != _ui.value.romsRoot }
-                    .map { it to app.odinsetup.library.LibraryScanner(shizuku, it).scan() }
+                    .map { root -> val sc = app.odinsetup.library.LibraryScanner(shizuku, root); Triple(root, sc.scan(), sc.skipped) }
                     .maxByOrNull { it.second.size }
                 if (best != null && best.second.isNotEmpty()) {
                     games = best.second
+                    skipped = best.third
                     prefs.romsRootOverride = best.first
                     _ui.update { it.copy(romsRootOverride = best.first) }
                 }
@@ -2493,9 +2556,12 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     runCatching { supportDl.consolePhotos() }.getOrDefault(emptyMap()),
                 )
             }
+            // Plus rien à extraire : la prochaine archive trouvée sera annoncée, même si leur nombre retombe sur l'ancien.
+            if (skipped.isEmpty() && prefs.archivesSeen != 0) prefs.archivesSeen = 0
+            val seenArchives = prefs.archivesSeen
             _ui.update {
                 it.copy(
-                    library = shown, libraryScanned = true, portPackages = portPkgs, portIcons = icons,
+                    library = shown, libraryScanned = true, portPackages = portPkgs, portIcons = icons, skippedArchives = skipped, archivesSeen = seenArchives,
                     supportImages = it.supportImages.filterKeys { k -> k in paths } + savedImages, videos = savedVideos, consolePhotos = photos, consoleLogos = loadLogos(),
                     coverUrls = it.coverUrls + icons, canUndoRename = renamer.canUndo(), canRestoreRoms = quarantine.canUndo(),
                     libraryMsg = if (shown.isEmpty()) "Aucun jeu trouvé dans ${it.romsRoot}." else null,
@@ -3762,6 +3828,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     vues.entries.sortedBy { it.key }.forEach { (k, v) ->
                         appendLine("  $k : ${viewMode(k, v) ?: "vues incomplètes ou console non mesurée"} (${v.keys.sorted().joinToString(", ")})")
                     }
+                    appendLine("Fichiers compressés non lus : " + s.skippedArchives.entries.sortedBy { it.key }.joinToString(" ; ") { (k, v) -> "$k " + v.entries.joinToString(", ") { "${it.value} .${it.key}" } }.ifEmpty { "aucun" })
                     val ssCons = File(ctx.filesDir, "supports_ss/consoles.txt")
                     if (ssCons.exists()) { appendLine("Photos de consoles (dernier téléchargement) :"); appendLine(runCatching { ssCons.readText().take(2500) }.getOrDefault("")) }
                     appendLine("Photos de consoles affichées : ${s.consolePhotos.keys.sorted().joinToString(",").ifEmpty { "aucune" }}")

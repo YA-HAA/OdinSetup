@@ -199,11 +199,20 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
     val games = remember(needle, ui.library) { if (needle.length < 2) emptyList() else ui.library.filter { fold(it.title).contains(needle) }.take(30) }
     val apps = remember(needle, ui.emulators) { if (needle.length < 2) emptyList() else ui.emulators.filter { fold(it.name).contains(needle) }.take(8) }
     val spots = if (needle.length < 2) emptyList() else places.filter { fold(it.first).contains(needle) }
+    // Consoles de la bibliothèque et catégories des réglages : on les trouve aussi par leur nom (ou par ce qu'elles contiennent, pour les réglages).
+    val consoles = remember(needle, ui.library) {
+        if (needle.length < 2) emptyList() else ui.library.groupingBy { it.system }.eachCount().filterKeys { fold(app.odinsetup.autosetup.RomSystems.label(it)).contains(needle) }.toList().sortedBy { app.odinsetup.autosetup.RomSystems.label(it.first) }
+    }
+    val cats = if (needle.length < 2) emptyList() else settingsCats.filter { fold(it.second + " " + it.third).contains(needle) }
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, label = { Text("Rechercher un jeu, un port, un réglage") })
+        OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth().focusRequester(focus), singleLine = true, shape = RoundedCornerShape(14.dp), label = { Text("Rechercher un jeu, une console, une appli, un réglage") })
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (needle.length < 2) item { Text("Tape au moins deux lettres.", color = Skin.muted, fontSize = 14.sp) }
-            else if (games.isEmpty() && apps.isEmpty() && spots.isEmpty()) item { Text("Rien trouvé pour « ${q.trim()} ».", color = Skin.muted, fontSize = 14.sp) }
+            else if (games.isEmpty() && apps.isEmpty() && spots.isEmpty() && consoles.isEmpty() && cats.isEmpty()) item { Text("Rien trouvé pour « ${q.trim()} ».", color = Skin.muted, fontSize = 14.sp) }
+            if (consoles.isNotEmpty()) item { Label("CONSOLES") }
+            items(consoles, key = { "c" + it.first }) { (sys, n) ->
+                ResultRow(app.odinsetup.autosetup.RomSystems.label(sys), "$n jeu(x) · ouvrir la console") { vm.openConsole(sys); onGoto(1, 0) }
+            }
             if (games.isNotEmpty()) item { Label("JEUX ET PORTS") }
             items(games, key = { "g" + it.path }) { g -> ResultRow(g.title, g.systemLabel + (ui.playTotals[g.path]?.let { " · " + playLabel(it) } ?: "")) { vm.openFiche(g) } }
             if (apps.isNotEmpty()) item { Label("DÉCOUVRIR") }
@@ -218,6 +227,7 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
                     }
                 }
             }
+            // Les écrans de l'appli d'abord (peu nombreux), puis les catégories des réglages.
             if (spots.isNotEmpty()) item { Label("DANS L'APPLI") }
             items(spots, key = { "p" + it.first }) { p ->
                 ResultRow(p.first, mainTabs[p.second]) {
@@ -226,6 +236,8 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
                     onGoto(p.second, p.third)
                 }
             }
+            if (cats.isNotEmpty()) item { Label("RÉGLAGES") }
+            items(cats, key = { "s" + it.first }) { c -> ResultRow(c.second, c.third) { vm.openSettings(c.first); onGoto(4, 4) } }
         }
     }
 }
@@ -284,7 +296,7 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
         runCatching { playFocus.requestFocus() }
     }
     Box(
-        Modifier.fillMaxSize().background(Skin.bg).semantics { paneTitle = "Fiche du jeu" }.pointerInput(Unit) { detectTapGestures { } }
+        Modifier.fillMaxSize().themeBackdrop().semantics { paneTitle = "Fiche du jeu" }.pointerInput(Unit) { detectTapGestures { } }
             .focusRequester(paneFocus).onFocusChanged { paneFocused = it.isFocused }.focusable().onKeyEvent { e ->
                 when {
                     // B ferme la fiche (l'appui et le relâchement sont pris tous les deux, pour que rien ne parte à l'écran du dessous).

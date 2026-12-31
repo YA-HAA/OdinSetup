@@ -180,4 +180,29 @@ class EnginesTests {
         assertTrue(app.odinsetup.autosetup.ConfigDiscovery.userChosePaths("[config]\nDreamcast.ContentPath = /a;content://x/tree/primary%3ARoms", t))
         assertTrue(!app.odinsetup.autosetup.ConfigDiscovery.userChosePaths("[config]\nDreamcast.ContentPath = /storage/emulated/0/Roms/dreamcast", t))
     }
+
+    @Test fun aRepoAddedByTheUserBecomesAnInstallableApp() {
+        val ref = Repos.parse("https://github.com/Alice/Mon-Appli")!!
+        val id = CatalogExtras.customId(ref)
+        val pack = """{"apps":[{"id":"org.exemple.emu","name":"Emu","url":"https://github.com/exemple/emu"}]}"""
+        try {
+            CatalogExtras.addCustom(ref)
+            val entry = CatalogRepository.parse(pack).first { it.id == id }
+            assertEquals(ConsoleGroup.PERSO, entry.group)
+            assertEquals("https://github.com/Alice/Mon-Appli", entry.app.url)
+            assertTrue(entry.installable)
+            // Pas encore de paquet connu : il sera appris à l'installation, ou choisi à la main.
+            assertTrue(CatalogExtras.isLearnable(id))
+            assertEquals(listOf(id), entry.packageCandidates)
+            CatalogExtras.link(id, "com.alice.monappli")
+            assertEquals(listOf("com.alice.monappli"), CatalogRepository.parse(pack).first { it.id == id }.packageCandidates)
+            // Un dépôt déjà au catalogue n'est pas ajouté une seconde fois.
+            CatalogExtras.addCustom(Repos.parse("exemple/emu")!!)
+            assertEquals(1, CatalogRepository.parse(pack).count { it.app.url.lowercase() == "https://github.com/exemple/emu" })
+        } finally {
+            CatalogExtras.removeCustom(ref); CatalogExtras.removeCustom(Repos.parse("exemple/emu")!!)
+        }
+        assertTrue(CatalogRepository.parse(pack).none { it.id == id })
+        assertEquals(null, CatalogExtras.learned[id])
+    }
 }

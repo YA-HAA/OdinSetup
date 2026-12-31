@@ -2,6 +2,7 @@ package app.odinsetup.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -61,6 +63,7 @@ private fun Card(modifier: Modifier = Modifier, content: @Composable () -> Unit)
 }
 
 /** Ligne à deux zones : le texte à gauche, les boutons à droite (ou dessous sur un écran étroit). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun ActionRow(title: String, sub: String, state: String? = null, stateColor: Color = Skin.soft, image: String? = null, actions: @Composable () -> Unit) {
     val texts: @Composable () -> Unit = {
@@ -78,7 +81,8 @@ private fun ActionRow(title: String, sub: String, state: String? = null, stateCo
     }
     if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600) Column(box, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) { thumb(); Column(Modifier.weight(1f)) { texts() } }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) { actions() }
+        // Écran étroit : les boutons passent à la ligne plutôt que de sortir de l'écran.
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { actions() }
     } else Row(box, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         thumb()
         Column(Modifier.weight(1f)) { texts() }
@@ -290,17 +294,20 @@ internal fun ThemesScreen(vm: AppViewModel, ui: AppUi) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Title("Les couleurs de l'interface")
-                Note("Un appui change tout de suite les onglets, l'accueil, les fiches et les listes. Le mode console garde les couleurs de chaque machine.")
+                Note("Un appui change tout de suite le fond, les cartes et l'accent, partout : onglets, accueil, listes, fiches, mode console et insertion du jeu.")
             }
         }
         items(palettes, key = { it.name }) { p ->
             val current = ui.theme == p.name
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(p.surface).padding(horizontal = 14.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).themeBackdrop(p.top, p.bg, p.glow).padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    listOf(p.bg, p.surface2, p.line, p.accent).forEach { c -> Box(Modifier.size(26.dp).clip(CircleShape).background(c)) }
+                // Les trois teintes du thème, qui se chevauchent pour laisser la place au texte sur un téléphone.
+                Row(horizontalArrangement = Arrangement.spacedBy((-9).dp)) {
+                    listOf(p.surface, p.line, p.accent).forEach { c ->
+                        Box(Modifier.size(26.dp).clip(CircleShape).background(c).border(1.5.dp, Color.White.copy(alpha = 0.22f), CircleShape))
+                    }
                 }
                 Column(Modifier.weight(1f)) {
                     Text(p.name, color = Skin.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -321,6 +328,7 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
     val uri = LocalUriHandler.current
     var filter by rememberSaveable { mutableStateOf("Tout") }
     var adding by remember { mutableStateOf(false) }
+    var linking by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) { vm.checkRepos() }
     val followed = remember(ui.followed) { ui.followed.associateBy { it.key } }
     val curatedKeys = remember { Repos.curated.map { it.ref.key }.toSet() }
@@ -330,7 +338,7 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Title("Des projets à connaître")
-                Note("Suis un dépôt : l'appli retient sa version et signale la suivante ici et dans « À la une ».")
+                Note("Suis un dépôt : l'appli retient sa version et signale la suivante ici et dans « À la une ». Un dépôt que tu ajoutes toi-même peut être relié à son appli : installée d'ici, ou déjà sur l'appareil.")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     categories.forEach { c -> Pill(c, filter == c, false) { filter = c } }
                 }
@@ -343,7 +351,22 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
         }
         if (filter == "Tout" || filter == "Suivis") items(mine, key = { "f" + it.key }) { f ->
             val ref = Repos.parse(f.key)
-            ActionRow(f.label, "Ajouté par toi", if (f.isNew) "Nouvelle version : ${f.latest}" else "Suivi · ${f.latest.ifBlank { f.seen }}", if (f.isNew) Skin.accent else Skin.ok) {
+            // L'appli du catalogue créée pour ce dépôt, et le paquet qui lui est relié (appris à l'installation ou choisi à la main).
+            val emu = ref?.let { r -> ui.emulators.firstOrNull { it.id == app.odinsetup.catalog.CatalogExtras.customId(r) } }
+            val linked = emu?.packages?.firstOrNull()?.takeIf { !app.odinsetup.catalog.CatalogExtras.isCustom(it) }
+            val version = f.latest.ifBlank { f.seen }
+            val state = when {
+                emu?.installedVersion != null -> "Appli reliée : $linked · installée en ${emu.installedVersion}" + (if (f.isNew) " · nouvelle version $version" else " · dépôt en $version")
+                linked != null -> "Reliée à $linked, qui n'est pas installée · dépôt en $version"
+                f.isNew -> "Nouvelle version : $version · aucune appli reliée"
+                else -> "Suivi · $version · aucune appli reliée"
+            }
+            ActionRow(f.label, "Ajouté par toi", state, if (f.isNew) Skin.accent else Skin.ok) {
+                if (emu != null) {
+                    if (emu.installedVersion == null) SkinButton("Installer l'appli", primary = true) { vm.installApps(listOf(emu.id)) }
+                    else SkinButton("Mettre à jour", primary = f.isNew) { vm.updateApps(listOf(emu.id)) }
+                    SkinButton(if (linked == null) "Relier une appli installée" else "Changer l'appli reliée") { linking = f.key; vm.loadUserApps() }
+                }
                 if (f.isNew) SkinButton("Vu") { vm.markRepoSeen(f.key) }
                 if (ref != null) SkinButton("Ouvrir la page") { runCatching { uri.openUri(ref.pageUrl) } }
                 SkinButton("Ne plus suivre") { vm.unfollowRepo(f.key) }
@@ -362,6 +385,32 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
             }
         }
         item { Box(Modifier.height(12.dp)) }
+    }
+    linking?.let { key ->
+        val current = Repos.parse(key)?.let { app.odinsetup.catalog.CatalogExtras.learned[app.odinsetup.catalog.CatalogExtras.customId(it)] }
+        AlertDialog(
+            onDismissRequest = { linking = null }, title = { Text("Relier ${Repos.parse(key)?.label ?: key} à une appli") },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item { Text("Choisis l'appli installée qui vient de ce dépôt. Odin Setup saura alors sa version et pourra la mettre à jour depuis le dépôt.", color = Skin.muted, fontSize = 13.sp) }
+                    val apps = ui.userApps
+                    if (apps == null) item { Text("Lecture des applis installées…", color = Skin.muted, fontSize = 13.sp) }
+                    else if (apps.isEmpty()) item { Text("Aucune appli installée par toi sur cet appareil.", color = Skin.warn, fontSize = 13.sp) }
+                    items(apps.orEmpty(), key = { it.second }) { (name, pkg) ->
+                        val on = pkg == current
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (on) Skin.line else Skin.surface2)
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { vm.linkRepoApp(key, pkg); linking = null }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        ) {
+                            Text(name + if (on) "  ✓" else "", color = if (on) Skin.accent else Skin.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(pkg, color = Skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ linking = null }) { Text("Fermer") } },
+            dismissButton = if (current == null) null else ({ TextButton({ vm.linkRepoApp(key, null); linking = null }) { Text("Ne plus relier") } }),
+        )
     }
     if (adding) {
         var input by remember { mutableStateOf("") }

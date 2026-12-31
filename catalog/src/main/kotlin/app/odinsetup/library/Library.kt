@@ -68,6 +68,32 @@ object LibrarySystems {
         else -> "cart"
     }
 
+    /** Fichiers compressés qu'on peut croiser dans un dossier de jeux. */
+    val archives = setOf("zip", "7z", "rar", "gz", "tar", "bz2", "xz")
+
+    /** Vrai si cette console lit directement les jeux compressés en .zip et .7z (les autres archives ne sont lues par aucune). */
+    fun readsArchives(system: String): Boolean = "zip" in extensions[system].orEmpty()
+
+    /**
+     * Fichiers compressés trouvés dans le dossier d'une console et que l'appli ne lit pas : il faut les extraire.
+     * Renvoie console → (extension → nombre). Les .zip et .7z des consoles qui les lisent n'y figurent pas.
+     */
+    fun skippedArchives(paths: List<String>, romsRoot: String): Map<String, Map<String, Int>> {
+        val root = romsRoot.trimEnd('/')
+        val out = HashMap<String, HashMap<String, Int>>()
+        for (line in paths) {
+            val p = line.trim()
+            if (!p.startsWith("$root/") || p.substringAfterLast('/').startsWith(".")) continue
+            val ext = RomOrganizer.ext(p)
+            if (ext !in archives) continue
+            val key = RomOrganizer.folderKey(p.removePrefix("$root/").substringBefore('/')) ?: continue
+            if (ext in extensions[key].orEmpty()) continue
+            val per = out.getOrPut(key) { HashMap() }
+            per[ext] = (per[ext] ?: 0) + 1
+        }
+        return out
+    }
+
     /** Garde les jeux : bonne extension, et pas les .bin / .iso qui accompagnent un .cue / .gdi / .m3u du même dossier. */
     fun pick(paths: List<String>, romsRoot: String): List<Game> {
         val root = romsRoot.trimEnd('/')
@@ -87,10 +113,15 @@ object LibrarySystems {
 }
 
 class LibraryScanner(private val shell: PrivilegedShell, private val romsRoot: String) {
+    /** Fichiers compressés non lus relevés pendant la dernière lecture : console → (extension → nombre). */
+    var skipped: Map<String, Map<String, Int>> = emptyMap()
+        private set
+
     suspend fun scan(): List<Game> {
         if (!Cmd.validPath(romsRoot)) return emptyList()
         // Un seul parcours du dossier de jeux ; si la liste est trop longue pour passer d'un coup, elle est lue par pages.
         val lines = ShellLines.of(shell, "find ${Cmd.quote(romsRoot)} -mindepth 2 -maxdepth 4 -type f 2>/dev/null", 60000)
+        skipped = LibrarySystems.skippedArchives(lines, romsRoot)
         return fromListing(lines, romsRoot)
     }
 

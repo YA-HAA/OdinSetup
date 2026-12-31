@@ -159,7 +159,7 @@ private fun DeviceStep(vm: AppViewModel, ui: AppUi) {
         item { DeviceCard(ui) { picker = true } }
         item { Section("Accès privilégié") { ShizukuSetupCard(vm, ui) } }
         if (ui.shizuku != ShizukuShell.State.READY) item {
-            Text("Termine les étapes Shizuku pour continuer.", color = Color(0xFFFFB74D), style = MaterialTheme.typography.bodySmall)
+            Text("Termine les étapes Shizuku pour continuer.", color = Skin.warn, style = MaterialTheme.typography.bodySmall)
         }
     }
     if (picker) ProfilePicker(vm, ui) { picker = false }
@@ -177,7 +177,7 @@ private fun ProfilePicker(vm: AppViewModel, ui: AppUi, onClose: () -> Unit) {
                 ui.profiles.forEach { p ->
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (p.id == ui.active?.id) Color(0xFF22304A) else Color(0xFF1A1C22))
+                            .background(if (p.id == ui.active?.id) Skin.line else Skin.surface)
                             .clickable { vm.pickProfile(p.id); onClose() }.padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -230,7 +230,7 @@ private fun ConsoleRow(vm: AppViewModel, ui: AppUi, group: ConsoleGroup, list: L
                 Text(group.label, style = MaterialTheme.typography.titleSmall)
                 Text(
                     shown.name + when { isReco -> "  ★ recommandé"; isOptional -> "  ☆ intéressant"; else -> "" },
-                    color = if (isReco) Color(0xFFFFD54F) else Color.White, style = MaterialTheme.typography.bodyMedium,
+                    color = if (isReco) Skin.accent else Skin.text, style = MaterialTheme.typography.bodyMedium,
                 )
                 Text(
                     listOfNotNull(shown.why, shown.installedVersion?.let { "installé : $it" }).joinToString(" · "),
@@ -323,7 +323,7 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
                 if (ui.detecting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 if (!ui.detecting && ui.detectedRomFolders.isEmpty()) Text("Aucun dossier « Roms / Games / Jeux » trouvé.", color = Muted, style = MaterialTheme.typography.bodySmall)
                 ui.detectedRomFolders.forEach { d ->
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xFF1A1C22)).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Skin.surface).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(d.path, style = MaterialTheme.typography.titleSmall)
                         Text(
                             "${d.fileCount} fichier(s)" + if (d.systems.isNotEmpty()) " · déjà rangé par console : " + d.systems.values.joinToString() else "",
@@ -504,7 +504,7 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
         if (ui.running && !ui.dryRun) item {
             Section("⏳ Patiente, ne touche à rien") {
                 Text("L'écran reste allumé et les applis s'installent une par une. Ne quitte pas Odin Setup et ne ferme rien.", style = MaterialTheme.typography.bodyMedium)
-                Text("Si Android affiche « Installer via USB ? » ou « Installer quand même » (Play Protect), touche « Installer » : une seule fois par appli.", color = Color(0xFFFFB74D), style = MaterialTheme.typography.bodySmall)
+                Text("Si Android affiche « Installer via USB ? » ou « Installer quand même » (Play Protect), touche « Installer » : une seule fois par appli.", color = Skin.warn, style = MaterialTheme.typography.bodySmall)
             }
         }
         item {

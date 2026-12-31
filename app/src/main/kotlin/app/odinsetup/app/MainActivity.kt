@@ -113,7 +113,7 @@ private fun Root() {
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
     Column(
         // Pendant une insertion jouée par-dessus l'écran, la manette ne touche à rien dessous.
-        Modifier.fillMaxSize().background(Skin.bg).focusRequester(rootFocus).focusable().onPreviewKeyEvent { ui.insertPath != null }.onKeyEvent { e ->
+        Modifier.fillMaxSize().themeBackdrop().focusRequester(rootFocus).focusable().onPreviewKeyEvent { ui.insertPath != null }.onKeyEvent { e ->
             // L1 / R1 : onglet précédent / suivant ; L2 / R2 : sous-menu (dans une console, la bibliothèque les prend pour la console voisine) ;
             // Start : recherche. Rien de tout cela pendant l'auto-test, qui écoute lui-même la manette.
             if (e.type != KeyEventType.KeyUp || ui.selfTest.stage != 0 || ui.fiche != null || ui.launchDiag != null) return@onKeyEvent false
@@ -130,7 +130,7 @@ private fun Root() {
     ) {
         if (!immersive) {
             // Toucher « Atelier » ramène toujours à son menu.
-            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp) { if (it == 4) atelierHub = true; tab = it } }
+            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp, searching = tab == 1 && sub == 2, onSearch = { goto(1, 2) }) { if (it == 4) atelierHub = true; tab = it } }
             if (tab == 4) {
                 // Dans une catégorie des réglages, le retour ramène au menu des réglages ; ailleurs, au menu de l'Atelier.
                 val cat = if (sub == 4) settingsCats.firstOrNull { it.first == ui.settingsCat } else null
@@ -171,6 +171,7 @@ private fun Root() {
     }
     ui.fiche?.let { path -> ui.library.firstOrNull { it.path == path }?.let { GameFiche(vm, ui, it, playFocus) } }
     InstallBlockedDialog(vm, ui)
+    if (ui.archivesOpen) ArchivesDialog(ui) { vm.showArchives(false) }
     ui.switchAsk?.let { a ->
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { vm.dismissSwitch() },
