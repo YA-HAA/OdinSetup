@@ -322,7 +322,10 @@ for i in range(1, 9): mk("gba", f"Jeu Test GBA {i} (Europe).gba")
 for i in range(1, 5): mk("snes", f"Super Test {i} (USA).sfc")
 mk("gb", "Pokemon Rouge (France).gb"); mk("n64", "Test 64 (Europe).z64"); mk("megadrive", "Sonic Test (Europe).md"); mk("psx", "Disque Test.cue", 200)
 QUICK = os.environ.get("QUICK") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "quick"))
-if QUICK: mk("gc", "Jeu Cube.iso")   # passage court : un jeu GameCube en plus, pour voir l'insertion sur une photo de console à couvercle
+if QUICK:
+    mk("gc", "Jeu Cube.iso")   # passage court : un jeu GameCube en plus, pour voir l'insertion sur une photo de console à couvercle
+    # … et un jeu par façon d'entrer dans une console qu'on veut voir sur les vues détourées : volet, tiroir, fente à disque, deux écrans.
+    mk("nes", "Trappe Test (Europe).nes"); mk("ps2", "Tiroir Test.iso"); mk("wii", "Fente Test.iso"); mk("nds", "Deux Ecrans (Europe).nds")
 os.makedirs("/tmp/roms/arcade", exist_ok=True)
 with zipfile.ZipFile("/tmp/roms/arcade/zzessai.zip", "w") as z: z.writestr("zzessai.rom", os.urandom(4096))
 sh(f"mkdir -p {ROMS} /sdcard/OdinSetup/Musique"); push("/tmp/roms/.", ROMS + "/")
@@ -371,6 +374,37 @@ try:
     def gc_e(d): gc_f(d); d.ellipse([240, 268, 642, 484], fill=(8, 8, 10, 255)); d.pieslice([230, 200, 660, 470], 180, 360, fill=(120, 100, 200, 255))
     def gc_m(d): gc_f(d); d.ellipse([232, 264, 650, 488], fill=(8, 8, 10, 255)); d.pieslice([210, 110, 690, 450], 180, 360, fill=(120, 100, 200, 255))
     view("gc_fermee", (901, 1000), gc_f); view("gc_entrouverte", (901, 1000), gc_e); view("gc_mi_ouverte", (901, 1000), gc_m); view("gc_ouverte", (901, 1000), gc_o)
+    # Une console factice par façon d'entrer : les repères (fente, tiroir, écran) sont dessinés là où l'appli les attend pour cette console.
+    import math
+    def body(d, W, H, col): d.polygon([(0, H * .45), (W * .4, H * .04), (W, H * .3), (W, H * .8), (W * .55, H), (0, H * .85)], fill=col)
+    def bar(d, W, H, cx, cy, half, slant, col, t=9):
+        a = math.radians(slant); ux, uy = math.cos(a), math.sin(a); x, y = cx * W, cy * H
+        d.line([(x - ux * half * W, y - uy * half * W), (x + ux * half * W, y + uy * half * W)], fill=col, width=t)
+    def snes(d): body(d, 1023, 702, (176, 176, 182, 255)); bar(d, 1023, 702, .538, .325, .2, 14.7, (60, 60, 66, 255), 22)
+    def nes_f(d): body(d, 1100, 699, (200, 198, 190, 255)); d.polygon([(187, 269), (621, 346), (616, 451), (181, 381)], fill=(170, 168, 160, 255))
+    def nes_o(d): body(d, 1100, 699, (200, 198, 190, 255)); d.polygon([(187, 269), (621, 346), (616, 451), (181, 381)], fill=(14, 14, 16, 255)); d.polygon([(126, 154), (649, 231), (621, 346), (187, 269)], fill=(214, 212, 204, 255))
+    def ps2_f(d): d.polygon([(0, 240), (270, 20), (1114, 190), (1114, 420), (900, 600), (60, 420)], fill=(40, 40, 46, 255)); bar(d, 1114, 665, .525, .64, .17, 7.1, (70, 70, 78, 255), 16)
+    def ps2_t(d): d.polygon([(384, 396), (785, 449), (680, 660), (250, 560)], fill=(58, 58, 66, 255)); d.ellipse([518 - 150, 482 - 84, 518 + 150, 482 + 84], fill=(30, 30, 34, 255))
+    def ps2_h(d): d.polygon([(368, 352), (802, 410), (802, 444), (368, 389)], fill=(6, 6, 8, 255))
+    def wii(d): d.polygon([(40, 80), (200, 20), (460, 40), (460, 560), (300, 695), (60, 640)], fill=(236, 236, 240, 255)); bar(d, 480, 695, .265, .465, .4, 93.5, (30, 30, 34, 255), 12)
+    def arcade(d): d.rectangle([40, 0, 400, 733], fill=(34, 30, 28, 255)); d.rectangle([108, 157, 287, 302], fill=(150, 156, 150, 255)); d.rectangle([118, 462, 144, 484], fill=(220, 120, 30, 255))
+    def lid(k):
+        def f(d):
+            d.polygon([(0, 440), (220, 110), (1093, 250), (1093, 560), (700, 743), (30, 600)], fill=(170, 170, 176, 255))
+            d.ellipse([563 - 257, 369 - 141, 563 + 257, 369 + 141], fill=(150, 150, 156, 255) if k == 0 else (60, 60, 66, 255))
+            if k: d.pieslice([563 - 257, 369 - 141 - 90 * k, 563 + 257, 369 + 141 - 40 * k], 180, 360, fill=(188, 188, 194, 255))
+            d.ellipse([847 - 63, 524 - 36, 847 + 63, 524 + 36], fill=(120, 130, 190, 255))
+        return f
+    def nds_f(d):
+        d.rounded_rectangle([0, 0, 961, 520], 30, fill=(196, 198, 204, 255)); d.rounded_rectangle([0, 530, 961, 1063], 30, fill=(186, 188, 194, 255))
+        d.rectangle([272, 106, 695, 444], fill=(40, 42, 46, 255)); d.rectangle([274, 596, 693, 904], fill=(40, 42, 46, 255))
+    def nds_d(d): d.rounded_rectangle([0, 0, 959, 520], 30, fill=(180, 182, 188, 255)); d.rounded_rectangle([0, 548, 959, 1061], 30, fill=(170, 172, 178, 255)); d.rectangle([340, 520, 620, 552], fill=(30, 30, 34, 255))
+    def nds_t(d): d.rounded_rectangle([0, 0, 170, 1063], 20, fill=(160, 162, 168, 255))
+    view("snes_vue", (1023, 702), snes); view("nes_fermee", (1100, 699), nes_f); view("nes_ouverte", (1100, 699), nes_o)
+    view("ps2_fermee", (1114, 665), ps2_f); view("ps2_tiroir", (1114, 665), ps2_t); view("ps2_trou", (1114, 665), ps2_h)
+    view("wii_vue", (480, 695), wii); view("arcade_vue", (402, 733), arcade)
+    for k, n in enumerate(("fermee", "entrouverte", "mi_ouverte", "ouverte")): view("psx_" + n, (1093, 743), lid(k))
+    view("nds_face", (962, 1064), nds_f); view("nds_dos", (960, 1062), nds_d); view("nds_tranche", (171, 1064), nds_t)
     for n in ("gc", "gba", "megadrive"):
         push(f"/tmp/console_{n}.png", f"/data/local/tmp/console_{n}.png"); sh(f"chmod 644 /data/local/tmp/console_{n}.png")
         sh(f"run-as {PKG} sh -c 'mkdir -p files/supports_ss; cp /data/local/tmp/console_{n}.png files/supports_ss/console_{n}.png'")
@@ -380,7 +414,7 @@ try:
 except Exception as e:
     info(f"images factices non créées : {e}")
 if not tap("^Actualiser$"): ko("bouton Actualiser introuvable")
-expect(r"18 jeux trouvés" if QUICK else r"17 jeux trouvés", 40, "l'écran de bienvenue avec tous les jeux")
+expect(r"22 jeux trouvés" if QUICK else r"17 jeux trouvés", 40, "l'écran de bienvenue avec tous les jeux")
 nocrash("première lecture du dossier de jeux")
 
 step("Écran de bienvenue à la manette")
@@ -406,7 +440,12 @@ if os.path.exists(os.path.join(os.path.dirname(__file__), "focus")):
 if QUICK:
     # Passage court : seulement la démonstration visuelle de l'auto-test (ruban, vues, insertion), photographiée toutes les 1,5 s.
     step("Passage court : démonstration visuelle")
-    tap("^Liste$"); tap("^Atelier$", 8); tap("^Réglages$", 8); tap("^Test, diagnostic et mise à jour$", 8); time.sleep(2)
+    tap("^Liste$"); tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(1.5)
+    # La catégorie est en bas du menu : on descend jusqu'à elle au lieu de supposer qu'elle tient à l'écran.
+    f, _ = find_scroll(r"^Test, diagnostic et mise à jour$", 5)
+    if f: tapn(f[0])
+    else: ko("catégorie « Test, diagnostic et mise à jour » introuvable")
+    time.sleep(2)
     m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
     for i in range(25):
         ns = scr(); b = has(ns, "^Lancer l'auto-test$"); c = has(ns, "^Joindre des captures")
@@ -414,7 +453,7 @@ if QUICK:
             sh(f"input tap {c[0]['cx'] - c[0]['w'] // 2 - 40} {c[0]['cy']}"); time.sleep(0.8); tapn(b[0]); break
         sh(f"input swipe {W//2} {int(H*0.78)} {W//2} {int(H*0.30)} 400"); time.sleep(1)
     else: ko("bouton d'auto-test introuvable")
-    for k in range(150):
+    for k in range(340):
         shot_ci(f"demo-{k:02d}")
         if k % 5 == 4 and has(scr(), "Test de la manette"): break
         time.sleep(0.4)

@@ -100,6 +100,13 @@ internal val settingsCats = listOf(
     Triple("credits", "Crédits et licence", "Qui a fait quoi."),
 )
 
+/** Picto de chaque catégorie des réglages. */
+internal val settingsIcons = mapOf(
+    "depart" to R.drawable.ic_m_rocket_launch, "biblio" to R.drawable.ic_m_shelves, "images" to R.drawable.ic_m_photo_library,
+    "comptes" to R.drawable.ic_m_key, "emus" to R.drawable.ic_m_memory, "apparence" to R.drawable.ic_m_palette,
+    "transfert" to R.drawable.ic_m_sync_alt, "test" to R.drawable.ic_m_monitor_heart, "credits" to R.drawable.ic_m_favorite,
+)
+
 @Composable
 fun SettingsScreen(vm: AppViewModel = viewModel()) {
     val ui by vm.ui.collectAsState()
@@ -120,7 +127,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             items(settingsCats.size) { i ->
                 val (key, title, note) = settingsCats[i]
-                MenuRow(title, note, states[key], if (key == "images") Skin.muted else Skin.warn) { vm.openSettings(key) }
+                MenuRow(title, note, states[key], if (key == "images") Skin.muted else Skin.warn, icon = settingsIcons[key]) { vm.openSettings(key) }
             }
             ui.message?.let { m -> item { Text(m, color = MaterialTheme.colorScheme.primary) } }
             item { androidx.compose.foundation.layout.Box(Modifier.padding(bottom = 12.dp)) }
@@ -271,6 +278,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                         Text("Jaquettes : Libretro thumbnails, SteamGridDB. Supports scannés, photos de consoles et vidéos d'aperçu : ScreenScraper (screenscraper.fr). Listes de jeux : libretro-database (No-Intro, Redump). Chacun garde ses droits. Les dessins de consoles, cartouches et disques sont réalisés dans l'appli. Logos, textures et musiques perso : dossiers OdinSetup/Assets et OdinSetup/Musique de ton appareil, sous ta responsabilité.", style = MaterialTheme.typography.bodySmall)
                         Text("Inspirations de style : Cartouche (Hakimba), slot. (Baggio94), RetroHrai!.", style = MaterialTheme.typography.bodySmall)
                         Text("Catalogue des émulateurs : pack Obtainium-Emulation-Pack (RJNY). Sélection des ports : pack Obtainium Recomp-Decomp (BBoi34). Chaque port et chaque émulateur appartient à son auteur et s'installe depuis son dépôt.", style = MaterialTheme.typography.bodySmall)
+                        Text("Pictos des menus : Material Symbols, de Google, sous licence Apache 2.0.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }

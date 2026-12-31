@@ -75,5 +75,15 @@ autres que Game Boy et GameCube (chaque jeu de vues demande ses mesures).
 
 ## Vues de console (insertion réaliste)
 
-Fichiers posés par l'utilisateur dans `OdinSetup/Assets/Consoles`, jamais dans le dépôt : `gb_face`, `gb_dos`, `gb_tranche`,
-`gc_fermee`, `gc_entrouverte`, `gc_mi_ouverte`, `gc_ouverte`. Le nom de la console est ce qui précède le premier tiret bas.
+Fichiers posés par l'utilisateur dans `OdinSetup/Assets/Consoles`, jamais dans le dépôt (png ou webp, fond transparent, cadrés serré).
+Le nom de la console est ce qui précède le premier tiret bas. Quatre familles, selon la façon dont le jeu entre :
+
+| Famille | Vues attendues | Consoles mesurées |
+|---|---|---|
+| Portable | `_face`, `_dos`, `_tranche` (même hauteur) | gb, gbc, gba, nds, n3ds, gamegear, psp, psvita, switch |
+| Couvercle | `_fermee`, `_ouverte`, et en option `_entrouverte`, `_mi_ouverte` (même cadre) | gc, psx, saturn, dreamcast, segacd |
+| Tiroir | `_fermee`, `_tiroir` (le tiroir sorti seul, même cadre), en option `_trou` (l'ouverture dans la façade) | ps2, xbox, xbox360 |
+| Fente | `_vue`, ou `_fermee` + `_ouverte` quand un volet s'ouvre d'abord | snes, n64, megadrive, mastersystem, sega32x, pcengine, nes, wii, wiiu, ps3, arcade |
+
+Les mesures (fente, plateau, écran, voyant) sont dans `ConsoleViewsInsert.kt`, en fractions de l'image : elles ont été prises sur les vues
+de l'utilisateur. Une console sans vues garde la photo de ScreenScraper, puis le gros plan dessiné.
