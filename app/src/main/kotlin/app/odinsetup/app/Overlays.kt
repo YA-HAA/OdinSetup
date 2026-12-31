@@ -1,5 +1,10 @@
 package app.odinsetup.app
 
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.Alignment
+import androidx.compose.runtime.remember
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -95,6 +100,28 @@ internal fun ScanView(file: String, disc: Boolean, width: Dp, spin: Float, modif
     Box(modifier.size(width)) {
         AsyncImage(java.io.File(file), null, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = spin }, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
         Canvas(Modifier.fillMaxSize()) { discSheen() }
+    }
+}
+
+/**
+ * Support scanné cadré au plus juste : l'image est recadrée sur sa partie visible (sans ses marges transparentes), et c'est cette partie
+ * qui prend exactement la largeur demandée. Sert à l'insertion, où le bord de la cartouche doit tomber pile sur la fente de la console
+ * (dans un carré, une cartouche haute paraissait plus étroite que la fente et une cartouche large flottait au-dessus).
+ */
+@Composable
+internal fun TightScan(file: String, width: Dp, modifier: Modifier = Modifier) {
+    val frame = remember(file) { photoFrame(file) }
+    if (frame == null) { AsyncImage(java.io.File(file), null, modifier = modifier.size(width), imageLoader = svgLoader(), contentScale = ContentScale.Fit); return }
+    val fw = (frame.r - frame.l).coerceAtLeast(0.05f)
+    val fh = (frame.b - frame.t).coerceAtLeast(0.05f)
+    val fullW = width / fw                       // largeur de l'image entière pour que sa partie visible fasse la largeur demandée
+    val fullH = fullW / frame.ratio
+    Box(modifier.size(width, fullH * fh).clipToBounds()) {
+        AsyncImage(
+            java.io.File(file), null,
+            modifier = Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).offset(x = -(fullW * frame.l), y = -(fullH * frame.t)).requiredSize(fullW, fullH),
+            imageLoader = svgLoader(), contentScale = ContentScale.FillBounds,
+        )
     }
 }
 

@@ -113,7 +113,8 @@ private val plain = Color(0xFFF2F4F5)
 internal fun handheldSpec(system: String): HandheldSpec? = when (system) {
     "gb" -> HandheldSpec(0.64f, 0.005f, 0.232f, 0.228f, 0.137f, 0.775f, 0.425f, 0.143f, 0.236f, Color(0xFF9BBC0F))
     "gbc" -> HandheldSpec(0.73f, 0.005f, 0.165f, 0.225f, 0.105f, 0.775f, 0.395f, 0.11f, 0.185f, plain)
-    "gba" -> HandheldSpec(0.385f, 0.075f, 0.105f, 0.29f, 0.21f, 0.72f, 0.7f, 0.82f, 0.19f, plain, cartX = 0.505f)
+    // La cartouche remplit le logement visible au dos (jusqu'à la rangée de contacts), et pas seulement la fine fente du haut.
+    "gba" -> HandheldSpec(0.37f, 0.02f, 0.33f, 0.29f, 0.21f, 0.72f, 0.7f, 0.82f, 0.19f, plain, cartX = 0.505f)
     "nds" -> HandheldSpec(0.22f, 0.497f, 0.515f, 0.283f, 0.1f, 0.722f, 0.417f, 0.7f, 0.955f, plain, second = floatArrayOf(0.285f, 0.56f, 0.72f, 0.85f))
     "n3ds" -> HandheldSpec(0.245f, 0.49f, 0.505f, 0.217f, 0.11f, 0.79f, 0.445f, 0.865f, 0.935f, plain, second = floatArrayOf(0.27f, 0.565f, 0.735f, 0.905f))
     "gamegear" -> HandheldSpec(0.33f, 0f, 0.29f, 0.345f, 0.16f, 0.66f, 0.6f, 0.265f, 0.365f, plain)
@@ -205,6 +206,15 @@ internal fun HandheldInsert(
         val scx = (bw - wf) / 2f + (spec.sl + spec.sr) / 2f * wf
         val scy = top + (spec.st + spec.sb) / 2f * hc
         fun dp(px: Float) = with(density) { px.toDp() }
+        // Petite carte (Switch, PS Vita, DS…) : elle ferait quelques millimètres à l'écran. Une fois la console de dos, on s'approche de la
+        // fente le temps que la carte entre, puis on recule quand la console se retourne.
+        val near = (0.30f / spec.cartW).coerceIn(1f, 2.6f)
+        val closeUp = if (near <= 1.02f) 0f else {
+            val arrive = ((open - 0.72f) / 0.28f).coerceIn(0f, 1f); val leave = (close / 0.30f).coerceIn(0f, 1f)
+            (arrive * arrive * (3f - 2f * arrive)) * (1f - leave * leave * (3f - 2f * leave))
+        }
+        val slotX = (bw - wb) / 2f + spec.cartX * wb
+        val slotY = top + spec.lip * hc
         // Une face de la « boîte » : posée par son bord gauche et resserrée en largeur ; assombrie quand elle se détourne de la lumière.
         val plane: @Composable (Float, Float, Float, @Composable () -> Unit) -> Unit = { x, w, k, content ->
             Box(Modifier.offset { IntOffset(x.roundToInt(), top.roundToInt()) }.size(dp(w), dp(hc)).graphicsLayer { transformOrigin = TransformOrigin(0f, 0.5f); scaleX = k }) { content() }
@@ -213,7 +223,11 @@ internal fun HandheldInsert(
             AsyncImage(java.io.File(path), null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds,
                 colorFilter = if (dark > 0.02f) ColorFilter.tint(Color.Black.copy(alpha = dark), BlendMode.SrcAtop) else null)
         }
-        Box(Modifier.fillMaxSize().graphicsLayer { val z = 1f + 2.8f * fade * fade; scaleX = z; scaleY = z; transformOrigin = TransformOrigin(scx / bw, scy / bh) }) {
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { val z = 1f + (near - 1f) * closeUp; scaleX = z; scaleY = z; transformOrigin = TransformOrigin(slotX / bw, slotY / bh) }
+                .graphicsLayer { val z = 1f + 2.8f * fade * fade; scaleX = z; scaleY = z; transformOrigin = TransformOrigin(scx / bw, scy / bh) },
+        ) {
             Canvas(Modifier.fillMaxSize()) { drawOval(Color.Black.copy(alpha = 0.5f), Offset(bw / 2f - total * 0.56f, top + hc * 0.975f), Size(total * 1.12f, hc * 0.05f)) }
             if (front) {
                 plane(x0, wf, c) {
