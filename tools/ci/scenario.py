@@ -79,6 +79,15 @@ def shot_ci(label):
         print(f"@@IMG {label}|" + base64.b64encode(b.getvalue()).decode(), flush=True)
     except Exception as e:
         print("  · capture impossible :", e, flush=True)
+def close_diag(wait=8):
+    """Ferme le diagnostic de lancement s'il s'affiche dans les secondes qui viennent ; renvoie l'écran lu avec lui, ou None."""
+    t = time.time()
+    while time.time() - t < wait:
+        cur = scr()
+        if has(cur, "^LE JEU NE S'EST PAS LANCÉ$"):
+            tap("^Fermer$", 3, ns=cur); time.sleep(1); return cur
+        time.sleep(1)
+    return None
 def hide_ime():
     # Clavier à l'écran ouvert : Retour le ferme (sans clavier, Retour quitterait les outils : on ne l'envoie donc que s'il est là).
     if "mInputShown=true" in sh("dumpsys input_method"): key("BACK"); time.sleep(1)
@@ -269,6 +278,15 @@ if tap(r"^Fiche du jeu \(X\)$", 4):
     if has(ns, "^Temps de jeu$"): ko("« Jouer » n'a pas fermé la fiche")
     elif has(ns, "Impossible d'ouvrir|pas installé|Installe|Shizuku|introuvable|Aucun"): ok("« Jouer » depuis la fiche : insertion puis message de lancement")
     else: ko("« Jouer » depuis la fiche : aucun message de lancement")
+    # Le diagnostic de lancement : ce qui a été vérifié, pourquoi, et le bouton qui répare.
+    shot_ci("diagnostic")
+    if has(ns, "^LE JEU NE S'EST PAS LANCÉ$") and has(ns, "^Aucun émulateur installé pour ") and has(ns, "^Fichier du jeu$") and has(ns, "^trouvé") and has(ns, "^Installer un émulateur$"):
+        ok("le diagnostic de lancement explique la panne, montre ses vérifications et propose la réparation")
+    else: ko("diagnostic de lancement absent ou incomplet")
+    key("BUTTON_B"); time.sleep(1.5); ns = scr("(après B sur le diagnostic)")
+    if has(ns, "^LE JEU NE S'EST PAS LANCÉ$"): ko("B ne ferme pas le diagnostic"); tap("^Fermer$", 3, ns=ns)
+    elif title(ns) == t1: ok("B ferme le diagnostic, la console est toujours là")
+    else: ko(f"après le diagnostic : titre « {title(ns)} » au lieu de « {t1} »")
 else: ko("bouton « Fiche du jeu (X) » introuvable sous le jeu")
 nocrash("fiche du jeu")
 
@@ -285,15 +303,25 @@ if tap("^Vue : ", ns=ns):
         sh(f"input swipe {g[0]['cx']} {g[0]['cy']} {g[0]['cx']} {g[0]['cy']} 900"); time.sleep(1.5); info(f"appui long sur « {g[0]['text']} »"); nocrash("appui long en grille")
     key("BUTTON_A"); time.sleep(4); front()
     ns = scr("(après lancement d'un jeu sans émulateur)")
+    for _ in range(8):   # l'insertion se joue d'abord : le diagnostic arrive quelques secondes après
+        if has(ns, "^LE JEU NE S'EST PAS LANCÉ$"): break
+        time.sleep(1.5); ns = scr()
     if has(ns, "Impossible d'ouvrir|pas installé|Installe|Shizuku|introuvable|Aucun"): ok("un message explique que le jeu ne peut pas s'ouvrir")
     else: ko("aucun message après un lancement impossible")
+    # Le bouton de réparation mène à l'installation ; on revient ensuite à la console, restée ouverte.
+    if tap("^Installer un émulateur$", 4, ns=ns):
+        time.sleep(1.5); cur = scr("(après « Installer un émulateur »)")
+        if has(cur, "^Installation$") and has(cur, "^À régler$") and not has(cur, "^LE JEU NE S'EST PAS LANCÉ$"): ok("« Installer un émulateur » ouvre Atelier › Installation")
+        else: ko("le bouton de réparation n'ouvre pas l'installation")
+        tap("^Jeux$", 6); time.sleep(2)
+    else: ko("bouton « Installer un émulateur » absent du diagnostic"); close_diag(2)
     nocrash("lancement d'un jeu sans émulateur")
     if tap("^Vue : "):
         ns = scr("(troisième vue)"); shot_ci("vue-liste"); key("DPAD_DOWN", "DPAD_DOWN", "DPAD_UP"); nocrash("croix dans la vue liste")
         key("BUTTON_Y"); time.sleep(1); key("BUTTON_Y"); time.sleep(1); nocrash("Y deux fois dans la vue liste")
         tap("^Vue : ")
 else: ko("bouton « Vue » introuvable")
-if tap("Aléatoire"): time.sleep(3); front(); nocrash("bouton Aléatoire")
+if tap("Aléatoire"): time.sleep(3); front(); nocrash("bouton Aléatoire"); close_diag(10)
 if tap("^Style : "):
     s = has(scr(), "^Style : "); info(f"style : {s[0]['text'] if s else '?'}"); tap("^Style : "); nocrash("changement de style")
 
@@ -539,6 +567,77 @@ if tap("^Jeux PC$", 5):
     nocrash("jeux PC")
 else: ko("sous-menu Jeux PC introuvable")
 tap("^Recomp et décomp$", 5)
+# ---- Atelier : à régler, appareil et profils, mode Salon, copie vers un autre appareil
+if tap("^Atelier$", 6):
+    time.sleep(3); ns = scr("(Atelier, à régler)"); shot_ci("a-regler")
+    if has(ns, "^Tout est prêt") and has(ns, "^Lancer l'auto-test complet$"): ok("l'Atelier s'ouvre sur « À régler »")
+    else: ko("« À régler » incomplet")
+    f, cur = find_scroll("^Aucun émulateur pour : ", 4)
+    if f: ok(f"les consoles sans émulateur sont signalées ({f[0]['text'][:70]})")
+    else: ko("les consoles sans émulateur ne sont pas signalées")
+    f, cur = find_scroll("^État de l'installation$", 6)
+    if f: ok("l'état de l'installation est affiché")
+    else: ko("« État de l'installation » introuvable")
+    t = [n["text"] for n in cur]
+    if "Mode Salon" in t: info("mode Salon au démarrage : " + " · ".join(t[t.index("Mode Salon") + 1:t.index("Mode Salon") + 3]))
+    for _ in range(3): swipe_down()
+    if tap("^Appareil et profils$", 5):
+        time.sleep(3); ns = scr("(appareil et profils)"); shot_ci("appareil")
+        if has(ns, "^Ton appareil$") and has(ns, "^Mémoire$") and has(ns, "^Un profil règle tout d'un coup$"): ok("l'appareil est décrit et les profils sont proposés")
+        else: ko("« Appareil et profils » incomplet")
+        f, cur = find_scroll("^Appliquer Éco$", 4)
+        if f:
+            tapn(f[0]); time.sleep(3)
+            for _ in range(12):
+                cur = scr()
+                if has(cur, "^Appliquer Équilibré$"): break
+                time.sleep(1.5)
+            front(); f2, cur = find_scroll("^Appliquer Équilibré$", 3)
+            if f2: ok("un appui applique un profil de puissance (Éco actif, Équilibré de nouveau proposé)"); tapn(f2[0]); time.sleep(6); front()
+            else: ko("le profil Éco n'a pas été appliqué"); scr("(profils après Éco)")
+        else: ko("profils de puissance introuvables")
+        nocrash("profils de puissance")
+        f, cur = find_scroll("^Toujours$", 6)
+        if f:
+            tapn(f[0]); time.sleep(1.5); shot_ci("mode-salon"); f2, cur = find_scroll("^Actif en ce moment\\.$", 3)
+            if f2: ok("le mode Salon s'active")
+            else: ko("le mode Salon ne s'active pas")
+            # « Jamais » pour la suite du test : l'affichage reste le même quel que soit le matériel que la machine de test annonce.
+            f3, cur = find_scroll("^Jamais$", 4)
+            if f3: tapn(f3[0]); time.sleep(1.5)
+        else: ko("réglage du mode Salon introuvable")
+        # Partage : le serveur doit répondre à un autre appareil du réseau avec le bon code, refuser un mauvais, et ne pas lister les jeux.
+        f, cur = find_scroll("^Partager sans les jeux$", 6)
+        if f:
+            tapn(f[0]); time.sleep(4); f2, cur = find_scroll("^PARTAGE OUVERT$", 3); shot_ci("partage")
+            names = [n["text"] for n in cur]
+            addr = names[names.index("Adresse") + 1] if "Adresse" in names and names.index("Adresse") + 1 < len(names) else ""
+            code = names[names.index("Code") + 1] if "Code" in names and names.index("Code") + 1 < len(names) else ""
+            if f2 and re.fullmatch(r"\d+\.\d+\.\d+\.\d+:\d+", addr) and re.fullmatch(r"\d{6}", code):
+                ok("le partage s'ouvre avec une adresse locale et un code à 6 chiffres")
+                host, port = addr.split(":")
+                good = sh(f"printf 'GET /manifest?code={code} HTTP/1.0\\r\\n\\r\\n' | nc -w 5 {host} {port}")
+                bad = sh(f"printf 'GET /manifest?code=000000 HTTP/1.0\\r\\n\\r\\n' | nc -w 5 {host} {port}")
+                if "200 OK" in good and "reglages-odinsetup.json" in good and '"p":"Roms/' not in good: ok("avec le bon code : la liste arrive, réglages compris, sans les jeux")
+                else: ko(f"réponse inattendue au bon code : {good[:200]!r}")
+                if "403" in bad and "reglages" not in bad: ok("avec un mauvais code : refus")
+                else: ko(f"un mauvais code n'est pas refusé : {bad[:120]!r}")
+            else: ko(f"partage non ouvert (adresse « {addr} », code « {code} »)"); scr("(partage)")
+            if tap("^Arrêter le partage$", 4):
+                time.sleep(2)
+                if has(scr(), "Partage arrêté"): ok("le partage s'arrête")
+                else: ko("le partage ne s'arrête pas")
+            f, cur = find_scroll("^Reprendre des réglages reçus$", 4)
+            if f:
+                tapn(f[0]); time.sleep(3); f2, cur = find_scroll("^Réglages repris : ", 3)
+                if f2: ok(f"les réglages copiés se reprennent ({f2[0]['text'][:80]})")
+                else: ko("les réglages copiés ne se reprennent pas"); scr("(reprise des réglages)")
+        else: ko("bouton de partage introuvable")
+        nocrash("appareil et profils")
+        for _ in range(6): swipe_down()
+    else: ko("sous-menu « Appareil et profils » introuvable")
+else: ko("onglet Atelier introuvable")
+
 # ---- Découvrir : à la une, thèmes, listes GitHub, patchs, homebrew
 if tap("^Découvrir$", 6):
     time.sleep(1.5); ns = scr("(Découvrir, à la une)"); shot_ci("decouvrir")

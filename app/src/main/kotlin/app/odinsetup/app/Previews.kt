@@ -205,7 +205,7 @@ private fun DrawScope.rasterShapes(cells: Int, origin: Offset, side: Float) {
 
 @Composable
 fun UpscalePreview(level: UpscaleLevel) {
-    val active = if (level == UpscaleLevel.HIGH) 3 else 2
+    val active = when (level) { UpscaleLevel.LOW -> 2; UpscaleLevel.HIGH -> 3; UpscaleLevel.MAX -> 4 }
     PreviewCard(
         "Qualité d'upscale",
         "Profil actif : ${active}x" + if (active == 3) " (≈1080p)." else ". Plus le multiplicateur est haut, plus les contours sont nets (et plus la console chauffe).",

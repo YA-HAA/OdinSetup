@@ -70,7 +70,7 @@ internal val subTabs = listOf(
     listOf("Consoles", "Collections", "Recherche"),
     listOf("Recomp et décomp", "Switch natif", "Jeux PC"),
     listOf("À la une", "Émulateurs", "Mes applis", "Homebrew", "Mods et packs", "Thèmes", "Listes GitHub"),
-    listOf("Installation", "Optimisation", "Réglages"),
+    listOf("À régler", "Appareil et profils", "Installation", "Optimisation", "Réglages"),
 )
 
 /** Anneau ambre autour de l'élément qui a le focus : indispensable à la manette, où rien d'autre ne montre où l'on est. */

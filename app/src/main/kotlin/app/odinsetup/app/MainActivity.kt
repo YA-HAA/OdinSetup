@@ -75,7 +75,8 @@ private fun Root() {
     remember(ui.theme) { Skin.use(ui.theme); ui.theme }
     // Première ouverture (rien d'installé) : l'installateur, rangé dans l'Atelier. Ensuite : l'accueil.
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(if (Prefs(context).startOnLibrary) 0 else 4) }
-    var subs by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(IntArray(mainTabs.size)) }
+    // Atelier : à la première ouverture on arrive sur l'installation, ensuite sur « À régler ».
+    var subs by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(IntArray(mainTabs.size).also { if (!Prefs(context).startOnLibrary) it[4] = 2 }) }
     val sub = subs[tab]
     val goto: (Int, Int) -> Unit = { t, s -> subs = subs.copyOf().also { it[t] = s }; tab = t }
     val pickSub: (Int) -> Unit = { i -> goto(tab, i) }
@@ -95,18 +96,24 @@ private fun Root() {
     androidx.compose.runtime.LaunchedEffect(tab, sub) { runCatching { rootFocus.requestFocus() } }
     // Fiche de jeu : on retient où était le focus avant de l'ouvrir, pour le rendre à la fermeture (la console reprend la manette).
     var ficheWasOpen by remember { mutableStateOf(false) }
-    androidx.compose.runtime.LaunchedEffect(ui.fiche != null) {
-        if (ui.fiche != null) { runCatching { rootFocus.saveFocusedChild() }; ficheWasOpen = true }
+    // La fiche et le diagnostic de lancement se posent par-dessus l'écran : même traitement pour les deux.
+    val overlayOpen = ui.fiche != null || ui.launchDiag != null
+    androidx.compose.runtime.LaunchedEffect(overlayOpen) {
+        if (overlayOpen) { runCatching { rootFocus.saveFocusedChild() }; ficheWasOpen = true }
         else if (ficheWasOpen) { ficheWasOpen = false; if (runCatching { rootFocus.restoreFocusedChild() }.getOrDefault(false) != true) runCatching { rootFocus.requestFocus() } }
     }
     val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     BackHandler(enabled = tab != 0) { tab = 0 }
+    // Mode Salon : tout est affiché plus grand (sauf le mode console, déjà fait pour être vu de loin).
+    val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+    val density = if (ui.salonActive && !immersive) androidx.compose.ui.unit.Density(baseDensity.density * 1.18f, baseDensity.fontScale) else baseDensity
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides density) {
     Column(
         // Pendant une insertion jouée par-dessus l'écran, la manette ne touche à rien dessous.
         Modifier.fillMaxSize().background(Skin.bg).focusRequester(rootFocus).focusable().onPreviewKeyEvent { ui.insertPath != null }.onKeyEvent { e ->
             // L1 / R1 : onglet précédent / suivant ; L2 / R2 : sous-menu (dans une console, la bibliothèque les prend pour la console voisine) ;
             // Start : recherche. Rien de tout cela pendant l'auto-test, qui écoute lui-même la manette.
-            if (e.type != KeyEventType.KeyUp || ui.selfTest.stage != 0 || ui.fiche != null) return@onKeyEvent false
+            if (e.type != KeyEventType.KeyUp || ui.selfTest.stage != 0 || ui.fiche != null || ui.launchDiag != null) return@onKeyEvent false
             val n = subTabs[tab].size
             when (e.key) {
                 Key.ButtonL1 -> { tab = (tab + mainTabs.size - 1) % mainTabs.size; true }
@@ -126,7 +133,7 @@ private fun Root() {
             // Chaque écran garde son état quand on change d'onglet : on retrouve la console où l'on était.
             holder.SaveableStateProvider("$tab-$sub") {
                 when (tab) {
-                    0 -> AccueilScreen(vm, ui, onOpenGames = { goto(1, 0) }, onOpenAtelier = { tab = 4 })
+                    0 -> AccueilScreen(vm, ui, onOpenGames = { goto(1, 0) }, onOpenAtelier = { goto(4, 2) })
                     1 -> when (sub) { 0 -> LibraryScreen(vm, goto); 1 -> CollectionsScreen(vm, ui); else -> SearchScreen(vm, ui, goto) }
                     2 -> PortsScreen(vm, ui, sub, onDiscover = { goto(3, 1) })
                     3 -> when (sub) {
@@ -138,7 +145,13 @@ private fun Root() {
                         5 -> ThemesScreen(vm, ui)
                         else -> ReposScreen(vm, ui)
                     }
-                    else -> when (sub) { 0 -> HomeScreen(onOpenTools = { tab = 0 }); 1 -> BoosterScreen(); else -> SettingsScreen() }
+                    else -> when (sub) {
+                        0 -> AReglerScreen(vm, ui, goto)
+                        1 -> AppareilScreen(vm, ui)
+                        2 -> HomeScreen(onOpenTools = { tab = 0 })
+                        3 -> BoosterScreen()
+                        else -> SettingsScreen()
+                    }
                 }
             }
         }
@@ -148,6 +161,8 @@ private fun Root() {
         val g = ui.library.firstOrNull { it.path == path }
         if (g != null) androidx.compose.runtime.key(path) { PlayWithInsert(g, ui, vm) { vm.endInsert() } }
         else androidx.compose.runtime.LaunchedEffect(path) { vm.endInsert() }
+    }
+    ui.launchDiag?.let { d -> LaunchDiagOverlay(vm, d, goto) }
     }
 }
 

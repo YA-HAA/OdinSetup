@@ -28,6 +28,11 @@ class EnginesTests {
         assertEquals("2", e.first { it.key == "upscale_multiplier" }.value)
         val hi = edits(SetupChoices(upscale = UpscaleLevel.HIGH), "NetherSX2")
         assertEquals("3", hi.first { it.key == "upscale_multiplier" }.value)
+        // Profil « Max » : un cran au-dessus, et seulement sur les réglages de résolution.
+        val max = edits(SetupChoices(upscale = UpscaleLevel.MAX), "NetherSX2")
+        assertEquals("4", max.first { it.key == "upscale_multiplier" }.value)
+        assertEquals(hi.filter { it.key != "upscale_multiplier" }, max.filter { it.key != "upscale_multiplier" })
+        assertEquals("4", edits(SetupChoices(upscale = UpscaleLevel.MAX), "Dolphin").first { it.key == "InternalResolution" }.value)
     }
 
     @Test fun retroArchChoicesAreApplied() {

@@ -44,8 +44,14 @@ L'appli ne télécharge jamais de jeux du commerce, de BIOS ni de clés.
    réinstallé par-dessus (`pm install -r -d`) ; la mise à jour quittée est mise de côté.
    Reporté : installation automatique des mods propres à chaque émulateur (écran large PS2, 60 i/s Switch, textures HD, codes) — à faire
    avec des essais sur l'appareil ; sous-menu Outils (déjà dans le catalogue des émulateurs) ; pause de la file de téléchargements.
-5. Atelier : à régler (chaque souci avec son bouton), diagnostic de lancement, appareil et profils (Éco, Équilibré, Max), mode Salon,
-   copie de l'installation vers un autre appareil.
+5. **Fait** — Atelier : sous-menus À régler / Appareil et profils / Installation / Optimisation / Réglages. « À régler » liste chaque
+   souci connu avec son bouton (Shizuku, consoles sans émulateur, étapes à la main, BIOS, fréquence de l'écran, mises à jour, fichiers
+   abîmés) et l'état de l'installation. Diagnostic de lancement par-dessus l'écran (`LaunchDiag`) : fichier, BIOS, cœur, commande, et le
+   bouton qui répare. Profils Éco / Équilibré / Max : résolution des consoles 3D (`UpscaleLevel.MAX` ajouté), réécrite par le circuit
+   habituel. Mode Salon : affichage agrandi, automatique avec un écran ou une manette externe. Copie vers un autre appareil : `LanServer`
+   sert le dossier Gaming et les réglages d'Odin Setup (`TransferBundle`) sur le réseau local, avec le protocole de Servir_Gaming.pyw.
+   Non fait : réglages rapides par-dessus un jeu, profil par jeu, fréquence d'écran et ventilation dans les profils, copie des
+   sauvegardes internes des émulateurs.
 
 ## À vérifier avant de coder le lot concerné
 

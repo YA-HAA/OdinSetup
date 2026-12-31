@@ -182,8 +182,9 @@ private fun NameDialog(title: String, onDismiss: () -> Unit, onOk: (String) -> U
 
 /** Endroits de l'appli que la recherche sait ouvrir : libellé, onglet, sous-menu. */
 private val places = listOf(
-    Triple("Installation des émulateurs", 4, 0), Triple("Optimisation de l'appareil", 4, 1), Triple("Réglages", 4, 2), Triple("Auto-test", 4, 2),
-    Triple("Diagnostic", 4, 2), Triple("Jaquettes et compte ScreenScraper", 4, 2), Triple("Catalogue des émulateurs", 3, 1), Triple("Mes applis installées et retour en arrière", 3, 2), Triple("Homebrew : jeux gratuits", 3, 3),
+    Triple("À régler", 4, 0), Triple("Appareil, profils de puissance et mode Salon", 4, 1), Triple("Copier vers un autre appareil", 4, 1),
+    Triple("Installation des émulateurs", 4, 2), Triple("Optimisation de l'appareil", 4, 3), Triple("Réglages", 4, 4), Triple("Auto-test", 4, 4),
+    Triple("Diagnostic", 4, 4), Triple("Jaquettes et compte ScreenScraper", 4, 4), Triple("Catalogue des émulateurs", 3, 1), Triple("Mes applis installées et retour en arrière", 3, 2), Triple("Homebrew : jeux gratuits", 3, 3),
     Triple("Mods, patchs et traductions", 3, 4), Triple("Thèmes et couleurs", 3, 5), Triple("Listes GitHub et dépôts suivis", 3, 6),
     Triple("Collections", 1, 1), Triple("Ports : recomp et décomp", 2, 0), Triple("Switch natif (Peanuts Native)", 2, 1), Triple("Jeux PC avec DroidDeck", 2, 2),
 )

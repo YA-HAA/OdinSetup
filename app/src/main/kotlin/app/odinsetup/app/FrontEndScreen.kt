@@ -390,8 +390,8 @@ private fun CarouselShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onRena
         vm.loadSupports(games.subList(from, (centered + 4).coerceIn(from, games.size)))
     }
     val focus = remember { FocusRequester() }
-    // Au premier affichage, puis chaque fois que la fiche d'un jeu se referme : la manette revient ici.
-    LaunchedEffect(ui.fiche == null) { if (ui.fiche == null) runCatching { focus.requestFocus() } }
+    // Au premier affichage, puis chaque fois que la fiche d'un jeu ou le diagnostic de lancement se referme : la manette revient ici.
+    LaunchedEffect(ui.fiche == null && ui.launchDiag == null) { if (ui.fiche == null && ui.launchDiag == null) runCatching { focus.requestFocus() } }
     BoxWithConstraints(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (e.key) {
@@ -550,8 +550,8 @@ private fun GridShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: 
     // Le cadre de sélection n'apparaît qu'à partir du premier appui sur la manette : au doigt, il ne sert à rien.
     var sel by remember(games) { mutableStateOf(-1) }
     val focus = remember { FocusRequester() }
-    // Au premier affichage, puis chaque fois que la fiche d'un jeu se referme : la manette revient ici.
-    LaunchedEffect(ui.fiche == null) { if (ui.fiche == null) runCatching { focus.requestFocus() } }
+    // Au premier affichage, puis chaque fois que la fiche d'un jeu ou le diagnostic de lancement se referme : la manette revient ici.
+    LaunchedEffect(ui.fiche == null && ui.launchDiag == null) { if (ui.fiche == null && ui.launchDiag == null) runCatching { focus.requestFocus() } }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val cols = ((maxWidth - 16.dp) / 124.dp).toInt().coerceAtLeast(1)
         fun move(delta: Int) {
@@ -597,8 +597,8 @@ private fun ListShelf(games: List<Game>, ui: AppUi, vm: AppViewModel, onLaunch: 
     val g = games.getOrNull(sel)
     LaunchedEffect(sel, games) { onSelect(games.getOrNull(sel)); games.getOrNull(sel)?.let { vm.loadSupports(listOf(it)) } }
     val focus = remember { FocusRequester() }
-    // Au premier affichage, puis chaque fois que la fiche d'un jeu se referme : la manette revient ici.
-    LaunchedEffect(ui.fiche == null) { if (ui.fiche == null) runCatching { focus.requestFocus() } }
+    // Au premier affichage, puis chaque fois que la fiche d'un jeu ou le diagnostic de lancement se referme : la manette revient ici.
+    LaunchedEffect(ui.fiche == null && ui.launchDiag == null) { if (ui.fiche == null && ui.launchDiag == null) runCatching { focus.requestFocus() } }
     Row(Modifier.fillMaxSize().focusRequester(focus).focusable().onPreviewKeyEvent { e ->
         if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
         when (e.key) {

@@ -111,6 +111,14 @@ class Prefs(context: Context) {
     var dlConsoles: Boolean
         get() = p.getBoolean("dl_consoles", true)
         set(v) { p.edit().putBoolean("dl_consoles", v).apply() }
+    /** Profil de puissance choisi (« eco », « equilibre », « max ») ; vide : celui de l'appareil. */
+    var powerProfile: String
+        get() = p.getString("power_profile", "").orEmpty()
+        set(v) { p.edit().putString("power_profile", v).apply() }
+    /** Mode Salon : « auto » (écran ou manette branché), « on », « off ». */
+    var salonMode: String
+        get() = p.getString("salon_mode", "auto").orEmpty()
+        set(v) { p.edit().putString("salon_mode", v).apply() }
     /** Couleurs de l'interface (nom du thème). */
     var theme: String
         get() = p.getString("theme", "Ambre").orEmpty()
