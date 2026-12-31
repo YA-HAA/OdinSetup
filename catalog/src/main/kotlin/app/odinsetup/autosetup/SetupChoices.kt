@@ -8,7 +8,8 @@ enum class ShaderChoice(val label: String, val presetPath: String?) {
     CRT_GEOM("CRT-Geom", "crt/crt-geom.slangp"),
     XBRZ("xBRZ", "xbrz/xbrz-freescale.slangp"),
 }
-enum class UpscaleLevel { HIGH, LOW }
+/** Résolution interne des consoles 3D : HIGH est le réglage d'origine (PS2 et GameCube en 3×), LOW l'allège (2×), MAX le pousse (4×). */
+enum class UpscaleLevel { HIGH, LOW, MAX }
 
 /**
  * Résolution interne des consoles 3D émulées par RetroArch (N64). Les consoles 2D n'ont rien à upscaler :
@@ -53,6 +54,15 @@ object ProfileBuilder {
         "Flycast|rend.Resolution" to "720",
     )
 
+    /** Profil « Max » : un cran au-dessus du réglage d'origine, pour un appareil puissant branché sur secteur. */
+    private val maxOverrides = mapOf(
+        "NetherSX2|upscale_multiplier" to "4",
+        "Dolphin|InternalResolution" to "4",
+        "PPSSPP|InternalResolution" to "5",
+        "Azahar|resolution_factor" to "5",
+        "Flycast|rend.Resolution" to "1440",
+    )
+
     /**
      * Remplace les chemins par défaut par ceux choisis : [romsRoot] (ex. /storage/emulated/0/Roms ou la microSD),
      * [biosRoot], et le vrai nom des sous-dossiers existants ([folderNames] : « gb » → « Gb »).
@@ -79,7 +89,7 @@ object ProfileBuilder {
         base.map { t ->
             val id = t.name.substringBefore(' ')
             var edits = t.edits.map { e ->
-                val v = if (c.upscale == UpscaleLevel.LOW) lowOverrides["$id|${e.key}"] else null
+                val v = when (c.upscale) { UpscaleLevel.LOW -> lowOverrides["$id|${e.key}"]; UpscaleLevel.MAX -> maxOverrides["$id|${e.key}"]; UpscaleLevel.HIGH -> null }
                 if (v != null) e.copy(value = v) else e
             }
             when (id) {

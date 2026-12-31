@@ -206,4 +206,60 @@ class SupportDownloaderTests {
         assertTrue(ScreenScraper.isVideo(mp4)); assertFalse(ScreenScraper.isVideo(png))
         dir.deleteRecursively()
     }
+
+    @Test fun gameInfoIsKeptWithTheSupportThenNeverAskedAgain(): Unit = runTest {
+        val dir = tempDir("ssinfo")
+        val asked = mutableListOf<String>()
+        val body = """{"response":{"jeu":{"id":"7","joueurs":{"text":"1-4"},"note":{"text":"17"},"editeur":{"id":"1","text":"Studio Test"},
+            "synopsis":[{"langue":"en","text":"A race."},{"langue":"fr","text":"Une course.\nSur deux lignes."}],
+            "dates":[{"region":"us","text":"2004-03-01"},{"region":"jp","text":"2003-11-07"}],
+            "genres":[{"id":"1","principale":"0","noms":[{"langue":"fr","text":"Action"}]},{"id":"2","principale":"1","noms":[{"langue":"en","text":"Racing"},{"langue":"fr","text":"Course"}]}],
+            "medias":[${media("support-2D", "eu")}]}}}"""
+        val http = fakeHttp(asked) { url ->
+            when { "jeuInfos.php" in url -> 200 to body.toByteArray(); "media.php?m=eu" in url -> 200 to png; else -> 404 to "Erreur".toByteArray() }
+        }
+        val g = game("Course Test (Europe).iso", "gc")
+        val dl = SupportDownloader(http, dir)
+        val got = mutableListOf<app.odinsetup.library.GameInfo>()
+        val r = dl.run(login, listOf(g), have = { false }, onProgress = { _, _ -> }, onFile = { _, _ -> }, wantInfos = true, onInfo = { _, i -> got += i })
+        assertEquals(1, r.downloaded); assertEquals(1, r.infos); assertEquals(1, got.size)
+        val info = dl.infos(listOf(g))[g.path]
+        assertNotNull(info)
+        assertEquals("2003", info!!.year); assertEquals("Course", info.genre); assertEquals(4, info.maxPlayers); assertEquals(17.0, info.score!!, 0.001)
+        assertEquals("Studio Test", info.publisher); assertEquals("Une course.\nSur deux lignes.", info.synopsis)
+        // Deuxième passage : tout est là, plus aucune demande.
+        asked.clear()
+        val r2 = dl.run(login, listOf(g), have = { false }, onProgress = { _, _ -> }, onFile = { _, _ -> }, wantInfos = true)
+        assertEquals(0, r2.total); assertTrue(asked.isEmpty())
+        // Les images effacées, la fiche reste.
+        dl.clear(videos = true)
+        assertEquals("2003", dl.infos(listOf(g))[g.path]?.year)
+        // Un jeu renommé garde sa fiche.
+        val g2 = game("Course Test 2 (Europe).iso", "gc")
+        dl.follow(mapOf(g.path to g2.path))
+        assertEquals("Course", dl.infos(listOf(g2))[g2.path]?.genre); assertNull(dl.infos(listOf(g))[g.path])
+    }
+
+    @Test fun gameWithEverythingButItsInfoCostsOneRequest(): Unit = runTest {
+        val dir = tempDir("ssinfo2")
+        val asked = mutableListOf<String>()
+        val http = fakeHttp(asked) { url ->
+            when {
+                "jeuInfos.php" in url -> 200 to """{"response":{"jeu":{"id":"9","note":{"text":"12"},"medias":[${media("support-2D", "eu")}]}}}""".toByteArray()
+                "media.php?m=eu" in url -> 200 to png
+                else -> 404 to "Erreur".toByteArray()
+            }
+        }
+        val g = game("Jeu Seul (Europe).sfc", "snes")
+        val dl = SupportDownloader(http, dir)
+        // Premier passage sans les fiches (comme avant cette version) : le support arrive, le numéro du jeu est gardé.
+        dl.run(login, listOf(g), have = { false }, onProgress = { _, _ -> }, onFile = { _, _ -> })
+        assertTrue(dl.infos(listOf(g)).isEmpty())
+        asked.clear()
+        // Avec les fiches : une seule demande, par le numéro connu, et aucune image retéléchargée.
+        val r = dl.run(login, listOf(g), have = { false }, onProgress = { _, _ -> }, onFile = { _, _ -> }, wantInfos = true)
+        assertEquals(1, r.infos); assertEquals(0, r.downloaded)
+        assertEquals(1, asked.size); assertTrue("gameid=9" in asked[0] || "jeuid=9" in asked[0] || "id=9" in asked[0])
+        assertEquals("12", dl.infos(listOf(g))[g.path]?.note)
+    }
 }

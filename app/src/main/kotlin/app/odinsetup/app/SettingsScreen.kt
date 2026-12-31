@@ -139,6 +139,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 LaunchedEffect(Unit) { vm.refreshImagesCache() }
                 SwitchRow("Vrais disques et cartouches", "Arcade : le bandeau lumineux de la borne.", ui.dlSupports, vm::setDlSupports)
                 SwitchRow("Photos des consoles", null, ui.dlConsoles, vm::setDlConsoles)
+                SwitchRow("Fiches des jeux", "Résumé, année, genre, joueurs et note : du texte seulement, affiché sur la fiche de chaque jeu.", ui.dlInfos, vm::setDlInfos)
                 SwitchRow("Vidéos d'aperçu des jeux", "Environ 2 à 5 Mo par jeu. Elles passent en fond quand un jeu reste choisi.", ui.dlVideos, vm::setDlVideos)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Button({ vm.downloadSupports() }, enabled = !ui.ssBusy) { Text(if (ui.ssBusy) "Téléchargement en cours…" else "Récupérer ce qui manque") }
@@ -192,6 +193,7 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 Text("Odin Setup est publié sous licence GNU GPL v3.0.", style = MaterialTheme.typography.bodySmall)
                 Text("Jaquettes : Libretro thumbnails, SteamGridDB. Supports scannés, photos de consoles et vidéos d'aperçu : ScreenScraper (screenscraper.fr). Listes de jeux : libretro-database (No-Intro, Redump). Chacun garde ses droits. Les dessins de consoles, cartouches et disques sont réalisés dans l'appli. Logos, textures et musiques perso : dossiers OdinSetup/Assets et OdinSetup/Musique de ton appareil, sous ta responsabilité.", style = MaterialTheme.typography.bodySmall)
                 Text("Inspirations de style : Cartouche (Hakimba), slot. (Baggio94), RetroHrai!.", style = MaterialTheme.typography.bodySmall)
+                Text("Catalogue des émulateurs : pack Obtainium-Emulation-Pack (RJNY). Sélection des ports : pack Obtainium Recomp-Decomp (BBoi34). Chaque port et chaque émulateur appartient à son auteur et s'installe depuis son dépôt.", style = MaterialTheme.typography.bodySmall)
             }
         }
         item { Text("Pavé pour noter le code d'association (optionnel)", style = MaterialTheme.typography.titleSmall) }

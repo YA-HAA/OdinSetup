@@ -62,6 +62,7 @@ import app.odinsetup.booster.ShizukuShell
 import app.odinsetup.catalog.ApkDownloader
 import app.odinsetup.catalog.CatalogRepository
 import app.odinsetup.catalog.CatalogExtras
+import app.odinsetup.catalog.acceptsPackage
 import app.odinsetup.autosetup.BiosCheck
 import app.odinsetup.autosetup.BiosStatus
 import app.odinsetup.catalog.Http
@@ -100,12 +101,68 @@ data class AppUi(
     /** Vidéos d'aperçu téléchargées : chemin du jeu → fichier. */
     val videos: Map<String, String> = emptyMap(),
     val dlVideos: Boolean = false,
+    val dlInfos: Boolean = true,
+    /** Fiches des jeux gardées sur l'appareil : chemin du jeu → année, genre, joueurs, note, résumé. */
+    val gameInfos: Map<String, app.odinsetup.library.GameInfo> = emptyMap(),
     val previewMode: String = "mute",
     val musicOn: Boolean = true,
     /** Musiques d'ambiance trouvées : console (ou « menu ») → fichier. */
     val musicFiles: Map<String, String> = emptyMap(),
     val favorites: Set<String> = emptySet(),
     val recents: List<String> = emptyList(),
+    /** Temps de jeu : par jeu (chemin → secondes) et par jour (date → secondes). */
+    val playTotals: Map<String, Long> = emptyMap(),
+    val playDays: Map<String, Long> = emptyMap(),
+    /** Nombre de parties et date de la dernière, par jeu. */
+    val playCounts: Map<String, Long> = emptyMap(),
+    val playLast: Map<String, Long> = emptyMap(),
+    /** Jeux marqués « terminé », et collections de l'utilisateur (nom → chemins). */
+    val finished: Set<String> = emptySet(),
+    val collections: Map<String, List<String>> = emptyMap(),
+    /** Profil de puissance choisi (« eco », « equilibre », « max ») ; vide : réglage de l'appareil. */
+    val powerProfile: String = "",
+    /** Mode Salon : le réglage (« auto », « on », « off ») et s'il est actif en ce moment. */
+    val salonMode: String = "auto",
+    val salonActive: Boolean = false,
+    /** Explication affichée quand un jeu ne se lance pas, ou null. */
+    val launchDiag: LaunchDiag? = null,
+    /** Atelier › À régler : consoles sans émulateur, et fréquence de l'écran (actuelle, maximale). */
+    val noEmulator: List<String> = emptyList(),
+    val screenHz: Pair<Int, Int>? = null,
+    /** Partage du dossier Gaming vers un autre appareil, en cours ou non. */
+    val share: ShareUi? = null,
+    val shareMsg: String? = null,
+    /** Nom du thème de couleurs. */
+    val theme: String = "Ambre",
+    /** Catalogue homebrew : la page affichée, et les jeux déjà installés (identifiant du site → chemin du fichier). */
+    val hb: HbUi = HbUi(),
+    val hbInstalled: Map<String, String> = emptyMap(),
+    /** Dépôts suivis, et leur dernière vérification. */
+    val followed: List<Followed> = emptyList(),
+    val reposBusy: Boolean = false,
+    val reposMsg: String? = null,
+    /** Ce que l'appli a installé, mis à jour ou appliqué, du plus récent au plus ancien. */
+    val history: List<HistoryLine> = emptyList(),
+    /** Patchs posés dans le dossier OdinSetup/Patchs, et copies de jeux déjà patchées (chemin de la copie → nom du patch). */
+    val patches: List<PatchFile> = emptyList(),
+    val patchBusy: Boolean = false,
+    val patchMsg: String? = null,
+    val patched: Map<String, String> = emptyMap(),
+    /** Version d'avant gardée pour chaque appli mise à jour (paquet → version), et mises à jour ignorées après un retour en arrière (appli → version). */
+    val rollbacks: Map<String, String> = emptyMap(),
+    val held: Map<String, String> = emptyMap(),
+    val keepPrevious: Boolean = true,
+    /** Appareil prêt pour les jeux PC (DroidDeck) ? null tant que rien n'a été vérifié. */
+    val pcCheck: PcCheck? = null,
+    val pcChecking: Boolean = false,
+    /** Fiche de jeu ouverte (chemin du jeu), ou null. */
+    val fiche: String? = null,
+    /** Jeu dont l'insertion se joue par-dessus l'écran avant son lancement (chemin), ou null. */
+    val insertPath: String? = null,
+    /** Console à ouvrir dans l'onglet Jeux (demandée depuis l'accueil), ou null. */
+    val openSystem: String? = null,
+    /** Jeux restés ouverts en arrière-plan : paquet de l'émulateur → chemin du jeu. */
+    val openGames: Map<String, String> = emptyMap(),
     /** Icônes des applis de « Ports & Natif » : chemin du jeu → fichier. */
     val portIcons: Map<String, String> = emptyMap(),
     /** Vrai quand l'appli lit elle-même les fichiers du stockage (sinon tout passe par Shizuku, plus lentement). */
@@ -247,7 +304,12 @@ data class AppUi(
     val active: DeviceProfile? get() = profiles.firstOrNull { it.id == manualProfileId } ?: detected
     val gamepadConnected: Boolean get() = controllers.isNotEmpty()
     val touchOverlays: Boolean get() = ControlsResolver.touchOverlays(controlMode, active, gamepadConnected)
-    val upscale: UpscaleLevel get() = if (active?.upscale == "low") UpscaleLevel.LOW else UpscaleLevel.HIGH
+    /** Résolution des consoles 3D : celle du profil de puissance choisi, sinon celle conseillée pour l'appareil. */
+    val upscale: UpscaleLevel get() = when (powerProfile) {
+        "eco" -> UpscaleLevel.LOW
+        "max" -> UpscaleLevel.MAX
+        else -> if (active?.upscale == "low") UpscaleLevel.LOW else UpscaleLevel.HIGH
+    }
     val choices: SetupChoices
         get() = SetupChoices(aspect, confirm, shader, upscale, touchOverlays, menuTheme, retroUpscale, integerScale, widescreen3d, smoothStretch)
     /** Dossier unique à copier sur l'appareil : BIOS, clés, firmwares et jeux. */
@@ -260,9 +322,52 @@ data class JournalSummary(val packages: List<String>, val files: Int, val dirs: 
     val isEmpty get() = packages.isEmpty() && files == 0 && dirs == 0 && !romMoves && !systemBackup
 }
 
+/** Une vérification du diagnostic de lancement : [ok] null quand elle est sans objet. */
+data class DiagCheck(val label: String, val value: String, val ok: Boolean?)
+
+/**
+ * Pourquoi un jeu ne s'est pas lancé. [kind] : « shizuku », « emulateur », « coeur », « fichier », « bios », « refus », « ferme ».
+ * [repair] : libellé du bouton de réparation, ou null quand il n'y a que le diagnostic à envoyer.
+ */
+data class LaunchDiag(val gameTitle: String, val systemLabel: String, val kind: String, val headline: String, val text: String, val checks: List<DiagCheck>, val repair: String?)
+
+/** Partage en cours : adresse et code à saisir sur l'autre appareil, ce qui est proposé et ce qui est déjà parti. */
+data class ShareUi(val address: String, val code: String, val files: Int, val bytes: Long, val withGames: Boolean, val sentFiles: Long = 0, val sentBytes: Long = 0)
+
+/** Page du catalogue homebrew affichée. [installing] : identifiant du jeu en cours de téléchargement. */
+data class HbUi(
+    val platform: String = "GB", val type: String = "game", val query: String = "", val entries: List<app.odinsetup.catalog.Homebrew> = emptyList(),
+    val page: Int = 0, val pages: Int = 0, val total: Int = 0, val loading: Boolean = false, val error: String? = null, val installing: String? = null,
+)
+
+/** Dépôt suivi : [seen] est la version déjà vue par l'utilisateur, [latest] la dernière publiée (vide si pas encore vérifiée). */
+data class Followed(val key: String, val seen: String, val latest: String, val checkedAt: Long) {
+    val isNew: Boolean get() = latest.isNotEmpty() && latest != seen
+    val label: String get() = key.substringAfter('/')
+}
+
+data class HistoryLine(val at: Long, val text: String, val error: Boolean)
+
+/** Patch trouvé dans le dossier de l'utilisateur. [target] : chemin du jeu reconnu pour ce patch, ou null. */
+data class PatchFile(val path: String, val name: String, val format: String, val sourceSize: Long?, val sourceCrc: Long?, val target: String?)
+
+/**
+ * Ce que l'appli a relevé sur l'appareil pour les jeux PC. [childLimitOff] : la limite Android des « processus enfants » est levée
+ * (null : pas lisible ou sans objet). [sdk] : niveau d'API Android.
+ */
+data class PcCheck(val gpu: String, val adreno: Int?, val ramGb: Int, val freeGb: Long, val childLimitOff: Boolean?, val sdk: Int, val note: String? = null) {
+    /** DroidDeck annonce une puce Adreno 730 ou plus récente. */
+    val gpuOk: Boolean get() = adreno != null && adreno >= 730
+    val ramOk: Boolean get() = ramGb >= 12
+    /** La limite n'existe qu'à partir d'Android 12. */
+    val childLimitMatters: Boolean get() = sdk >= 31
+}
+
 data class EmuChoice(
     val id: String, val name: String, val group: ConsoleGroup, val installedVersion: String?, val recommended: Boolean,
     val why: String? = null, val packages: List<String> = emptyList(),
+    /** Adresse du dépôt de l'appli, en minuscules et sans barre finale. */
+    val url: String = "",
 )
 
 class AppViewModel(app: Application) : AndroidViewModel(app) {
@@ -283,8 +388,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             shader = prefs.shader, menuTheme = prefs.menuTheme, glassStyle = prefs.glassStyle, frontView = prefs.frontView, supportsDir = prefs.supportsDir, frontBg = prefs.frontBg, manualProfileId = prefs.manualProfileId,
             applyUnverified = prefs.applyUnverified, sharedCoresDir = prefs.sharedCoresDir,
             romsRootOverride = prefs.romsRootOverride, storageBase = prefs.storageBase ?: "/storage/emulated/0",
-            libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos,
-            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents,
+            libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos,
+            previewMode = prefs.previewMode, musicOn = prefs.musicOn, favorites = prefs.favorites, recents = prefs.recents, theme = prefs.theme, powerProfile = prefs.powerProfile, salonMode = prefs.salonMode, keepPrevious = prefs.keepPrevious, history = readHistory(prefs), followed = readFollowed(prefs),
+            hbInstalled = readMap(prefs, "homebrew"), patched = readMap(prefs, "patched"), held = readMap(prefs, "held"),
+            playTotals = prefs.playTotals, playDays = prefs.playDays, playCounts = prefs.playCounts, playLast = prefs.playLast, finished = prefs.finished, collections = prefs.collections,
             directFilesWanted = prefs.directFiles,
             closeOnReturn = prefs.closeOnReturn,
         ),
@@ -328,7 +435,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val entries = catalogRepo.load().entries.filter { it.installable }
         val preset = ConsoleMap.odinPortalPreset.toSet()
         val list = entries
-            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset, Reco.emulators[it.id] ?: Reco.optional[it.id], it.packageCandidates) }
+            .map { EmuChoice(it.id, it.name, it.group, versionOf(it.packageCandidates), it.id in preset, Reco.emulators[it.id] ?: Reco.optional[it.id], it.packageCandidates, it.app.url.trimEnd('/').lowercase()) }
             .sortedWith(compareBy({ it.group.ordinal }, { !it.recommended }, { it.name.lowercase() }))
         _ui.update { s -> s.copy(emulators = list, selectedEmus = if (s.selectedEmus.isEmpty()) list.filter { Reco.isRecommendedEmu(it.id, s.active) }.map { it.id }.toSet() else s.selectedEmus) }
     }
@@ -443,6 +550,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setUseTurnip(v: Boolean) = _ui.update { it.copy(useTurnip = v) }
 
     override fun onCleared() {
+        runCatching { lanServer?.stop() }
         Shizuku.removeRequestPermissionResultListener(permListener)
         Shizuku.removeBinderReceivedListener(binderListener)
         Shizuku.removeBinderDeadListener(deadListener)
@@ -681,6 +789,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun appHasUpdate(e: EmuChoice): Boolean {
         val remote = _ui.value.appsRemote[e.id] ?: return false
         val local = e.installedVersion ?: return false
+        // Après un retour en arrière, cette mise à jour-là est mise de côté jusqu'à ce que l'utilisateur la redemande ou qu'une plus récente sorte.
+        if (_ui.value.held[e.id] == remote) return false
         return InstalledTags.state(e.id, local, remote) == UpdateState.UPDATE_AVAILABLE
     }
 
@@ -724,6 +834,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     fun note(t: String, err: Boolean = false) {
                         if (err) app.odinsetup.catalog.RecentErrors.add("Mise à jour · $t")
                         _ui.update { it.copy(appsLog = it.appsLog + LogLine(t, err)) }
+                        remember(t, err)
                     }
                     try {
                         _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : recherche", appsItemProgress = null, appsProgress = base) }
@@ -736,6 +847,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         if (apk == null || pkg == null) { note("${e.name} : APK refusé (paquet inattendu : $pkg)", true); return@forEachIndexed }
                         _ui.update { it.copy(appsItem = "${e.name} (${i + 1}/${targets.size}) : installation, ne touche à rien", appsItemProgress = null, appsProgress = base + 0.7f / targets.size) }
+                        keepPrevious(pkg, e.installedVersion)
                         when (val r = installer.install(apk)) {
                             InstallResult.Success -> {
                                 InstalledTags.mark(e.id, versionOf(e.packages), rel.version)
@@ -751,8 +863,640 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsItemProgress = null, appsSel = emptySet()) }
                 loadEmulators()
+                loadRollbacks()
                 checkAppUpdates()
             }
+        }
+    }
+
+    /**
+     * Installe (ou met à jour) des applis du catalogue, une par une, avec la même progression que les mises à jour : version cherchée chez
+     * l'auteur, APK téléchargé, paquet vérifié, installation. Sert à l'onglet Ports ; à la fin la bibliothèque est relue pour y ranger le port.
+     */
+    fun installApps(ids: Collection<String>) {
+        if (job?.isActive == true || _ui.value.appsBusy != null || !requireReady()) return
+        val targets = _ui.value.emulators.filter { it.id in ids }
+        if (targets.isEmpty()) return
+        manualCount = 0
+        _ui.update { it.copy(appsBusy = "Installation", appsProgress = 0f, appsLog = emptyList(), appsItem = null, appsItemProgress = null) }
+        job = viewModelScope.launch {
+            var installed = 0
+            try {
+                val ctx = getApplication<Application>()
+                val entries = catalogRepo.load().entries
+                val resolver = ReleaseResolver(http, android.os.Build.SUPPORTED_ABIS.toList())
+                val installer = buildInstaller(ctx)
+                targets.forEachIndexed { i, e ->
+                    val base = i / targets.size.toFloat()
+                    val entry = entries.firstOrNull { it.id == e.id } ?: return@forEachIndexed
+                    val label = e.name.substringBefore(" (")
+                    fun note(t: String, err: Boolean = false) {
+                        if (err) app.odinsetup.catalog.RecentErrors.add("Installation · $t")
+                        _ui.update { it.copy(appsLog = it.appsLog + LogLine(t, err)) }
+                        remember(t, err)
+                    }
+                    try {
+                        _ui.update { it.copy(appsItem = "$label : recherche de la dernière version chez son auteur", appsItemProgress = null, appsProgress = base) }
+                        val rel = resolver.resolve(entry)
+                        val (apk, pkg) = downloader.downloadMatching(
+                            rel, "${entry.id}-${rel.version}.apk",
+                            { f -> ApkDownloader.packageNameOf(ctx.packageManager, f) }, { p -> p != null && entry.acceptsPackage(p, entries) },
+                        ) { f -> _ui.update { it.copy(appsItem = "$label : téléchargement", appsItemProgress = f, appsProgress = base + 0.6f * f / targets.size) } }
+                        if (apk == null || pkg == null) { note("$label : APK refusé (paquet inattendu : $pkg)", true); return@forEachIndexed }
+                        _ui.update { it.copy(appsItem = "$label : installation, ne touche à rien", appsItemProgress = null, appsProgress = base + 0.7f / targets.size) }
+                        keepPrevious(pkg, e.installedVersion)
+                        when (val r = installer.install(apk)) {
+                            InstallResult.Success -> {
+                                installed++
+                                InstalledTags.mark(e.id, versionOf(entry.packageCandidates), rel.version)
+                                note("$label ${rel.version} : installé"); shizuku.exec("am force-stop $pkg")
+                            }
+                            InstallResult.Cancelled -> note("$label : installation annulée", true)
+                            is InstallResult.Failure -> note("$label : ${r.message}", true)
+                        }
+                        apk.delete()
+                    } catch (c: CancellationException) { throw c } catch (x: Exception) { note("$label : ${x.message}", true) }
+                }
+                shizuku.exec("monkey -p app.odinsetup -c android.intent.category.LAUNCHER 1")
+            } finally {
+                _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsItemProgress = null) }
+                loadEmulators()
+                // Un port de plus : il prend sa place dans Jeux et sur l'accueil.
+                if (installed > 0) rescanSoon()
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Atelier : diagnostic de lancement, à régler, profils de puissance, mode Salon, copie vers un autre appareil
+    // ---------------------------------------------------------------------------------------------
+
+    private val biosOf = mapOf("psx" to "PlayStation 1", "ps2" to "PlayStation 2", "dreamcast" to "Dreamcast", "saturn" to "Saturn", "gba" to "Game Boy Advance", "nds" to "Nintendo DS")
+
+    /**
+     * Construit l'explication d'un lancement raté : ce qui a été vérifié (fichier, BIOS, cœur, commande) et le bouton qui répare.
+     * Rien pendant l'auto-test ou les captures, qui ont leur propre compte rendu.
+     */
+    private suspend fun diagnose(game: Game, kind: String, detail: String = "", core: String? = null, accepted: Boolean? = null) {
+        val s = _ui.value
+        if (s.selfTest.stage != 0 || s.demo != null) return
+        val ready = s.shizuku == ShizukuShell.State.READY
+        val exists: Boolean? = when {
+            s.directFiles -> File(game.path).exists()
+            ready && app.odinsetup.booster.Cmd.validPath(game.path) -> runCatching { shizuku.exec("[ -e ${app.odinsetup.booster.Cmd.quote(game.path)} ] && echo oui").output.contains("oui") }.getOrNull()
+            else -> null
+        }
+        val rom = s.romChecks[game.path]
+        val bios = biosOf[game.system]?.let { label -> s.biosStatus.firstOrNull { it.system == label } }
+        val missingBios = bios != null && !bios.present && !bios.optional
+        // Le fichier a disparu, ou le BIOS obligatoire manque : c'est la vraie cause, quelle que soit la façon dont le lancement a fini.
+        val k = when { exists == false && kind != "shizuku" -> "fichier"; missingBios && (kind == "refus" || kind == "ferme") -> "bios"; else -> kind }
+        val checks = listOf(
+            DiagCheck("Fichier du jeu", when { exists == false -> "introuvable"; rom is app.odinsetup.library.RomCheck.Broken -> "trouvé, mais abîmé"; rom is app.odinsetup.library.RomCheck.Ok -> "trouvé et conforme"; exists == true -> "trouvé"; else -> "non vérifié" },
+                when { exists == false || rom is app.odinsetup.library.RomCheck.Broken -> false; exists == true -> true; else -> null }),
+            DiagCheck("BIOS", when { biosOf[game.system] == null -> "pas nécessaire ici"; bios == null -> "non vérifié"; bios.present -> "présent"; bios.optional -> "absent (facultatif)"; else -> "absent" },
+                when { biosOf[game.system] == null -> null; bios == null -> null; bios.present -> true; bios.optional -> null; else -> false }),
+            DiagCheck("Cœur", when { k == "coeur" -> "manquant dans RetroArch"; core != null -> "chargé"; else -> "sans objet ici" }, when { k == "coeur" -> false; core != null && accepted == true -> true; else -> null }),
+            DiagCheck("Commande", when (accepted) { true -> "acceptée par Android"; false -> "refusée"; null -> "pas envoyée" }, accepted),
+        )
+        val sys = game.systemLabel
+        val (headline, text, repair) = when (k) {
+            "shizuku" -> Triple("Shizuku n'est pas prêt", "L'appli passe par Shizuku pour ouvrir un jeu dans son émulateur. Il s'arrête à chaque redémarrage de l'appareil : il suffit de le relancer.", "Voir ce qu'il faut régler")
+            "emulateur" -> Triple("Aucun émulateur installé pour $sys", "Le fichier du jeu n'est pas en cause : il n'y a simplement rien pour le lire. L'appli t'emmène à l'installation, l'émulateur conseillé est déjà coché.", "Installer un émulateur")
+            "coeur" -> Triple("RetroArch n'a pas le cœur $sys", "Le fichier est bon, c'est RetroArch qui n'a pas de quoi le lire${core?.let { " ($it)" }.orEmpty()}. Android réserve cette étape à RetroArch : l'appli te montre le menu et compte avec toi.", "Me guider")
+            "fichier" -> Triple("Le fichier du jeu est introuvable", "Il a été déplacé, renommé ou sa carte mémoire n'est pas montée. Une relecture de la bibliothèque remet la liste à jour.", "Relire la bibliothèque")
+            "bios" -> Triple("Le BIOS de $sys manque", "L'émulateur a été lancé mais cette console ne démarre pas sans son BIOS (${bios?.expected.orEmpty()}). L'appli ne fournit pas ce fichier : pose le tien dans le dossier Gaming, puis importe.", "Voir les BIOS")
+            "ferme" -> Triple("L'émulateur s'est fermé tout seul", "Android a accepté la commande, puis l'émulateur s'est arrêté dans les six secondes. Le journal de ce lancement est gardé : envoie le diagnostic pour qu'il soit regardé.", null)
+            else -> Triple("L'émulateur a refusé le lancement", detail.ifBlank { "Android n'a pas accepté la commande de lancement." } + " Le journal de ce lancement est gardé : envoie le diagnostic pour qu'il soit regardé.", null)
+        }
+        _ui.update { it.copy(launchDiag = LaunchDiag(game.title, sys, k, headline, text, checks, repair)) }
+    }
+
+    fun closeLaunchDiag() = _ui.update { it.copy(launchDiag = null) }
+
+    /** Relève ce que la page « À régler » affiche : étapes à la main, BIOS, consoles sans émulateur, fréquence de l'écran. */
+    fun refreshAtelier() {
+        refreshShizuku()
+        refreshManualSteps()
+        if (_ui.value.biosStatus.isEmpty() && _ui.value.shizuku == ShizukuShell.State.READY) checkBios()
+        viewModelScope.launch {
+            val ctx = getApplication<Application>()
+            val hz = runCatching {
+                val d = (ctx.getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplay(android.view.Display.DEFAULT_DISPLAY)
+                val now = d.mode
+                // Même définition que le mode actuel : on ne compare que la fréquence.
+                val max = d.supportedModes.filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }.maxOfOrNull { it.refreshRate } ?: d.refreshRate
+                Math.round(d.refreshRate) to Math.round(max)
+            }.getOrNull()
+            val installed: (String) -> Boolean = { versionOf(listOf(it)) != null }
+            val none = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                _ui.value.library.filter { it.system != RomSystems.PORTS }.groupBy { it.system }.filter { (sys, games) ->
+                    val open = app.odinsetup.library.GameLauncher.openOnly[sys]
+                    app.odinsetup.library.GameLauncher.commands(games.first(), installed).isEmpty() && !(open != null && installed(open))
+                }.keys.map { RomSystems.label(it) }.sorted()
+            }
+            _ui.update { it.copy(noEmulator = none, screenHz = hz) }
+            refreshSalon()
+        }
+    }
+
+    /**
+     * Profil de puissance : règle d'un coup la résolution des consoles 3D (PS2, GameCube, PSP, 3DS, Dreamcast, N64), puis réécrit les réglages
+     * des émulateurs par le circuit habituel (avec sa copie de secours). « equilibre » reprend ce qui est conseillé pour l'appareil.
+     */
+    fun setPowerProfile(profile: String) {
+        if (profile !in setOf("eco", "equilibre", "max")) return
+        prefs.powerProfile = profile
+        _ui.update { it.copy(powerProfile = profile) }
+        setRetroUpscale(when (profile) { "eco" -> RetroUpscale.X2; "max" -> RetroUpscale.X4; else -> Reco.retroUpscale(_ui.value.active).first })
+        remember("Profil ${when (profile) { "eco" -> "Éco"; "max" -> "Max"; else -> "Équilibré" }} choisi")
+        reapplyConfigs()
+    }
+
+    fun setSalonMode(mode: String) { prefs.salonMode = mode; _ui.update { it.copy(salonMode = mode) }; refreshSalon() }
+
+    /** Mode Salon actif ? En « auto » : un écran externe est branché (dock, HDMI) ou une manette externe est reliée. */
+    fun refreshSalon() {
+        val ctx = getApplication<Application>()
+        val active = when (_ui.value.salonMode) {
+            "on" -> true
+            "off" -> false
+            else -> runCatching {
+                val screens = (ctx.getSystemService(android.content.Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager).getDisplays(android.hardware.display.DisplayManager.DISPLAY_CATEGORY_PRESENTATION).isNotEmpty()
+                val pad = android.view.InputDevice.getDeviceIds().map { id -> android.view.InputDevice.getDevice(id) }.filterNotNull()
+                    .any { it.isExternal && !it.isVirtual && (it.sources and android.view.InputDevice.SOURCE_GAMEPAD) == android.view.InputDevice.SOURCE_GAMEPAD }
+                screens || pad
+            }.getOrDefault(false)
+        }
+        if (active != _ui.value.salonActive) _ui.update { it.copy(salonActive = active) }
+    }
+
+    // ---- Copie vers un autre appareil ----
+
+    private var lanServer: app.odinsetup.autosetup.LanServer? = null
+    private var shareJob: Job? = null
+
+    private fun wifiAddress(): java.net.InetAddress? = runCatching {
+        java.net.NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }.sortedBy { if (it.name.startsWith("wlan")) 0 else 1 }
+            .flatMap { it.inetAddresses.toList() }.filterIsInstance<java.net.Inet4Address>().firstOrNull { it.isSiteLocalAddress }
+    }.getOrNull()
+
+    /** Réglages d'Odin Setup écrits dans le dossier Gaming, pour partir avec lui. Aucun mot de passe, aucune clé. */
+    private fun transferBundle(): app.odinsetup.autosetup.TransferBundle {
+        val s = _ui.value
+        return app.odinsetup.autosetup.TransferBundle(
+            theme = s.theme, powerProfile = s.powerProfile, salonMode = s.salonMode,
+            emulators = s.emulators.filter { it.installedVersion != null }.map { it.id },
+            favorites = s.favorites.toList(), finished = s.finished.toList(), collections = s.collections,
+            playTotals = s.playTotals, playCounts = s.playCounts, playLast = s.playLast, playDays = s.playDays, followed = s.followed.map { it.key },
+        ).mapPaths { app.odinsetup.autosetup.TransferBundle.portable(it, s.storageBase) }
+    }
+
+    /**
+     * Partage le dossier Gaming sur le réseau local : l'autre appareil le récupère avec « Récupérer depuis le PC » en tapant l'adresse et le code
+     * affichés ici. [withGames] : avec ou sans le dossier des jeux. S'arrête tout seul au bout de trente minutes.
+     */
+    fun shareStart(withGames: Boolean) {
+        if (_ui.value.share != null) return
+        if (!_ui.value.directFiles) { _ui.update { it.copy(shareMsg = "Active « Lecture directe des fichiers » dans Atelier › Réglages : l'appli en a besoin pour lire le dossier Gaming.") }; return }
+        val ip = wifiAddress()
+        if (ip == null) { _ui.update { it.copy(shareMsg = "Pas de réseau local : connecte cet appareil au même Wi-Fi que l'autre, puis réessaie.") }; return }
+        _ui.update { it.copy(shareMsg = "Préparation…") }
+        shareJob?.cancel()
+        shareJob = viewModelScope.launch {
+            val s = _ui.value
+            val started = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val root = File(s.gamingRoot)
+                    File(root, app.odinsetup.autosetup.TransferBundle.FILE).apply { parentFile?.mkdirs() }.writeText(app.odinsetup.autosetup.TransferBundle.encode(transferBundle()))
+                    val roms = if (s.romsRoot.startsWith(s.gamingRoot + "/")) s.romsRoot.removePrefix(s.gamingRoot + "/") else null
+                    val code = String.format(java.util.Locale.ROOT, "%06d", java.security.SecureRandom().nextInt(1_000_000))
+                    val server = app.odinsetup.autosetup.LanServer(root, code, include = { withGames || roms == null || !(it == roms || it.startsWith("$roms/")) })
+                    val port = runCatching { server.start(8765, ip) }.getOrElse { server.start(0, ip) }
+                    val files = server.list()
+                    lanServer = server
+                    ShareUi("${ip.hostAddress}:$port", code, files.size, files.values.sum(), withGames)
+                }
+            }
+            started.fold(
+                { u -> _ui.update { it.copy(share = u, shareMsg = null) }; remember("Partage du dossier Gaming ouvert sur le réseau local") },
+                { e -> _ui.update { it.copy(shareMsg = "Partage impossible : ${e.message ?: e.javaClass.simpleName}") } },
+            )
+            // Suivi de ce qui part, puis arrêt automatique.
+            val until = System.currentTimeMillis() + 30 * 60_000L
+            while (lanServer?.running == true && System.currentTimeMillis() < until) {
+                delay(2000)
+                val srv = lanServer ?: break
+                _ui.update { u -> u.copy(share = u.share?.copy(sentFiles = srv.sentFiles.get(), sentBytes = srv.sentBytes.get())) }
+            }
+            shareStop(if (System.currentTimeMillis() >= until) "Partage arrêté au bout de trente minutes." else null)
+        }
+    }
+
+    fun shareStop(msg: String? = "Partage arrêté.") {
+        val sent = lanServer?.sentFiles?.get() ?: 0
+        runCatching { lanServer?.stop() }
+        lanServer = null
+        if (_ui.value.share != null) _ui.update { it.copy(share = null, shareMsg = msg?.let { m -> "$m $sent fichier(s) envoyé(s)." }) }
+    }
+
+    /** Sur l'appareil qui reçoit : reprend les réglages d'Odin Setup arrivés avec le dossier Gaming (favoris, collections, temps de jeu, thème, profil). */
+    fun importTransfer() {
+        viewModelScope.launch {
+            val s = _ui.value
+            val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val path = "${s.gamingRoot}/${app.odinsetup.autosetup.TransferBundle.FILE}"
+                if (s.directFiles) runCatching { File(path).readText() }.getOrNull()
+                else runCatching { shizuku.exec("cat ${app.odinsetup.booster.Cmd.quote(path)} 2>/dev/null").output }.getOrNull()
+            }
+            val b = text?.let { app.odinsetup.autosetup.TransferBundle.decode(it) }?.mapPaths { app.odinsetup.autosetup.TransferBundle.local(it, s.storageBase) }
+            if (b == null) { _ui.update { it.copy(shareMsg = "Aucun réglage à reprendre : le fichier ${app.odinsetup.autosetup.TransferBundle.FILE} n'est pas dans ton dossier Gaming.") }; return@launch }
+            // On ajoute à ce qui existe déjà ici, on n'efface rien.
+            val fav = prefs.favorites + b.favorites; val fin = prefs.finished + b.finished
+            val cols = prefs.collections + b.collections.mapValues { (name, paths) -> (prefs.collections[name].orEmpty() + paths).distinct() }
+            val totals = b.playTotals + prefs.playTotals.mapValues { (k, v) -> maxOf(v, b.playTotals[k] ?: 0L) }
+            val counts = b.playCounts + prefs.playCounts.mapValues { (k, v) -> maxOf(v, b.playCounts[k] ?: 0L) }
+            val last = b.playLast + prefs.playLast.mapValues { (k, v) -> maxOf(v, b.playLast[k] ?: 0L) }
+            prefs.favorites = fav; prefs.finished = fin; prefs.collections = cols; prefs.playTotals = totals; prefs.playCounts = counts; prefs.playLast = last
+            if (b.theme.isNotBlank()) prefs.theme = b.theme
+            if (b.powerProfile.isNotBlank()) prefs.powerProfile = b.powerProfile
+            if (b.salonMode.isNotBlank()) prefs.salonMode = b.salonMode
+            val follow = (_ui.value.followed + b.followed.filter { k -> _ui.value.followed.none { it.key == k } }.map { Followed(it, "", "", 0L) })
+            saveFollowed(follow)
+            val known = _ui.value.emulators.map { it.id }.toSet()
+            _ui.update {
+                it.copy(
+                    favorites = fav, finished = fin, collections = cols, playTotals = totals, playCounts = counts, playLast = last,
+                    theme = prefs.theme, powerProfile = prefs.powerProfile, salonMode = prefs.salonMode,
+                    selectedEmus = it.selectedEmus + b.emulators.filter { id -> id in known },
+                    shareMsg = "Réglages repris : ${b.favorites.size} favori(s), ${b.collections.size} collection(s), ${b.emulators.size} émulateur(s) cochés dans Installation.",
+                )
+            }
+            refreshSalon()
+            remember("Réglages repris d'un autre appareil")
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Découvrir : thèmes, historique, retour en arrière, homebrew, patchs, dépôts suivis
+    // ---------------------------------------------------------------------------------------------
+
+    fun setTheme(name: String) { prefs.theme = name; _ui.update { it.copy(theme = name) } }
+
+    private fun remember(text: String, error: Boolean = false) {
+        val now = (listOf(HistoryLine(System.currentTimeMillis(), text.replace('\t', ' ').replace('\n', ' '), error)) + _ui.value.history).take(40)
+        prefs.setLines("history", now.map { "${it.at}\t${if (it.error) 1 else 0}\t${it.text}" })
+        _ui.update { it.copy(history = now) }
+    }
+    fun clearHistory() { prefs.setLines("history", emptyList()); _ui.update { it.copy(history = emptyList()) } }
+
+    private fun saveMap(key: String, map: Map<String, String>) = prefs.setLines(key, map.map { it.key + "\t" + it.value })
+
+    /** Dossier où l'appli garde, avant chaque mise à jour, la version installée (une seule par appli). */
+    private val rollbackDir: String get() = "${_ui.value.storageBase}/OdinSetup/Retour"
+
+    /** Copie l'APK installé avant de le remplacer : c'est lui qui servira au retour en arrière. Seulement pour une appli faite d'un seul fichier. */
+    private suspend fun keepPrevious(pkg: String, version: String?) {
+        if (!prefs.keepPrevious || version.isNullOrBlank() || !app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        val v = version.replace(Regex("[^A-Za-z0-9._-]"), "_").take(40)
+        runCatching {
+            val dir = app.odinsetup.booster.Cmd.quote(rollbackDir)
+            shizuku.exec("p=\$(pm path $pkg | sed 's/^package://'); n=\$(echo \"\$p\" | grep -c .); if [ \"\$n\" = 1 ] && [ -f \"\$p\" ]; then mkdir -p $dir && rm -f $dir/${pkg}__*.apk && cp \"\$p\" $dir/${pkg}__$v.apk; fi")
+        }
+    }
+
+    /** Relit les versions d'avant gardées sur l'appareil. */
+    fun loadRollbacks() {
+        viewModelScope.launch {
+            val map = runCatching {
+                shizuku.exec("ls ${app.odinsetup.booster.Cmd.quote(rollbackDir)} 2>/dev/null").output.lineSequence()
+                    .mapNotNull { Regex("^(.+)__(.+)\\.apk$").find(it.trim())?.let { m -> m.groupValues[1] to m.groupValues[2] } }.toMap()
+            }.getOrDefault(emptyMap())
+            _ui.update { it.copy(rollbacks = map) }
+        }
+    }
+
+    fun setKeepPrevious(v: Boolean) { prefs.keepPrevious = v; _ui.update { it.copy(keepPrevious = v) } }
+
+    /** Efface les versions d'avant gardées (elles prennent de la place). */
+    fun clearRollbacks() {
+        if (!requireReady()) return
+        viewModelScope.launch {
+            runCatching { shizuku.exec("rm -f ${app.odinsetup.booster.Cmd.quote(rollbackDir)}/*__*.apk") }
+            loadRollbacks()
+        }
+    }
+
+    /** Version d'avant gardée pour cette appli, si elle diffère de celle installée. */
+    fun previousOf(e: EmuChoice): String? = e.packages.firstNotNullOfOrNull { _ui.value.rollbacks[it] }?.takeIf { it != e.installedVersion?.replace(Regex("[^A-Za-z0-9._-]"), "_")?.take(40) }
+
+    /**
+     * Retour en arrière : réinstalle par-dessus la version gardée avant la dernière mise à jour, sans désinstaller, donc sans toucher aux données
+     * de l'appli. Si Android refuse (certaines versions l'interdisent), rien n'est modifié et le message le dit.
+     */
+    fun rollback(e: EmuChoice) {
+        if (job?.isActive == true || _ui.value.appsBusy != null || !requireReady()) return
+        val pkg = e.packages.firstOrNull { it in _ui.value.rollbacks } ?: return
+        val v = _ui.value.rollbacks.getValue(pkg)
+        val label = e.name.substringBefore(" (")
+        if (!app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        _ui.update { it.copy(appsBusy = "Retour en arrière", appsProgress = 0.3f, appsLog = emptyList(), appsItem = "$label : retour à la version $v, ne touche à rien", appsItemProgress = null) }
+        job = viewModelScope.launch {
+            try {
+                val f = app.odinsetup.booster.Cmd.quote("$rollbackDir/${pkg}__$v.apk")
+                shizuku.exec("am force-stop $pkg")
+                val r = shizuku.exec("s=\$(stat -c %s $f) && cat $f | pm install -r -d -S \$s")
+                val ok = r.output.contains("Success")
+                val msg = when {
+                    ok -> "$label : revenu à la version $v"
+                    r.output.contains("DOWNGRADE") -> "$label : Android refuse de revenir en arrière sans désinstaller l'appli. Rien n'a été modifié."
+                    else -> "$label : retour impossible (${r.output.trim().takeLast(160).ifBlank { "aucune réponse" }})"
+                }
+                if (ok) {
+                    shizuku.exec("rm -f $f")
+                    // La mise à jour qu'on vient de quitter n'est plus proposée d'office.
+                    _ui.value.appsRemote[e.id]?.let { remote -> val held = _ui.value.held + (e.id to remote); saveMap("held", held); _ui.update { it.copy(held = held) } }
+                }
+                _ui.update { it.copy(appsLog = listOf(LogLine(msg, !ok))) }
+                remember(msg, !ok)
+            } finally {
+                _ui.update { it.copy(appsBusy = null, appsProgress = null, appsItem = null, appsItemProgress = null) }
+                loadEmulators()
+                loadRollbacks()
+            }
+        }
+    }
+
+    /** Propose de nouveau la mise à jour mise de côté après un retour en arrière. */
+    fun unhold(id: String) { val held = _ui.value.held - id; saveMap("held", held); _ui.update { it.copy(held = held) } }
+
+    // ---- Homebrew ----
+
+    /** Charge une page du catalogue homebrew. [more] : la page suivante, ajoutée à la liste. */
+    fun hbSearch(platform: String = _ui.value.hb.platform, type: String = _ui.value.hb.type, query: String = _ui.value.hb.query, more: Boolean = false) {
+        val cur = _ui.value.hb
+        if (cur.loading) return
+        val page = if (more) cur.page + 1 else 1
+        _ui.update { it.copy(hb = cur.copy(platform = platform, type = type, query = query, loading = true, error = null, entries = if (more) cur.entries else emptyList())) }
+        viewModelScope.launch {
+            val res = runCatching {
+                val r = http.get(app.odinsetup.catalog.HomebrewHub.searchUrl(platform, type, query, page), useToken = false)
+                if (r.code !in 200..299) throw IllegalStateException("le site a répondu ${r.code}")
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { app.odinsetup.catalog.HomebrewHub.parsePage(r.body) }
+            }
+            _ui.update { s ->
+                val h = s.hb
+                res.fold(
+                    { p -> s.copy(hb = h.copy(loading = false, entries = (if (more) h.entries else emptyList()) + p.entries.filter { n -> h.entries.none { it.slug == n.slug } || !more }, page = page, pages = p.pages, total = p.total)) },
+                    { e -> s.copy(hb = h.copy(loading = false, error = "Catalogue injoignable : ${e.message ?: "pas de réponse"}. Vérifie la connexion puis réessaie.")) },
+                )
+            }
+        }
+    }
+
+    /** Dossier de jeux d'une console : celui que la bibliothèque utilise déjà, sinon le dossier prévu par l'installation. */
+    private fun romDir(system: String): String =
+        _ui.value.library.firstOrNull { it.system == system }?.dir ?: "${_ui.value.romsRoot}/${_ui.value.destFolders[system] ?: system}"
+
+    /** Télécharge un homebrew chez Homebrew Hub et le range dans le dossier de jeux de sa console. */
+    fun hbInstall(h: app.odinsetup.catalog.Homebrew) {
+        val system = h.system ?: return
+        if (_ui.value.hb.installing != null || !requireReady()) return
+        _ui.update { it.copy(hb = it.hb.copy(installing = h.slug, error = null)) }
+        viewModelScope.launch {
+            val tmp = File(getApplication<Application>().cacheDir, "hb_${System.currentTimeMillis()}.rom")
+            try {
+                val dest = "${romDir(system)}/${app.odinsetup.catalog.HomebrewHub.fileName(h)}"
+                // Une cartouche de ces consoles ne dépasse pas 32 Mo.
+                val ok = http.getToFile(h.fileUrl, tmp, 33L * 1024 * 1024) && app.odinsetup.booster.Cmd.validPath(dest) &&
+                    shizuku.exec("mkdir -p ${app.odinsetup.booster.Cmd.quote(dest.substringBeforeLast('/'))}").ok &&
+                    shizuku.exec("cat > ${app.odinsetup.booster.Cmd.quote(dest)}", stdin = tmp).ok
+                if (ok) {
+                    val map = _ui.value.hbInstalled + (h.slug to dest)
+                    saveMap("homebrew", map)
+                    _ui.update { it.copy(hbInstalled = map) }
+                    remember("Homebrew « ${h.title} » rangé dans ${app.odinsetup.autosetup.RomSystems.label(system)}")
+                    rescanSoon()
+                } else {
+                    _ui.update { it.copy(hb = it.hb.copy(error = "« ${h.title} » : téléchargement ou copie impossible.")) }
+                    remember("Homebrew « ${h.title} » : échec", true)
+                }
+            } catch (c: CancellationException) { throw c } catch (x: Exception) {
+                _ui.update { it.copy(hb = it.hb.copy(error = "« ${h.title} » : ${x.message}")) }
+            } finally {
+                tmp.delete()
+                _ui.update { it.copy(hb = it.hb.copy(installing = null)) }
+            }
+        }
+    }
+
+    /** Retire un homebrew installé par l'appli (son fichier seulement). */
+    fun hbRemove(slug: String) {
+        val path = _ui.value.hbInstalled[slug] ?: return
+        if (!requireReady() || !app.odinsetup.booster.Cmd.validPath(path)) return
+        viewModelScope.launch {
+            runCatching { shizuku.exec("rm -f ${app.odinsetup.booster.Cmd.quote(path)}") }
+            val map = _ui.value.hbInstalled - slug
+            saveMap("homebrew", map)
+            // Le jeu disparaît tout de suite de la liste ; la relecture confirme ensuite.
+            _ui.update { it.copy(hbInstalled = map, library = it.library.filter { g -> g.path != path }) }
+            rescanSoon()
+        }
+    }
+
+    // ---- Patchs (traductions, corrections) ----
+
+    val patchDir: String get() = "${_ui.value.storageBase}/OdinSetup/Patchs"
+
+    /** Liste les patchs posés dans OdinSetup/Patchs et cherche le jeu de chacun : par son empreinte (BPS, UPS), sinon par son nom. */
+    fun loadPatches() {
+        if (_ui.value.patchBusy) return
+        if (!_ui.value.directFiles) { _ui.update { it.copy(patches = emptyList(), patchMsg = "Active « Lecture directe des fichiers » dans Atelier › Réglages : l'appli en a besoin pour lire tes patchs et écrire la copie du jeu.") }; return }
+        _ui.update { it.copy(patchBusy = true, patchMsg = null) }
+        viewModelScope.launch {
+            val found = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val dir = File(patchDir).also { it.mkdirs() }
+                    val games = _ui.value.library.filter { it.system != app.odinsetup.autosetup.RomSystems.PORTS }
+                    dir.listFiles().orEmpty().filter { it.isFile && it.extension.lowercase() in setOf("ips", "bps", "ups") && it.length() <= 64L * 1024 * 1024 }.sortedBy { it.name.lowercase() }.mapNotNull { f ->
+                        val info = app.odinsetup.library.RomPatch.info(f.readBytes()) ?: return@mapNotNull null
+                        // Jeu attendu : même taille puis même empreinte ; à défaut, le jeu dont le titre ressemble le plus au nom du patch.
+                        val exact = if (info.sourceSize != null && info.sourceCrc != null)
+                            games.asSequence().filter { g -> File(g.path).let { it.isFile && it.length() == info.sourceSize } }.take(60).firstOrNull { g -> crcOfFile(File(g.path)) == info.sourceCrc }
+                        else null
+                        val words = f.nameWithoutExtension.lowercase().split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }.toSet()
+                        val byName = if (exact != null || info.sourceSize != null) null else games.map { g -> g to g.title.lowercase().split(Regex("[^a-z0-9]+")).count { it in words } }.filter { it.second >= 2 }.maxByOrNull { it.second }?.first
+                        PatchFile(f.absolutePath, f.name, info.format.name, info.sourceSize, info.sourceCrc, (exact ?: byName)?.path)
+                    }
+                }.getOrDefault(emptyList())
+            }
+            _ui.update { it.copy(patches = found, patchBusy = false) }
+        }
+    }
+
+    /** Applique un patch à une copie du jeu : l'original ne bouge pas, la copie est rangée à côté avec le nom du patch entre crochets. */
+    fun applyPatch(patch: PatchFile, gamePath: String) {
+        if (_ui.value.patchBusy || !_ui.value.directFiles) return
+        val game = _ui.value.library.firstOrNull { it.path == gamePath } ?: return
+        _ui.update { it.copy(patchBusy = true, patchMsg = "Application de ${patch.name}…") }
+        viewModelScope.launch {
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val src = File(game.path)
+                    if (!src.isFile || src.length() > app.odinsetup.library.RomPatch.MAX_SIZE) throw app.odinsetup.library.RomPatch.PatchException("ce jeu est trop gros ou illisible pour être patché ici")
+                    val out = app.odinsetup.library.RomPatch.apply(src.readBytes(), File(patch.path).readBytes())
+                    val tag = patch.name.substringBeforeLast('.').replace(Regex("[\\\\/:*?\"<>|\\[\\]\\p{Cntrl}]"), " ").replace(Regex("\\s+"), " ").trim().take(40).ifEmpty { "patch" }
+                    val dest = File(src.parentFile, "${src.nameWithoutExtension} [$tag].${src.extension}")
+                    if (dest.exists()) throw app.odinsetup.library.RomPatch.PatchException("la copie « ${dest.name} » existe déjà")
+                    dest.writeBytes(out)
+                    dest
+                }
+            }
+            result.fold(
+                { dest ->
+                    val map = _ui.value.patched + (dest.absolutePath to patch.name)
+                    saveMap("patched", map)
+                    _ui.update { it.copy(patched = map, patchBusy = false, patchMsg = "Fait : « ${dest.name} » est rangé à côté de l'original, qui n'a pas bougé.") }
+                    remember("Patch ${patch.name} appliqué à une copie de « ${game.title} »")
+                    rescanSoon()
+                },
+                { e -> _ui.update { it.copy(patchBusy = false, patchMsg = "${patch.name} : ${e.message ?: "échec"}. Rien n'a été modifié.") } },
+            )
+        }
+    }
+
+    /** Retire une copie patchée (jamais l'original). */
+    fun removePatched(path: String) {
+        if (path !in _ui.value.patched || !_ui.value.directFiles) return
+        viewModelScope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { File(path).delete() } }
+            val map = _ui.value.patched - path
+            saveMap("patched", map)
+            _ui.update { it.copy(patched = map, patchMsg = "Copie retirée.", library = it.library.filter { g -> g.path != path }) }
+            rescanSoon()
+        }
+    }
+
+    // ---- Dépôts suivis ----
+
+    private fun saveFollowed(list: List<Followed>) {
+        prefs.setLines("followed", list.map { "${it.key}\t${it.seen}\t${it.latest}\t${it.checkedAt}" })
+        _ui.update { it.copy(followed = list) }
+    }
+
+    private suspend fun latestOf(ref: app.odinsetup.catalog.RepoRef): Result<String?> = runCatching {
+        val r = http.get(ref.latestUrl)
+        when {
+            r.code == 404 -> null
+            r.code == 403 || r.code == 429 -> throw IllegalStateException("limite de demandes atteinte, réessaie plus tard")
+            r.code !in 200..299 -> throw IllegalStateException("réponse ${r.code}")
+            else -> app.odinsetup.catalog.Repos.latestTag(r.body)
+        }
+    }
+
+    /** Suit un dépôt (« auteur/depot » ou son adresse) : l'appli retient sa dernière version et signalera la suivante. */
+    fun followRepo(input: String) {
+        val ref = app.odinsetup.catalog.Repos.parse(input)
+        if (ref == null) { _ui.update { it.copy(reposMsg = "Dépôt non reconnu. Écris « auteur/depot » ou colle son adresse GitHub ou Codeberg.") }; return }
+        if (_ui.value.followed.any { it.key == ref.key }) { _ui.update { it.copy(reposMsg = "${ref.label} est déjà suivi.") }; return }
+        if (_ui.value.reposBusy) return
+        _ui.update { it.copy(reposBusy = true, reposMsg = null) }
+        viewModelScope.launch {
+            val res = latestOf(ref)
+            val msg = res.fold(
+                { tag ->
+                    if (tag == null) "${ref.label} ne publie pas de versions : il n'y a rien à suivre. Tu peux toujours ouvrir sa page."
+                    else { saveFollowed(_ui.value.followed + Followed(ref.key, tag, tag, System.currentTimeMillis())); "${ref.label} suivi. Dernière version : $tag." }
+                },
+                { e -> "${ref.label} : ${e.message ?: "pas de réponse"}." },
+            )
+            _ui.update { it.copy(reposBusy = false, reposMsg = msg) }
+        }
+    }
+
+    fun unfollowRepo(key: String) = saveFollowed(_ui.value.followed.filter { it.key != key })
+
+    /** L'utilisateur a vu la nouvelle version : elle n'est plus signalée. */
+    fun markRepoSeen(key: String) = saveFollowed(_ui.value.followed.map { if (it.key == key) it.copy(seen = it.latest) else it })
+
+    /** Regarde si les dépôts suivis ont sorti une version. Sans [force], pas plus d'une fois toutes les six heures. */
+    fun checkRepos(force: Boolean = false) {
+        val list = _ui.value.followed
+        if (list.isEmpty() || _ui.value.reposBusy) return
+        val now = System.currentTimeMillis()
+        if (!force && list.all { now - it.checkedAt < 6 * 3600_000L }) return
+        _ui.update { it.copy(reposBusy = true, reposMsg = null) }
+        viewModelScope.launch {
+            var failed = 0
+            val out = list.map { f ->
+                val ref = app.odinsetup.catalog.Repos.parse(f.key) ?: return@map f
+                latestOf(ref).fold({ tag -> f.copy(latest = tag ?: f.latest, checkedAt = now) }, { failed++; f })
+            }
+            saveFollowed(out)
+            val fresh = out.count { it.isNew }
+            _ui.update { it.copy(reposBusy = false, reposMsg = when { failed > 0 -> "$failed dépôt(s) n'ont pas répondu."; fresh > 0 -> "$fresh nouvelle(s) version(s)."; else -> "Rien de nouveau." }) }
+        }
+    }
+
+    /** Nom de la puce graphique, lu auprès du pilote (ex. « Adreno (TM) 750 ») ; null s'il est illisible. */
+    private fun glRenderer(): String? = runCatching {
+        val d = android.opengl.EGL14.eglGetDisplay(android.opengl.EGL14.EGL_DEFAULT_DISPLAY)
+        val v = IntArray(2); android.opengl.EGL14.eglInitialize(d, v, 0, v, 1)
+        val cfgs = arrayOfNulls<android.opengl.EGLConfig>(1); val n = IntArray(1)
+        android.opengl.EGL14.eglChooseConfig(
+            d, intArrayOf(android.opengl.EGL14.EGL_RENDERABLE_TYPE, android.opengl.EGL14.EGL_OPENGL_ES2_BIT, android.opengl.EGL14.EGL_SURFACE_TYPE, android.opengl.EGL14.EGL_PBUFFER_BIT, android.opengl.EGL14.EGL_NONE),
+            0, cfgs, 0, 1, n, 0,
+        )
+        val cfg = cfgs[0] ?: return@runCatching null
+        val ctx = android.opengl.EGL14.eglCreateContext(d, cfg, android.opengl.EGL14.EGL_NO_CONTEXT, intArrayOf(android.opengl.EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, android.opengl.EGL14.EGL_NONE), 0)
+        val surf = android.opengl.EGL14.eglCreatePbufferSurface(d, cfg, intArrayOf(android.opengl.EGL14.EGL_WIDTH, 1, android.opengl.EGL14.EGL_HEIGHT, 1, android.opengl.EGL14.EGL_NONE), 0)
+        try {
+            android.opengl.EGL14.eglMakeCurrent(d, surf, surf, ctx)
+            android.opengl.GLES20.glGetString(android.opengl.GLES20.GL_RENDERER)
+        } finally {
+            android.opengl.EGL14.eglMakeCurrent(d, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_SURFACE, android.opengl.EGL14.EGL_NO_CONTEXT)
+            android.opengl.EGL14.eglDestroySurface(d, surf); android.opengl.EGL14.eglDestroyContext(d, ctx)
+        }
+    }.getOrNull()
+
+    /** Relève ce qui compte pour les jeux PC : puce graphique, mémoire, place libre, limite Android des processus enfants. */
+    fun checkPc(note: String? = null) {
+        if (_ui.value.pcChecking) return
+        _ui.update { it.copy(pcChecking = true) }
+        viewModelScope.launch {
+            try {
+                val ctx = getApplication<Application>()
+                val gpu = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { glRenderer() }.orEmpty()
+                val adreno = Regex("Adreno\\D*(\\d{3,4})").find(gpu)?.groupValues?.get(1)?.toIntOrNull()
+                val mem = android.app.ActivityManager.MemoryInfo().also { (ctx.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).getMemoryInfo(it) }
+                // La mémoire annoncée par Android est un peu sous la taille vendue (16 Go donne environ 15,2) : on arrondit à la taille du commerce.
+                val gib = mem.totalMem / (1024.0 * 1024.0 * 1024.0)
+                val ram = listOf(2, 3, 4, 6, 8, 12, 16, 24, 32).firstOrNull { it >= gib - 0.3 } ?: gib.toInt()
+                val free = runCatching { android.os.StatFs(_ui.value.storageBase.ifBlank { "/storage/emulated/0" }).availableBytes / (1024L * 1024L * 1024L) }.getOrDefault(0L)
+                val sdk = android.os.Build.VERSION.SDK_INT
+                val off: Boolean? = if (sdk < 31 || _ui.value.shizuku != ShizukuShell.State.READY) null
+                else runCatching { shizuku.exec("settings get global settings_enable_monitor_phantom_procs").output.trim() }.getOrNull()?.let { it == "false" }
+                _ui.update { it.copy(pcCheck = PcCheck(gpu, adreno, ram, free, off, sdk, note)) }
+            } finally {
+                _ui.update { it.copy(pcChecking = false) }
+            }
+        }
+    }
+
+    /**
+     * Lève (ou remet) la limite Android des « processus enfants », le même réglage que « Désactiver les restrictions des processus enfants »
+     * des options pour les développeurs. Android relit ce réglage tout de suite ; rien d'autre n'est modifié.
+     */
+    fun setChildLimit(lifted: Boolean) {
+        if (!requireReady()) { checkPc("Shizuku n'est pas prêt : le réglage n'a pas été touché."); return }
+        viewModelScope.launch {
+            val r = runCatching { shizuku.exec("settings put global settings_enable_monitor_phantom_procs ${if (lifted) "false" else "true"}") }.getOrNull()
+            val now = runCatching { shizuku.exec("settings get global settings_enable_monitor_phantom_procs").output.trim() }.getOrNull()
+            val done = now == (if (lifted) "false" else "true")
+            checkPc(
+                if (done) (if (lifted) "Limite levée." else "Limite remise comme à l'origine.")
+                else "Android a refusé le réglage : ${r?.output?.trim()?.take(140).orEmpty().ifBlank { "aucune réponse" }}",
+            )
         }
     }
 
@@ -1323,6 +2067,21 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private var scans = 0
     private val scanning get() = scans > 0
 
+    private var rescanJob: Job? = null
+
+    /**
+     * Relit la bibliothèque après un changement de fichiers (patch, homebrew, port) : tout de suite si rien n'est en cours, sinon dès la fin
+     * de la lecture ou de la recherche de jaquettes en cours. Sans cela, une relecture demandée au mauvais moment serait perdue.
+     */
+    private fun rescanSoon() {
+        rescanJob?.cancel()
+        rescanJob = viewModelScope.launch {
+            var waited = 0
+            while ((scanning || _ui.value.libraryBusy || _ui.value.coversBusy) && waited++ < 240) delay(500)
+            scanLibrary()
+        }
+    }
+
     fun scanLibrary() {
         if (scanning || _ui.value.libraryBusy || _ui.value.coversBusy) return
         scans++
@@ -1379,7 +2138,89 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setCloseOnReturn(v: Boolean) { prefs.closeOnReturn = v; _ui.update { it.copy(closeOnReturn = v) } }
 
     /** L'appli revient à l'écran : si le réglage le demande, l'émulateur du jeu qu'on vient de quitter est fermé (il n'occupe plus la mémoire). */
+    /** Jeu en cours (lancé depuis l'appli) et heure de son lancement : au retour dans l'appli, la durée s'ajoute à son temps de jeu. */
+    private var playing: Game? = null
+    private var playingSince = 0L
+    private var resumedAt = 0L
+
+    private fun recordPlay(game: Game, sec: Long) {
+        val totals = prefs.playTotals + (game.path to ((prefs.playTotals[game.path] ?: 0L) + sec))
+        val day = java.time.LocalDate.now().toString()
+        val all = prefs.playDays + (day to ((prefs.playDays[day] ?: 0L) + sec))
+        val days = all.filterKeys { it in all.keys.sorted().takeLast(60) }
+        val counts = prefs.playCounts + (game.path to ((prefs.playCounts[game.path] ?: 0L) + 1L))
+        val lastMap = prefs.playLast + (game.path to System.currentTimeMillis() / 1000L)
+        prefs.playTotals = totals; prefs.playDays = days; prefs.playCounts = counts; prefs.playLast = lastMap
+        _ui.update { it.copy(playTotals = totals, playDays = days, playCounts = counts, playLast = lastMap) }
+    }
+
+    fun openFiche(game: Game) { _ui.update { it.copy(fiche = game.path) }; if (game.path !in _ui.value.gameInfos) loadGameInfos() }
+    fun closeFiche() = _ui.update { it.copy(fiche = null) }
+    /** « Jouer » depuis la fiche : la fiche se ferme, l'insertion se joue, puis le jeu démarre. */
+    fun playWithInsert(game: Game) = _ui.update { it.copy(fiche = null, insertPath = game.path) }
+    fun endInsert() = _ui.update { it.copy(insertPath = null) }
+    fun openConsole(system: String) = _ui.update { it.copy(openSystem = system) }
+    fun consoleOpened() = _ui.update { it.copy(openSystem = null) }
+    /** Ferme un jeu resté ouvert en arrière-plan. */
+    fun closeOpenGame(pkg: String) {
+        if (!app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        viewModelScope.launch { runCatching { closeApp(pkg) }; _ui.update { it.copy(openGames = it.openGames - pkg) } }
+    }
+    fun toggleFinished(game: Game) {
+        val now = prefs.finished.let { if (game.path in it) it - game.path else it + game.path }
+        prefs.finished = now
+        _ui.update { it.copy(finished = now) }
+    }
+    fun createCollection(name: String) {
+        val n = name.replace('\t', ' ').replace('\n', ' ').trim().take(40)
+        if (n.isEmpty() || n in prefs.collections) return
+        val now = prefs.collections + (n to emptyList())
+        prefs.collections = now
+        _ui.update { it.copy(collections = now) }
+    }
+    fun deleteCollection(name: String) {
+        val now = prefs.collections - name
+        prefs.collections = now
+        _ui.update { it.copy(collections = now) }
+    }
+    fun toggleInCollection(name: String, game: Game) {
+        val cur = prefs.collections[name] ?: return
+        val now = prefs.collections + (name to (if (game.path in cur) cur - game.path else cur + game.path))
+        prefs.collections = now
+        _ui.update { it.copy(collections = now) }
+    }
+    /** Nom de l'émulateur qui lancera ce jeu (le premier installé), ou null. */
+    fun emulatorFor(game: Game): String? {
+        val pkg = app.odinsetup.library.GameLauncher.commands(game) { versionOf(listOf(it)) != null }.firstOrNull()
+            ?.let { app.odinsetup.library.GameLauncher.packageOf(it) } ?: return null
+        return _ui.value.emulators.firstOrNull { pkg == it.id || pkg in it.packages }?.name ?: pkg
+    }
+    /** Revient à un jeu resté ouvert en arrière-plan, sans le relancer : son émulateur repasse devant, là où il en était. */
+    fun backToGame(pkg: String) {
+        if (!app.odinsetup.booster.Cmd.validPackage(pkg)) return
+        val game = _ui.value.openGames[pkg]?.let { p -> _ui.value.library.firstOrNull { it.path == p } }
+        viewModelScope.launch {
+            runCatching { shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1") }
+            lastGamePkg = pkg; lastGameAt = System.currentTimeMillis()
+            if (game != null) { playing = game; playingSince = lastGameAt }
+        }
+    }
+    /** Jeux encore ouverts : on ne garde que ceux dont l'émulateur tourne toujours. */
+    private suspend fun refreshOpenGames() {
+        val alive = _ui.value.openGames.filterKeys { runCatching { shizuku.exec("pidof $it").output.trim().isNotEmpty() }.getOrDefault(false) }
+        _ui.update { it.copy(openGames = alive) }
+    }
+
     fun onAppResumed() {
+        resumedAt = System.currentTimeMillis()
+        playing?.let { g ->
+            playing = null
+            // Moins de 20 s : un essai, pas une partie. Plus de 8 h : l'appareil est resté en veille sur le jeu.
+            val sec = (resumedAt - playingSince) / 1000
+            if (sec in 20..8 * 3600) recordPlay(g, sec)
+        }
+        // Après la fermeture éventuelle de l'émulateur (réglage « fermer en revenant »), on regarde quels jeux tournent encore.
+        if (_ui.value.openGames.isNotEmpty()) viewModelScope.launch { delay(4500); runCatching { refreshOpenGames() } }
         val pkg = lastGamePkg ?: return
         if (!prefs.closeOnReturn || System.currentTimeMillis() - lastGameAt < 15_000L || _ui.value.shizuku != ShizukuShell.State.READY) return
         lastGamePkg = null
@@ -1700,6 +2541,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     fun setDlConsoles(v: Boolean) { prefs.dlConsoles = v; _ui.update { it.copy(dlConsoles = v) } }
     fun finishWelcome() { prefs.libraryWelcomed = true; _ui.update { it.copy(libraryWelcomed = true) } }
     fun setDlVideos(v: Boolean) { prefs.dlVideos = v; _ui.update { it.copy(dlVideos = v) } }
+    fun setDlInfos(v: Boolean) { prefs.dlInfos = v; _ui.update { it.copy(dlInfos = v) } }
+    /** Relit les fiches des jeux gardées sur l'appareil (quelques lignes de texte par jeu). */
+    fun loadGameInfos() {
+        viewModelScope.launch {
+            val games = _ui.value.library
+            val map = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { supportDl.infos(games) }.getOrDefault(emptyMap()) }
+            _ui.update { it.copy(gameInfos = map) }
+        }
+    }
     fun setPreviewMode(v: String) { prefs.previewMode = v; _ui.update { it.copy(previewMode = v) } }
     fun setMusicOn(v: Boolean) {
         prefs.musicOn = v; _ui.update { it.copy(musicOn = v) }
@@ -1725,12 +2575,19 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         if (map.isEmpty()) return
         val fav = prefs.favorites.map { map[it] ?: it }.toSet()
         val rec = prefs.recents.map { map[it] ?: it }
+        val totals = prefs.playTotals.mapKeys { map[it.key] ?: it.key }
+        val counts = prefs.playCounts.mapKeys { map[it.key] ?: it.key }
+        val lastMap = prefs.playLast.mapKeys { map[it.key] ?: it.key }
+        val fin = prefs.finished.map { map[it] ?: it }.toSet()
+        val cols = prefs.collections.mapValues { e -> e.value.map { map[it] ?: it } }
+        prefs.playTotals = totals; prefs.playCounts = counts; prefs.playLast = lastMap; prefs.finished = fin; prefs.collections = cols
+        _ui.update { it.copy(playTotals = totals, playCounts = counts, playLast = lastMap, finished = fin, collections = cols, gameInfos = it.gameInfos.mapKeys { e -> map[e.key] ?: e.key }) }
         prefs.favorites = fav; prefs.recents = rec
         _ui.update { it.copy(favorites = fav, recents = rec) }
     }
     private fun imagesDir() = File(getApplication<Application>().filesDir, "supports_ss")
     fun refreshImagesCache() {
-        _ui.update { it.copy(libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos) }
+        _ui.update { it.copy(libraryWelcomed = prefs.libraryWelcomed, dlSupports = prefs.dlSupports, dlConsoles = prefs.dlConsoles, dlVideos = prefs.dlVideos, dlInfos = prefs.dlInfos) }
         // Le dossier peut contenir des milliers de fichiers : la place utilisée est comptée hors du fil de l'écran.
         viewModelScope.launch {
             val ko = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { (imagesDir().listFiles()?.sumOf { it.length() } ?: 0L) / 1024 }
@@ -1820,6 +2677,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     altName = { _ui.value.covers[it.path] }, hashOf = { hashes[it.path] }, serialOf = { discSerials[it.path] },
                     wantSupports = prefs.dlSupports, wantVideos = prefs.dlVideos,
                     onVideo = { g, f -> _ui.update { s -> s.copy(videos = s.videos + (g.path to f.absolutePath)) } },
+                    wantInfos = prefs.dlInfos, onInfo = { g, i -> _ui.update { s -> s.copy(gameInfos = s.gameInfos + (g.path to i)) } },
                 )
                 // Photos des consoles (une fois par console), seulement si ScreenScraper n'a pas demandé d'arrêter.
                 val consoles = if (report.stopped == null && prefs.dlConsoles) {
@@ -1828,10 +2686,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 } else null
                 _ui.update { it.copy(consolePhotos = supportDl.consolePhotos()) }
                 val msg = buildString {
-                    if (report.total == 0 && report.stopped == null && (prefs.dlSupports || prefs.dlVideos)) append("Jeux : rien de nouveau à télécharger, tout ce qui existe est déjà sur l'appareil.")
+                    if (report.total == 0 && report.stopped == null && (prefs.dlSupports || prefs.dlVideos || prefs.dlInfos)) append("Jeux : rien de nouveau à télécharger, tout ce qui existe est déjà sur l'appareil.")
                     else {
                         if (prefs.dlSupports) append("${report.downloaded} support(s) téléchargé(s), ${report.notFound} jeu(x) sans support chez ScreenScraper.")
                         if (prefs.dlVideos) append(" ${report.videos} vidéo(s) téléchargée(s), ${report.videosMissing} jeu(x) sans vidéo.")
+                        if (prefs.dlInfos && report.infos > 0) append(" ${report.infos} fiche(s) de jeu gardée(s).")
                     }
                     if (report.missBySystem.isNotEmpty()) append(" Sans support par console : " + report.missBySystem.entries.joinToString(", ") { "${it.key} ${it.value}" } + ".")
                     consoles?.let { append(" Photos de $it.") }
@@ -1941,6 +2800,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         refreshShizuku()
         if (_ui.value.shizuku != ShizukuShell.State.READY) {
             _ui.update { it.copy(libraryMsg = "Shizuku n'est pas prêt : impossible de lancer « ${game.title} ». Démarre Shizuku (Réglages), puis réessaie.") }
+            viewModelScope.launch { diagnose(game, "shizuku") }
             return
         }
         noteRecent(game)
@@ -1952,6 +2812,15 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 val r = shizuku.exec("monkey -p $pkg -c android.intent.category.LAUNCHER 1")
                 if (r.output.contains("No activities found", ignoreCase = true) || r.output.contains("Error", ignoreCase = true))
                     _ui.update { it.copy(libraryMsg = "Impossible d'ouvrir « ${game.title} » : ${r.output.trim().take(120)}") }
+                else {
+                    // Un port compte comme un jeu : temps de jeu, « Encore ouverts », fermeture au retour si le réglage le demande.
+                    lastGamePkg = pkg; lastGameAt = System.currentTimeMillis()
+                    delay(6000)
+                    if (shizuku.exec("pidof $pkg").output.trim().isNotBlank() && resumedAt < lastGameAt) {
+                        playing = game; playingSince = lastGameAt
+                        _ui.update { it.copy(openGames = it.openGames + (pkg to game.path)) }
+                    }
+                }
                 return@launch
             }
             // Jeu Switch jugé « natif » par Peanuts : on ouvre l'appli Peanuts Native (la conversion), pas Eden.
@@ -1972,7 +2841,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                     shizuku.exec("monkey -p $openOnly -c android.intent.category.LAUNCHER 1")
                     "${game.systemLabel} : cet émulateur ne sait pas démarrer un jeu depuis l'extérieur, choisis « ${game.title} » dedans."
                 }
-                cmds.isEmpty() -> "${game.systemLabel} : aucun émulateur installé pour lancer « ${game.title} »."
+                cmds.isEmpty() -> { diagnose(game, "emulateur"); "${game.systemLabel} : aucun émulateur installé pour lancer « ${game.title} »." }
                 else -> {
                     var last = ""
                     var used = ""
@@ -1985,6 +2854,11 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                         delay(6000)
                         val alive = shizuku.exec("pidof $pkg").output.trim()
                         last += "\nprocessus après 6 s : ${alive.ifBlank { "arrêté" }}\n" + emulatorLog(pkg).takeLast(7000)
+                        // Le jeu tourne et l'utilisateur n'est pas revenu entre-temps : le temps de jeu commence à compter.
+                        if (alive.isNotBlank() && !coreRefused(last) && resumedAt < lastGameAt) {
+                            playing = game; playingSince = lastGameAt
+                            _ui.update { it.copy(openGames = it.openGames + (pkg to game.path)) }
+                        }
                     }
                     runCatching { File(getApplication<Application>().filesDir, "last_launch.log").writeText(
                         // Pas de nom de jeu dans le diagnostic : le fichier est remplacé par « jeu.ext ».
@@ -1992,6 +2866,13 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                             .replace(game.baseName, "jeu").replace(java.net.URLEncoder.encode(game.baseName, "UTF-8").replace("+", "%20"), "jeu"),
                     ) }
                     val core = Regex("cores/([A-Za-z0-9_]+_libretro_android\\.so)").find(used)?.groupValues?.get(1)
+                    // Fermé tout seul : seulement si l'utilisateur n'est pas revenu lui-même dans l'appli pendant ces six secondes.
+                    val died = ok && pkg != null && last.contains("processus après 6 s : arrêté") && resumedAt < lastGameAt
+                    when {
+                        ok && coreRefused(last) -> diagnose(game, "coeur", core = core, accepted = true)
+                        !ok -> diagnose(game, "refus", detail = last.lines().firstOrNull { it.contains("Error") }.orEmpty().take(160), core = core, accepted = false)
+                        died -> diagnose(game, "ferme", core = core, accepted = true)
+                    }
                     if (ok && coreRefused(last)) "RetroArch n'a pas le cœur de ${game.systemLabel} (${core ?: "cœur"}). Dans RetroArch : Charger un cœur → Installer ou restaurer un cœur → dossier RetroArch/cores → touche ce fichier. À faire une fois par cœur : Android réserve ce dossier à RetroArch."
                     else if (ok) null else "Lancement de « ${game.title} » refusé par l'émulateur : ${last.lines().firstOrNull { it.contains("Error") }.orEmpty().take(120)}"
                 }
@@ -2792,3 +3673,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+private fun readMap(prefs: Prefs, key: String): Map<String, String> =
+    prefs.lines(key).mapNotNull { l -> val i = l.indexOf('\t'); if (i <= 0) null else l.substring(0, i) to l.substring(i + 1) }.toMap()
+
+private fun readHistory(prefs: Prefs): List<HistoryLine> = prefs.lines("history").mapNotNull { l ->
+    val f = l.split('\t', limit = 3)
+    if (f.size < 3) null else f[0].toLongOrNull()?.let { HistoryLine(it, f[2], f[1] == "1") }
+}
+
+private fun readFollowed(prefs: Prefs): List<Followed> = prefs.lines("followed").mapNotNull { l ->
+    val f = l.split('\t')
+    if (f.size < 4) null else Followed(f[0], f[1], f[2], f[3].toLongOrNull() ?: 0L)
+}
+
+/** Empreinte CRC32 d'un fichier, lue par morceaux. */
+private fun crcOfFile(f: File): Long = runCatching {
+    val crc = java.util.zip.CRC32()
+    f.inputStream().use { input -> val buf = ByteArray(1 shl 16); while (true) { val n = input.read(buf); if (n < 0) break; crc.update(buf, 0, n) } }
+    crc.value
+}.getOrDefault(-1L)

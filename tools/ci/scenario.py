@@ -79,6 +79,15 @@ def shot_ci(label):
         print(f"@@IMG {label}|" + base64.b64encode(b.getvalue()).decode(), flush=True)
     except Exception as e:
         print("  · capture impossible :", e, flush=True)
+def close_diag(wait=8):
+    """Ferme le diagnostic de lancement s'il s'affiche dans les secondes qui viennent ; renvoie l'écran lu avec lui, ou None."""
+    t = time.time()
+    while time.time() - t < wait:
+        cur = scr()
+        if has(cur, "^LE JEU NE S'EST PAS LANCÉ$"):
+            tap("^Fermer$", 3, ns=cur); time.sleep(1); return cur
+        time.sleep(1)
+    return None
 def hide_ime():
     # Clavier à l'écran ouvert : Retour le ferme (sans clavier, Retour quitterait les outils : on ne l'envoie donc que s'il est là).
     if "mInputShown=true" in sh("dumpsys input_method"): key("BACK"); time.sleep(1)
@@ -102,6 +111,9 @@ scr()
 # Ouverture comme par l'icône ; les retours suivants passent par « am start -n » : l'appli ne doit jamais ouvrir un deuxième écran par-dessus le premier.
 sh(f"monkey -p {PKG} -c android.intent.category.LAUNCHER 1"); time.sleep(5)
 ns = scr("(premier écran)")
+if has(ns, "^Accueil$") and has(ns, "^Jeux$") and has(ns, "^Ports$") and has(ns, "^Découvrir$") and has(ns, "^Atelier$"): ok("les cinq onglets sont là au démarrage")
+else: ko("les cinq onglets ne sont pas tous affichés au démarrage")
+tap("^Jeux$", 6); ns = scr("(onglet Jeux)")
 if has(ns, "^Passer$"): tap("^Passer$", ns=ns); info("écran de bienvenue passé"); ns = scr("(après bienvenue)")
 if not has(ns, "Ma Bibliothèque"): ko("« Ma Bibliothèque » absent au démarrage")
 nocrash("démarrage à vide")
@@ -157,7 +169,9 @@ try:
     def gc_f(d): d.polygon([(0, 300), (450, 60), (900, 250), (900, 800), (450, 999), (0, 820)], fill=(92, 74, 170, 255)); d.ellipse([261, 281, 621, 471], fill=(20, 20, 24, 255))
     def gc_o(d): gc_f(d); d.ellipse([230, 262, 652, 490], fill=(8, 8, 10, 255)); d.ellipse([421, 361, 461, 391], fill=(170, 170, 180, 255)); d.pieslice([200, 20, 700, 420], 180, 360, fill=(120, 100, 200, 255))
     view("gb_face", (610, 1000), gb_face); view("gb_dos", (610, 1000), gb_dos); view("gb_tranche", (205, 1000), gb_tr)
-    view("gc_fermee", (901, 1000), gc_f); view("gc_ouverte", (901, 1000), gc_o)
+    def gc_e(d): gc_f(d); d.ellipse([240, 268, 642, 484], fill=(8, 8, 10, 255)); d.pieslice([230, 200, 660, 470], 180, 360, fill=(120, 100, 200, 255))
+    def gc_m(d): gc_f(d); d.ellipse([232, 264, 650, 488], fill=(8, 8, 10, 255)); d.pieslice([210, 110, 690, 450], 180, 360, fill=(120, 100, 200, 255))
+    view("gc_fermee", (901, 1000), gc_f); view("gc_entrouverte", (901, 1000), gc_e); view("gc_mi_ouverte", (901, 1000), gc_m); view("gc_ouverte", (901, 1000), gc_o)
     for n in ("gc", "gba", "megadrive"):
         push(f"/tmp/console_{n}.png", f"/data/local/tmp/console_{n}.png"); sh(f"chmod 644 /data/local/tmp/console_{n}.png")
         sh(f"run-as {PKG} sh -c 'mkdir -p files/supports_ss; cp /data/local/tmp/console_{n}.png files/supports_ss/console_{n}.png'")
@@ -185,7 +199,7 @@ nocrash("écran de bienvenue")
 if QUICK:
     # Passage court : seulement la démonstration visuelle de l'auto-test (ruban, vues, insertion), photographiée toutes les 1,5 s.
     step("Passage court : démonstration visuelle")
-    tap("^Liste$"); tap("^Réglages$", 8); time.sleep(2)
+    tap("^Liste$"); tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(2)
     m = re.search(r"cur=(\d+)x(\d+)", sh("dumpsys window displays")); W, H = (int(m.group(1)), int(m.group(2))) if m else (1920, 1080)
     for i in range(25):
         ns = scr(); b = has(ns, "^Lancer l'auto-test$"); c = has(ns, "^Joindre des captures")
@@ -216,20 +230,65 @@ if t1: ok(f"A a ouvert « {t1} »")
 else: ko("A n'a pas ouvert de console")
 nocrash("ouverture d'une console")
 
-step("Dans une console : croix, L1 / R1 / L2 / R2")
+step("Dans une console : croix, L2 / R2 pour la console voisine, L1 / R1 pour l'onglet")
 p0 = pos(ns); key("DPAD_RIGHT"); ns = scr(); p1 = pos(ns)
 if p0 and p1 and (p1[0] != p0[0] or p0[1] == 1): ok(f"▶ change de jeu ({p0} → {p1})")
 else: ko(f"▶ ne change pas de jeu ({p0} → {p1})"); scr("(carrousel)")
-key("BUTTON_R1"); time.sleep(1); ns = scr(); t2 = title(ns)
-if t2 and t2 != t1: ok(f"R1 : « {t1} » → « {t2} », toujours dans la bibliothèque")
-else: ko(f"R1 n'a pas changé de console (titre {t2})"); scr("(après R1)")
-key("BUTTON_L1"); time.sleep(1); ns = scr(); t3 = title(ns)
-if t3 == t1: ok("L1 revient à la console d'avant")
-else: ko(f"L1 : attendu « {t1} », obtenu « {t3} »")
-key("BUTTON_R2"); time.sleep(1); t4 = title(scr()); key("BUTTON_L2"); time.sleep(1); t5 = title(scr())
-if t4 == t2 and t5 == t1: ok("L2 / R2 font pareil")
-else: ko(f"L2 / R2 : obtenu « {t4} » puis « {t5} »")
-nocrash("changement de console aux gâchettes")
+key("BUTTON_R2"); time.sleep(1); ns = scr(); t2 = title(ns)
+if t2 and t2 != t1: ok(f"R2 : « {t1} » → « {t2} », toujours dans la bibliothèque")
+else: ko(f"R2 n'a pas changé de console (titre {t2})"); scr("(après R2)")
+key("BUTTON_L2"); time.sleep(1); ns = scr(); t3 = title(ns)
+if t3 == t1: ok("L2 revient à la console d'avant")
+else: ko(f"L2 : attendu « {t1} », obtenu « {t3} »")
+key("BUTTON_R1"); time.sleep(1.5); ns = scr("(après R1)")
+if has(ns, "^Tes ports installés$|^Jeux PC$") and not title(ns): ok("R1 passe à l'onglet suivant (Ports)")
+else: ko("R1 n'a pas changé d'onglet")
+key("BUTTON_L1"); time.sleep(2); ns = scr("(après L1)"); t4 = title(ns)
+if t4 == t1: ok(f"L1 revient à l'onglet Jeux, « {t1} » toujours ouverte")
+else: ko(f"L1 : attendu la console « {t1} », obtenu « {t4} »")
+nocrash("gâchettes")
+
+step("Fiche du jeu : X l'ouvre, la croix et A y marchent, B la ferme")
+key("BUTTON_X"); time.sleep(1.5); ns = scr("(fiche)"); shot_ci("fiche")
+if has(ns, "^Marquer terminé$") and has(ns, "^Temps de jeu$") and has(ns, "^Jouer$"): ok("X ouvre la fiche du jeu")
+else: ko("X n'a pas ouvert la fiche du jeu")
+if has(ns, "^◀ Consoles$"): info("l'écran du dessous reste lisible par l'outil de test sous la fiche")
+key("DPAD_RIGHT", "DPAD_RIGHT", "BUTTON_A"); time.sleep(1); ns = scr()
+if has(ns, "^Terminé : oui$"): ok("la croix passe de bouton en bouton et A valide (jeu marqué terminé)")
+else: ko("croix puis A dans la fiche : le jeu n'est pas marqué terminé"); scr("(fiche après ▶ ▶ A)")
+key("BUTTON_A"); time.sleep(1)
+key("BUTTON_B"); time.sleep(1.5); ns = scr("(après B)")
+if has(ns, "^Temps de jeu$"): ko("B ne ferme pas la fiche")
+elif title(ns) == t1: ok("B ferme la fiche, la console est toujours ouverte")
+else: ko(f"après B : titre « {title(ns)} » au lieu de « {t1} »")
+p0 = pos(ns); key("DPAD_RIGHT"); p1 = pos(scr())
+if p0 and p1 and p1[0] != p0[0]: ok(f"la manette pilote de nouveau l'étagère ({p0} → {p1})")
+elif p0 and p0[1] == 1:
+    # Un seul jeu dans cette console : la croix ne peut rien montrer, on vérifie avec Y (favori), puis on le retire.
+    key("BUTTON_Y"); time.sleep(1); fav = has(scr(), "Retirer des favoris"); key("BUTTON_Y"); time.sleep(1)
+    if fav: ok("la manette pilote de nouveau l'étagère (Y met le jeu en favori)")
+    else: ko("après la fiche, l'étagère ne reçoit plus la manette (Y sans effet)")
+else: ko(f"après la fiche, la croix ne change plus de jeu ({p0} → {p1})")
+if tap(r"^Fiche du jeu \(X\)$", 4):
+    ns = scr()
+    if has(ns, "^Temps de jeu$"): ok("le bouton « Fiche du jeu » l'ouvre aussi au toucher")
+    else: ko("le bouton « Fiche du jeu » n'ouvre rien")
+    key("BUTTON_A"); time.sleep(1.3); shot_ci("fiche-insertion"); time.sleep(7); front()
+    ns = scr("(après « Jouer » depuis la fiche, sans émulateur)")
+    if has(ns, "^Temps de jeu$"): ko("« Jouer » n'a pas fermé la fiche")
+    elif has(ns, "Impossible d'ouvrir|pas installé|Installe|Shizuku|introuvable|Aucun"): ok("« Jouer » depuis la fiche : insertion puis message de lancement")
+    else: ko("« Jouer » depuis la fiche : aucun message de lancement")
+    # Le diagnostic de lancement : ce qui a été vérifié, pourquoi, et le bouton qui répare.
+    shot_ci("diagnostic")
+    if has(ns, "^LE JEU NE S'EST PAS LANCÉ$") and has(ns, "^Aucun émulateur installé pour ") and has(ns, "^Fichier du jeu$") and has(ns, "^trouvé") and has(ns, "^Installer un émulateur$"):
+        ok("le diagnostic de lancement explique la panne, montre ses vérifications et propose la réparation")
+    else: ko("diagnostic de lancement absent ou incomplet")
+    key("BUTTON_B"); time.sleep(1.5); ns = scr("(après B sur le diagnostic)")
+    if has(ns, "^LE JEU NE S'EST PAS LANCÉ$"): ko("B ne ferme pas le diagnostic"); tap("^Fermer$", 3, ns=ns)
+    elif title(ns) == t1: ok("B ferme le diagnostic, la console est toujours là")
+    else: ko(f"après le diagnostic : titre « {title(ns)} » au lieu de « {t1} »")
+else: ko("bouton « Fiche du jeu (X) » introuvable sous le jeu")
+nocrash("fiche du jeu")
 
 step("Favori avec Y, vues Grille et Liste, lancement sans émulateur")
 key("BUTTON_Y"); time.sleep(1); ns = scr()
@@ -244,15 +303,25 @@ if tap("^Vue : ", ns=ns):
         sh(f"input swipe {g[0]['cx']} {g[0]['cy']} {g[0]['cx']} {g[0]['cy']} 900"); time.sleep(1.5); info(f"appui long sur « {g[0]['text']} »"); nocrash("appui long en grille")
     key("BUTTON_A"); time.sleep(4); front()
     ns = scr("(après lancement d'un jeu sans émulateur)")
+    for _ in range(8):   # l'insertion se joue d'abord : le diagnostic arrive quelques secondes après
+        if has(ns, "^LE JEU NE S'EST PAS LANCÉ$"): break
+        time.sleep(1.5); ns = scr()
     if has(ns, "Impossible d'ouvrir|pas installé|Installe|Shizuku|introuvable|Aucun"): ok("un message explique que le jeu ne peut pas s'ouvrir")
     else: ko("aucun message après un lancement impossible")
+    # Le bouton de réparation mène à l'installation ; on revient ensuite à la console, restée ouverte.
+    if tap("^Installer un émulateur$", 4, ns=ns):
+        time.sleep(1.5); cur = scr("(après « Installer un émulateur »)")
+        if has(cur, "^Installation$") and has(cur, "^À régler$") and not has(cur, "^LE JEU NE S'EST PAS LANCÉ$"): ok("« Installer un émulateur » ouvre Atelier › Installation")
+        else: ko("le bouton de réparation n'ouvre pas l'installation")
+        tap("^Jeux$", 6); time.sleep(2)
+    else: ko("bouton « Installer un émulateur » absent du diagnostic"); close_diag(2)
     nocrash("lancement d'un jeu sans émulateur")
     if tap("^Vue : "):
         ns = scr("(troisième vue)"); shot_ci("vue-liste"); key("DPAD_DOWN", "DPAD_DOWN", "DPAD_UP"); nocrash("croix dans la vue liste")
         key("BUTTON_Y"); time.sleep(1); key("BUTTON_Y"); time.sleep(1); nocrash("Y deux fois dans la vue liste")
         tap("^Vue : ")
 else: ko("bouton « Vue » introuvable")
-if tap("Aléatoire"): time.sleep(3); front(); nocrash("bouton Aléatoire")
+if tap("Aléatoire"): time.sleep(3); front(); nocrash("bouton Aléatoire"); close_diag(10)
 if tap("^Style : "):
     s = has(scr(), "^Style : "); info(f"style : {s[0]['text'] if s else '?'}"); tap("^Style : "); nocrash("changement de style")
 
@@ -327,6 +396,11 @@ if snap.count('"p"') != 17: ko("l'instantané ne contient pas les 17 jeux")
 sh(f"am force-stop {PKG}"); time.sleep(1)
 sh(f"mv {ROMS} {ROMS}.cache")   # dossier de jeux absent : seul l'instantané peut afficher les jeux
 sh(f"am start -W -n {ACT}"); time.sleep(2.5)
+ns = scr("(accueil juste après réouverture)")
+if has(ns, "Reprendre la partie|Tes consoles"): ok("l'accueil affiche déjà les jeux, sans passer par l'onglet Jeux")
+else: ko("accueil vide à la réouverture : la bibliothèque n'est pas chargée au démarrage")
+shot_ci("accueil-reouverture")
+tap("^Jeux$", 6)
 ns = scr("(juste après réouverture, dossier de jeux absent)")
 if has(ns, r"jeu\(x\)|◀ Consoles"): ok("les jeux s'affichent depuis l'instantané")
 else: ko("rien d'affiché à la réouverture avant la lecture du dossier")
@@ -376,10 +450,274 @@ if tap("^Renommer d'après les jaquettes$", ns=ns):
     if not tap("^Annuler$", ns=ns): info("pas de fenêtre de renommage (rien à renommer)")
     nocrash("renommage")
 
+step("Collections : automatiques, création, rangement d'un jeu depuis sa fiche")
+def swipe_up(): sh("input swipe 960 820 960 430 300"); time.sleep(1.2)
+def swipe_down(): sh("input swipe 960 430 960 820 300"); time.sleep(1.2)
+def find_scroll(pat, tries=6):
+    """Cherche un texte en descendant dans la page ; renvoie (éléments trouvés, écran lu)."""
+    for _ in range(tries):
+        cur = scr(); f = has(cur, pat)
+        if f: return f, cur
+        swipe_up()
+    return [], scr()
+if tap("^Collections$", 6):
+    ns = scr("(collections)"); shot_ci("collections")
+    if has(ns, "^Collections automatiques$") and has(ns, "^Favoris$"): ok("le sous-menu Collections s'ouvre")
+    else: ko("le sous-menu Collections ne montre pas les collections automatiques")
+    # La page est plus haute que l'écran : on la parcourt en notant chaque nom et le nombre affiché juste après.
+    after = {}
+    for _ in range(5):
+        cur = scr()
+        for k, n in enumerate(cur[:-1]): after.setdefault(n["text"], cur[k + 1]["text"])
+        swipe_up()
+    miss = [w for w in ("Favoris", "Joués récemment", "Les plus joués", "À finir", "Session courte", "Jamais lancés", "Coop local", "Les mieux notés", "En français", "Terminés", "Tes collections", "Nouvelle collection") if w not in after]
+    if miss: ko(f"absent de la page Collections : {miss}")
+    else: ok("dix collections automatiques, « Tes collections » et « Nouvelle collection »")
+    if after.get("En français") == "1": ok("« En français » compte le jeu marqué (France)")
+    else: ko(f"« En français » : {after.get('En français')} au lieu de 1")
+    info(f"compteurs : " + ", ".join(f"{k} {after.get(k)}" for k in ("Favoris", "Jamais lancés", "À finir", "Terminés", "Coop local")))
+    f, cur = find_scroll("^Nouvelle collection$")
+    if f:
+        tapn(f[0]); time.sleep(1.5); tap("^Nom de la collection$", 4); sh("input text Essai"); time.sleep(1); hide_ime()
+        if not tap("^Créer$", 5): ko("bouton « Créer » introuvable"); scr("(fenêtre de création)")
+        f, cur = find_scroll("^Essai$")
+        if f: ok("la collection créée apparaît")
+        else: ko("la collection « Essai » n'apparaît pas")
+    else: ko("« Nouvelle collection » introuvable")
+    for _ in range(5): swipe_down()
+    f, cur = find_scroll("^Jamais lancés$")
+    if f:
+        tapn(f[0]); time.sleep(1.5); ns = scr("(Jamais lancés)")
+        g = [n for n in ns if re.match(r"(Jeu Test GBA \d|Super Test \d|Test 64|Pokemon Rouge)$", n["text"])]
+        if not has(ns, r"^Jamais lancés \(\d+\)$") or not g: ko("« Jamais lancés » ne montre pas ses jeux")
+        else:
+            info(f"jeu choisi : {g[0]['text']}"); tapn(g[0]); time.sleep(1.5); ns = scr("(fiche depuis une collection)"); shot_ci("fiche-collection")
+            if has(ns, "^Marquer terminé$|^Terminé : oui$"): ok("un appui sur un jeu ouvre sa fiche")
+            else: ko("la fiche ne s'ouvre pas depuis une collection")
+            if tap("^Ranger dans une collection$", 5):
+                if tap("^Essai$", 5): tap("^Fermer$", 5)
+                else: ko("la collection « Essai » n'est pas proposée dans la fiche")
+                f2, cur = find_scroll("^Essai$", 3)
+                if f2: ok("la fiche indique la collection du jeu")
+                else: ko("la fiche n'indique pas la collection choisie")
+            else: ko("bouton « Ranger dans une collection » introuvable")
+            for _ in range(3): swipe_down()
+            if not tap("^◀ Retour$", 5): key("BACK")
+        tap("^◀ Collections$", 5)
+    else: ko("« Jamais lancés » introuvable")
+    f, cur = find_scroll("^Essai$")
+    i = next((k for k, n in enumerate(cur) if n["text"] == "Essai"), -1)
+    if i >= 0 and i + 1 < len(cur) and cur[i + 1]["text"] == "1": ok("« Essai » compte 1 jeu")
+    else: ko("« Essai » ne compte pas 1 jeu"); scr("(collections, après rangement)")
+    if f:
+        tapn(f[0]); time.sleep(1.5)
+        if ui.wait(r"^Essai \(1\)$", 5):
+            tap("^Supprimer$", 5); f, cur = find_scroll("^Essai$", 5)
+            if f: ko("la collection supprimée est toujours là")
+            else: ok("la collection se supprime")
+        else: ko("la collection « Essai » ne s'ouvre pas"); scr("(après appui sur Essai)")
+    nocrash("collections")
+else: ko("sous-menu Collections introuvable")
+
+step("Recherche partout")
+if tap("^Recherche$", 6):
+    time.sleep(1.5); sh("input text sonic"); time.sleep(1.5); hide_ime(); ns = scr("(recherche : sonic)"); shot_ci("recherche")
+    if has(ns, "^Sonic Test$") and has(ns, "^JEUX ET PORTS$"): ok("la recherche trouve le jeu")
+    else: ko("la recherche « sonic » ne trouve pas « Sonic Test »")
+    key(*["DEL"] * 6, pause=0.15); sh("input text reglage"); time.sleep(1.5); hide_ime(); ns = scr("(recherche : reglage)")
+    if has(ns, "^DANS L'APPLI$") and has(ns, "^Réglages$"): ok("elle trouve aussi les écrans de l'appli, sans tenir compte des accents")
+    else: ko("la recherche « reglage » ne trouve pas l'écran Réglages")
+    hide_ime()
+    if tap("^Réglages$", 5):
+        ns = scr("(après appui sur le résultat Réglages)")
+        if has(ns, "^Optimisation$") and has(ns, "^Installation$"): ok("un appui sur le résultat ouvre Atelier › Réglages")
+        else: ko("le résultat « Réglages » n'ouvre pas l'Atelier")
+    tap("^Accueil$", 6); time.sleep(1); key("BUTTON_START"); time.sleep(1.5)
+    if has(scr("(après Start)"), "Rechercher un jeu, un port"): ok("Start ouvre la recherche depuis un autre onglet")
+    else: ko("Start n'ouvre pas la recherche")
+    hide_ime(); nocrash("recherche")
+else: ko("sous-menu Recherche introuvable")
+
 step("Les autres onglets")
-for t in ("Émulateurs", "Mes applis", "Optimisation", "Réglages"):
-    if tap(f"^{t}$", 6): time.sleep(2); scr(f"({t})"); nocrash(f"onglet {t}")
-    else: ko(f"onglet {t} introuvable")
+for m in ("Accueil", "Ports"):
+    if tap(f"^{m}$", 6): time.sleep(2); scr(f"({m})"); shot_ci(f"onglet-{m}"); nocrash(f"onglet {m}")
+    else: ko(f"onglet {m} introuvable")
+ns = scr()
+if has(ns, "^Recomp et décomp$") and has(ns, "^Switch natif$") and has(ns, "^Jeux PC$"): ok("Ports a ses trois sous-menus")
+else: ko("sous-menus de Ports absents")
+# Le jeu factice « Pokemon Rouge (France).gb » est le fichier d'origine d'un port : il doit être reconnu, et ce port passer en tête.
+if has(ns, "^Pokémon Gen 1 Recomp$") and has(ns, "ton fichier du jeu est déjà là"): ok("le fichier du jeu déjà présent est reconnu pour son port")
+else: ko("le port dont le fichier du jeu est présent n'est pas signalé")
+if has(ns, "^Installer$") and tap("^Détails$", 4, ns=ns):
+    ns = scr("(détails d'un port)")
+    if has(ns, "Trouvé : Pokemon Rouge") and has(ns, "Premier lancement"): ok("les étapes du port indiquent le fichier trouvé")
+    else: ko("la fenêtre du port n'indique pas le fichier trouvé")
+    tap("^Fermer$", 4)
+else: ko("boutons « Installer » et « Détails » absents de la liste des ports")
+if tap("^Switch natif$", 5):
+    ns = scr("(Switch natif)")
+    if has(ns, "^Peanuts Native$") and has(ns, "sans émulateur"): ok("Switch natif présente Peanuts Native")
+    else: ko("Peanuts Native absent du sous-menu Switch natif")
+else: ko("sous-menu Switch natif introuvable")
+if tap("^Jeux PC$", 5):
+    time.sleep(2); ns = scr("(Jeux PC)"); shot_ci("ports-pc")
+    if has(ns, "^DroidDeck$") and has(ns, "^Mémoire$") and has(ns, "^Carte graphique$"): ok("Jeux PC : DroidDeck et la vérification de l'appareil")
+    else: ko("Jeux PC : DroidDeck ou la vérification de l'appareil manque")
+    if has(ns, "Revérifier mon appareil"): tap("Revérifier mon appareil", 4, ns=ns); time.sleep(2)
+    nocrash("jeux PC")
+else: ko("sous-menu Jeux PC introuvable")
+tap("^Recomp et décomp$", 5)
+# ---- Atelier : à régler, appareil et profils, mode Salon, copie vers un autre appareil
+if tap("^Atelier$", 6):
+    # L'onglet rouvre son dernier sous-menu : on demande « À régler ».
+    tap("^À régler$", 5); time.sleep(3); ns = scr("(Atelier, à régler)"); shot_ci("a-regler")
+    if has(ns, "^Tout est prêt") and has(ns, "^Lancer l'auto-test complet$"): ok("l'Atelier s'ouvre sur « À régler »")
+    else: ko("« À régler » incomplet")
+    f, cur = find_scroll("^Aucun émulateur pour : ", 4)
+    if f: ok(f"les consoles sans émulateur sont signalées ({f[0]['text'][:70]})")
+    else: ko("les consoles sans émulateur ne sont pas signalées")
+    f, cur = find_scroll("^État de l'installation$", 6)
+    if f: ok("l'état de l'installation est affiché")
+    else: ko("« État de l'installation » introuvable")
+    t = [n["text"] for n in cur]
+    if "Mode Salon" in t: info("mode Salon au démarrage : " + " · ".join(t[t.index("Mode Salon") + 1:t.index("Mode Salon") + 3]))
+    for _ in range(3): swipe_down()
+    if tap("^Appareil et profils$", 5):
+        time.sleep(3); ns = scr("(appareil et profils)"); shot_ci("appareil")
+        if has(ns, "^Ton appareil$") and has(ns, "^Mémoire$") and has(ns, "^Un profil règle tout d'un coup$"): ok("l'appareil est décrit et les profils sont proposés")
+        else: ko("« Appareil et profils » incomplet")
+        f, cur = find_scroll("^Appliquer Éco$", 4)
+        if f:
+            tapn(f[0]); time.sleep(3)
+            for _ in range(12):
+                cur = scr()
+                if has(cur, "^Appliquer Équilibré$"): break
+                time.sleep(1.5)
+            front(); f2, cur = find_scroll("^Appliquer Équilibré$", 3)
+            if f2: ok("un appui applique un profil de puissance (Éco actif, Équilibré de nouveau proposé)"); tapn(f2[0]); time.sleep(6); front()
+            else: ko("le profil Éco n'a pas été appliqué"); scr("(profils après Éco)")
+        else: ko("profils de puissance introuvables")
+        nocrash("profils de puissance")
+        f, cur = find_scroll("^Toujours$", 6)
+        if f:
+            tapn(f[0]); time.sleep(1.5); shot_ci("mode-salon"); f2, cur = find_scroll("^Actif en ce moment\\.$", 3)
+            if f2: ok("le mode Salon s'active")
+            else: ko("le mode Salon ne s'active pas")
+            # « Jamais » pour la suite du test : l'affichage reste le même quel que soit le matériel que la machine de test annonce.
+            f3, cur = find_scroll("^Jamais$", 4)
+            if f3: tapn(f3[0]); time.sleep(1.5)
+        else: ko("réglage du mode Salon introuvable")
+        # Partage : le serveur doit répondre à un autre appareil du réseau avec le bon code, refuser un mauvais, et ne pas lister les jeux.
+        f, cur = find_scroll("^Partager sans les jeux$", 6)
+        if f:
+            tapn(f[0]); time.sleep(4); f2, cur = find_scroll("^PARTAGE OUVERT$", 3); shot_ci("partage")
+            # L'adresse et le code peuvent être sous le bas de l'écran : on descend un peu tant qu'ils ne sont pas lus tous les deux.
+            addr = code = ""
+            for _ in range(3):
+                names = [n["text"] for n in cur]
+                addr = next((t for t in names if re.fullmatch(r"\d+\.\d+\.\d+\.\d+:\d+", t)), "")
+                code = next((t for t in names if re.fullmatch(r"\d{6}", t)), "")
+                if addr and code: break
+                sh("input swipe 960 800 960 620 300"); time.sleep(1.2); cur = scr()
+            if f2 and re.fullmatch(r"\d+\.\d+\.\d+\.\d+:\d+", addr) and re.fullmatch(r"\d{6}", code):
+                ok("le partage s'ouvre avec une adresse locale et un code à 6 chiffres")
+                host, port = addr.split(":")
+                good = sh(f"printf 'GET /manifest?code={code} HTTP/1.0\\r\\n\\r\\n' | nc -w 5 {host} {port}")
+                bad = sh(f"printf 'GET /manifest?code=000000 HTTP/1.0\\r\\n\\r\\n' | nc -w 5 {host} {port}")
+                if "200 OK" in good and "reglages-odinsetup.json" in good and '"p":"Roms/' not in good: ok("avec le bon code : la liste arrive, réglages compris, sans les jeux")
+                else: ko(f"réponse inattendue au bon code : {good[:200]!r}")
+                if "403" in bad and "reglages" not in bad: ok("avec un mauvais code : refus")
+                else: ko(f"un mauvais code n'est pas refusé : {bad[:120]!r}")
+            else: ko(f"partage non ouvert (adresse « {addr} », code « {code} »)"); scr("(partage)")
+            f3, cur = find_scroll("^Arrêter le partage$", 4)
+            if f3:
+                tapn(f3[0]); time.sleep(2); f4, cur = find_scroll("^Partage arrêté", 3)
+                if f4: ok("le partage s'arrête")
+                else: ko("le partage ne s'arrête pas")
+            else: ko("bouton « Arrêter le partage » introuvable")
+            f, cur = find_scroll("^Reprendre des réglages reçus$", 4)
+            if f:
+                tapn(f[0]); time.sleep(3); f2, cur = find_scroll("^Réglages repris : ", 3)
+                if f2: ok(f"les réglages copiés se reprennent ({f2[0]['text'][:80]})")
+                else: ko("les réglages copiés ne se reprennent pas"); scr("(reprise des réglages)")
+            else: ko("bouton « Reprendre des réglages reçus » introuvable")
+        else: ko("bouton de partage introuvable")
+        nocrash("appareil et profils")
+        for _ in range(6): swipe_down()
+    else: ko("sous-menu « Appareil et profils » introuvable")
+else: ko("onglet Atelier introuvable")
+
+# ---- Découvrir : à la une, thèmes, listes GitHub, patchs, homebrew
+if tap("^Découvrir$", 6):
+    time.sleep(1.5); ns = scr("(Découvrir, à la une)"); shot_ci("decouvrir")
+    if has(ns, "^Nouveau pour toi$") and has(ns, "^Téléchargements$") and has(ns, "^Homebrew$"): ok("Découvrir s'ouvre sur « À la une »")
+    else: ko("« À la une » incomplet dans Découvrir")
+    if tap("^Thèmes$", 5):
+        ns = scr("(thèmes)")
+        if has(ns, "^Thème actuel$") and len(has(ns, "^Appliquer$")) >= 3: ok("les thèmes sont proposés, l'actuel est indiqué")
+        else: ko("écran Thèmes incomplet")
+        # Le premier « Appliquer » est celui du deuxième thème (le premier est l'actuel) ; on l'applique, on regarde, puis on remet celui d'origine.
+        if tap("^Appliquer$", 4, ns=ns):
+            time.sleep(1); shot_ci("theme-change"); ns = scr("(thème changé)")
+            names = [n["text"] for n in ns]
+            if "Thème actuel" in names and names.index("Thème actuel") > names.index("Appliquer"): ok("un appui change de thème")
+            else: ko("le thème n'a pas changé")
+            tap("^Appliquer$", 4, ns=ns); time.sleep(1)
+        nocrash("thèmes")
+    else: ko("sous-menu Thèmes introuvable")
+    if tap("^Listes GitHub$", 5):
+        ns = scr("(listes GitHub)"); shot_ci("listes-github")
+        if has(ns, "^kalasyan/recompa$") and has(ns, "^Ajouter un dépôt$") and has(ns, "^Suivre$"): ok("les projets à connaître sont listés, avec « Suivre »")
+        else: ko("écran Listes GitHub incomplet")
+        if tap("^Ajouter un dépôt$", 4, ns=ns):
+            tap("^auteur/depot ou adresse$", 4); sh("input text abc"); time.sleep(1); hide_ime()
+            tap("^Suivre$", 5); time.sleep(1)
+            if has(scr("(dépôt refusé)"), "Dépôt non reconnu"): ok("un dépôt mal écrit est refusé avec une explication")
+            else: ko("aucun message pour un dépôt mal écrit")
+        nocrash("listes GitHub")
+    else: ko("sous-menu Listes GitHub introuvable")
+    # Patch : un vrai fichier IPS posé dans OdinSetup/Patchs, appliqué sur une copie du jeu factice, puis la copie retirée.
+    sh("mkdir -p /sdcard/OdinSetup/Patchs && printf 'PATCH\\000\\000\\000\\000\\002ZZEOF' > '/sdcard/OdinSetup/Patchs/Sonic Test FR.ips'")
+    if tap("^Mods et packs$", 5):
+        time.sleep(2); ns = scr("(mods et packs)"); shot_ci("mods")
+        if has(ns, r"^Sonic Test FR\.ips$") and has(ns, "^Pour : Sonic Test"): ok("le patch posé dans le dossier est trouvé et rattaché à son jeu")
+        else: ko("le patch posé dans OdinSetup/Patchs n'est pas reconnu")
+        if tap("^Appliquer$", 4, ns=ns):
+            time.sleep(4); ns = scr("(après le patch)")
+            made = sh("ls /sdcard/Gaming/Roms/megadrive/").strip().splitlines()
+            copy = [f for f in made if "[Sonic Test FR]" in f]
+            head = sh(f"head -c 2 '/sdcard/Gaming/Roms/megadrive/{copy[0]}'") if copy else ""
+            orig = sh("head -c 2 '/sdcard/Gaming/Roms/megadrive/Sonic Test (Europe).md'")
+            if has(ns, "^Fait : ") and copy and head == "ZZ" and orig != "ZZ": ok(f"patch appliqué sur une copie ({copy[0]}), original intact")
+            else: ko(f"patch : message ou fichiers inattendus (copies {copy}, début de la copie {head!r}, de l'original {orig!r})")
+            f, cur = find_scroll("^Retirer$", 4)
+            if f:
+                tapn(f[0]); time.sleep(4)
+                left = [x for x in sh("ls /sdcard/Gaming/Roms/megadrive/").splitlines() if "[Sonic Test FR]" in x]
+                if not left: ok("la copie patchée se retire, l'original reste")
+                else: ko("la copie patchée n'a pas été retirée")
+            else: ko("bouton « Retirer » de la copie patchée introuvable")
+            for _ in range(3): swipe_down()
+        f, cur = find_scroll("^PCSX2/pcsx2_patches$", 4)
+        if f: ok("les sources à connaître sont listées")
+        else: ko("les sources à connaître manquent dans Mods et packs")
+        for _ in range(4): swipe_down()
+        nocrash("mods et packs")
+    else: ko("sous-menu Mods et packs introuvable")
+    sh("rm -rf /sdcard/OdinSetup/Patchs")
+    if tap("^Homebrew$", 5):
+        time.sleep(6); ns = scr("(homebrew)"); shot_ci("homebrew")
+        if has(ns, "^Des jeux gratuits, proposés par leurs auteurs$") and has(ns, "^Game Boy Advance$") and has(ns, "^Chercher$"): ok("l'écran Homebrew est là")
+        else: ko("écran Homebrew incomplet")
+        got = has(ns, "^Installer$"); err = has(ns, "Catalogue injoignable")
+        info(f"catalogue en ligne : {len(got)} jeu(x) proposés à l'écran" + (f", message : {err[0]['text'][:120]}" if err else "") + "".join(f" | {n['text'][:60]}" for n in ns if "résultat(s)" in n["text"]))
+        nocrash("homebrew")
+    else: ko("sous-menu Homebrew introuvable")
+else: ko("onglet Découvrir introuvable")
+for m, t in (("Découvrir", "Émulateurs"), ("Découvrir", "Mes applis"), ("Atelier", "Optimisation"), ("Atelier", "Réglages")):
+    tap(f"^{m}$", 6)
+    if tap(f"^{t}$", 6): time.sleep(2); scr(f"({m} : {t})"); nocrash(f"sous-menu {t}")
+    else: ko(f"sous-menu {t} introuvable dans {m}")
 
 step("Réglages : tout le contenu, mots de passe masqués, téléchargement sans compte")
 allt = []
@@ -449,10 +787,9 @@ info(f"état de la lecture directe : {d}")
 nocrash("réglages")
 
 step("Installateur puis retour aux outils")
-if tap("Installateur", 6):
+if tap("^Atelier$", 6) and tap("^Installation$", 6):
     ns = scr("(installateur)"); nocrash("installateur")
-    if not tap("Outils|Ma Bibliothèque|Bibliothèque", ns=ns): info("pas de bouton de retour vers les outils repéré"); 
-    scr("(après retour)")
+else: ko("installateur introuvable dans l'Atelier")
 front()
 
 step("Grosse bibliothèque : 600 jeux de plus")
@@ -461,8 +798,8 @@ for d, ext in (("gba", "gba"), ("snes", "sfc"), ("nes", "nes"), ("megadrive", "m
     for i in range(100): mk(d, f"Gros Lot {d} {i:03d} (Europe).{ext}", 2048)
 push("/tmp/roms/.", ROMS + "/")
 ns = scr()
-if not has(ns, "^Ma Bibliothèque$"): info("onglets non visibles")
-tap("^Ma Bibliothèque$", 5)
+if not has(ns, "^Jeux$"): info("onglets non visibles")
+tap("^Jeux$", 5); tap("^Consoles$", 3)
 if not has(scr(), "^Mode console$"): tap("^Liste$", 5)
 t = time.time()
 if not tap("^Actualiser$", 8): ko("Actualiser introuvable")
@@ -480,6 +817,18 @@ if tap("^Mode console$"):
     key("DPAD_RIGHT", "DPAD_RIGHT", "BUTTON_A"); time.sleep(2); ns = scr("(console avec 100 jeux et plus)")
     key(*["DPAD_RIGHT"] * 12, pause=0.25); info(f"position après 12 × ▶ : {pos(scr())}"); nocrash("défilement rapide")
     tap("^Vue : "); key(*["DPAD_DOWN"] * 10, pause=0.25); nocrash("grille de 100 jeux"); tap("^Vue : "); tap("^Vue : ")
+    # Ruban : les pastilles mènent au reste de l'appli ; depuis l'accueil, une console de « Tes consoles » s'ouvre directement.
+    key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban, pastilles)")
+    if has(ns, "^Collections$") and has(ns, "^Recherche$") and tap("^Accueil$", ns=ns):
+        time.sleep(1.5); sh("input swipe 960 850 960 250 300"); time.sleep(1.5); ns = scr("(accueil, bas de page)"); shot_ci("accueil-consoles")
+        c = [n for i, n in enumerate(ns[:-1]) if re.fullmatch(r"\d+", ns[i + 1]["text"]) and re.search("Game Boy|Super N|Mega Drive|NES|Nintendo", n["text"])]
+        if c:
+            tapn(c[0]); time.sleep(3); ns = scr("(après appui sur une console de l'accueil)")
+            if title(ns) == c[0]["text"]: ok(f"l'accueil ouvre directement « {c[0]['text']} » dans Jeux")
+            else: ko(f"console « {c[0]['text']} » demandée depuis l'accueil, titre affiché : « {title(ns)} »")
+        else: ko("« Tes consoles » introuvable en bas de l'accueil")
+        nocrash("console ouverte depuis l'accueil")
+    else: ko("pastilles Accueil / Collections / Recherche absentes du ruban")
 else: ko("« Mode console » introuvable")
 
 step("Android accepte-t-il qu'on accorde la lecture d'un jeu à un émulateur ?")

@@ -111,6 +111,29 @@ class Prefs(context: Context) {
     var dlConsoles: Boolean
         get() = p.getBoolean("dl_consoles", true)
         set(v) { p.edit().putBoolean("dl_consoles", v).apply() }
+    /** Profil de puissance choisi (« eco », « equilibre », « max ») ; vide : celui de l'appareil. */
+    var powerProfile: String
+        get() = p.getString("power_profile", "").orEmpty()
+        set(v) { p.edit().putString("power_profile", v).apply() }
+    /** Mode Salon : « auto » (écran ou manette branché), « on », « off ». */
+    var salonMode: String
+        get() = p.getString("salon_mode", "auto").orEmpty()
+        set(v) { p.edit().putString("salon_mode", v).apply() }
+    /** Couleurs de l'interface (nom du thème). */
+    var theme: String
+        get() = p.getString("theme", "Ambre").orEmpty()
+        set(v) { p.edit().putString("theme", v).apply() }
+    /** Garder, avant chaque mise à jour d'une appli, la version installée pour pouvoir y revenir. */
+    var keepPrevious: Boolean
+        get() = p.getBoolean("keep_previous", true)
+        set(v) { p.edit().putBoolean("keep_previous", v).apply() }
+    /** Texte libre sur plusieurs lignes : dépôts suivis, historique, homebrew installés, copies patchées, mises à jour ignorées. */
+    fun lines(key: String): List<String> = p.getString(key, "").orEmpty().lineSequence().filter { it.isNotBlank() }.toList()
+    fun setLines(key: String, v: List<String>) { p.edit().putString(key, v.joinToString("\n")).apply() }
+    /** Garder aussi la fiche de chaque jeu (année, genre, joueurs, note, résumé). */
+    var dlInfos: Boolean
+        get() = p.getBoolean("dl_infos", true)
+        set(v) { p.edit().putBoolean("dl_infos", v).apply() }
     /** Télécharger aussi les vidéos d'aperçu des jeux depuis ScreenScraper. */
     var dlVideos: Boolean
         get() = p.getBoolean("dl_videos", false)
@@ -135,6 +158,32 @@ class Prefs(context: Context) {
     var favorites: Set<String>
         get() = p.getStringSet("favorites", emptySet()).orEmpty().toSet()
         set(v) { p.edit().putStringSet("favorites", v).apply() }
+    private fun readCounts(key: String): Map<String, Long> = p.getString(key, "").orEmpty().lineSequence()
+        .mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { (k, v) -> v.toLongOrNull()?.let { k to it } } }.toMap()
+    private fun writeCounts(key: String, v: Map<String, Long>) = p.edit().putString(key, v.entries.joinToString("\n") { it.key + "\t" + it.value }).apply()
+    /** Temps de jeu par jeu : chemin → secondes. */
+    var playTotals: Map<String, Long>
+        get() = readCounts("play_totals")
+        set(v) = writeCounts("play_totals", v)
+    /** Temps de jeu par jour : date (AAAA-MM-JJ) → secondes. */
+    var playDays: Map<String, Long>
+        get() = readCounts("play_days")
+        set(v) = writeCounts("play_days", v)
+    /** Nombre de parties par jeu, et date de la dernière (secondes depuis 1970). */
+    var playCounts: Map<String, Long>
+        get() = readCounts("play_counts")
+        set(v) = writeCounts("play_counts", v)
+    var playLast: Map<String, Long>
+        get() = readCounts("play_last")
+        set(v) = writeCounts("play_last", v)
+    /** Jeux marqués « terminé » (chemins). */
+    var finished: Set<String>
+        get() = p.getStringSet("finished", emptySet()).orEmpty().toSet()
+        set(v) { p.edit().putStringSet("finished", v).apply() }
+    /** Collections de l'utilisateur : une par ligne, le nom puis les chemins des jeux, séparés par des tabulations. */
+    var collections: Map<String, List<String>>
+        get() = p.getString("collections", "").orEmpty().lineSequence().filter { it.isNotBlank() }.associate { l -> l.split('\t').let { it[0] to it.drop(1) } }
+        set(v) { p.edit().putString("collections", v.entries.joinToString("\n") { (listOf(it.key) + it.value).joinToString("\t") }).apply() }
     /** Derniers jeux lancés, du plus récent au plus ancien (chemins, un par ligne). */
     var recents: List<String>
         get() = p.getString("recents", "").orEmpty().split('\n').filter { it.isNotEmpty() }

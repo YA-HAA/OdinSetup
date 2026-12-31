@@ -40,6 +40,8 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
     DisposableEffect(ui.appsBusy) { view.keepScreenOn = ui.appsBusy != null; onDispose { view.keepScreenOn = false } }
     LaunchedEffect(Unit) { if (ui.appsRemote.isEmpty()) vm.checkAppUpdates() }
     var confirmUninstall by remember { mutableStateOf<List<String>?>(null) }
+    var confirmRollback by remember { mutableStateOf<EmuChoice?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadRollbacks() }
     val apps = vm.installedApps
     val busy = ui.appsBusy != null || ui.running || ui.resetting
     val updatable = apps.count { vm.appHasUpdate(it) }
@@ -74,14 +76,21 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
             TextButton(vm::clearAppSel, enabled = !busy) { Text("Tout décocher") }
             TextButton({ confirmUninstall = apps.map { it.id } }, enabled = !busy && apps.isNotEmpty()) { Text("Tout désinstaller", color = Color(0xFFFF8A80)) }
         }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            TextButton({ vm.setKeepPrevious(!ui.keepPrevious) }, enabled = !busy) { Text("Garder la version d'avant : " + if (ui.keepPrevious) "oui" else "non") }
+            if (ui.rollbacks.isNotEmpty()) TextButton(vm::clearRollbacks, enabled = !busy) { Text("Vider les versions gardées (${ui.rollbacks.size})") }
+        }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             if (apps.isEmpty()) item { Text("Aucun émulateur du catalogue n'est installé.", style = MaterialTheme.typography.bodySmall) }
             items(apps, key = { it.id }) { e ->
                 val remote = ui.appsRemote[e.id]
+                val previous = vm.previousOf(e)
+                val heldVersion = ui.held[e.id]
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(e.id in ui.appsSel, { vm.toggleAppSel(e.id) }, enabled = !busy)
                     Column(Modifier.weight(1f)) {
                         Text(e.name, style = MaterialTheme.typography.titleSmall)
+                        if (heldVersion != null && heldVersion == remote) Text("Mise à jour v$heldVersion mise de côté après ton retour en arrière.", color = Color(0xFF7CC4F2), style = MaterialTheme.typography.bodySmall)
                         Text(
                             when {
                                 vm.appHasUpdate(e) -> "v${e.installedVersion} → v$remote disponible"
@@ -91,10 +100,22 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
                             color = if (vm.appHasUpdate(e)) Color(0xFFFFB74D) else Color(0xFFB0B0BA), style = MaterialTheme.typography.bodySmall,
                         )
                     }
+                    if (heldVersion != null && heldVersion == remote) TextButton({ vm.unhold(e.id) }, enabled = !busy) { Text("La reproposer") }
+                    if (previous != null) TextButton({ confirmRollback = e }, enabled = !busy) { Text("Revenir à la v$previous") }
                 }
             }
             items(ui.appsLog) { l -> Text(l.text, color = if (l.error) Color(0xFFFF6B6B) else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall) }
         }
+    }
+
+    confirmRollback?.let { e ->
+        AlertDialog(
+            onDismissRequest = { confirmRollback = null },
+            title = { Text("Revenir à la version d'avant ?") },
+            text = { Text("${e.name} : la version ${vm.previousOf(e).orEmpty()}, gardée avant la dernière mise à jour, est réinstallée par-dessus. Rien n'est désinstallé, tes réglages et tes sauvegardes restent en place. Si Android refuse ce retour, rien n'est modifié et l'appli te le dit.") },
+            confirmButton = { TextButton({ vm.rollback(e); confirmRollback = null }) { Text("Revenir en arrière") } },
+            dismissButton = { TextButton({ confirmRollback = null }) { Text("Annuler") } },
+        )
     }
 
     confirmUninstall?.let { ids ->

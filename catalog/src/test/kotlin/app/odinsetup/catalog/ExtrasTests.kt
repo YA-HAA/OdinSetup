@@ -39,4 +39,20 @@ class ExtrasTests {
         assertTrue(s.getValue("PC Engine CD").present)
         assertFalse(s.getValue("Sega CD / Mega-CD").present)
     }
+
+    @Test fun portsRecognizeTheUsersOwnGameFile() {
+        val gen1 = PortCatalog.byId.getValue("extra.pokemongen1")
+        assertTrue(PortCatalog.matches(gen1, "gb", "Pokemon Rouge (France).gb"))
+        assertTrue(PortCatalog.matches(gen1, "gb", "Pokémon - Version Bleue (France).gb"))
+        assertFalse(PortCatalog.matches(gen1, "gbc", "Pokemon Rouge (France).gb"))
+        val soh = PortCatalog.byId.getValue(CatalogExtras.SOH)
+        assertTrue(PortCatalog.matches(soh, "n64", "Legend of Zelda, The - Ocarina of Time (Europe) (En,Fr,De).z64"))
+        assertFalse(PortCatalog.matches(soh, "n64", "Legend of Zelda, The - Majora's Mask (Europe).z64"))
+        // Jeu PC : pas de dossier de ROMs à fouiller.
+        assertFalse(PortCatalog.matches(PortCatalog.byId.getValue("extra.devilutionx"), "", "diabdat.mpq"))
+        // Un identifiant et un dépôt par port, tous rangés dans Ports et appris à la première installation.
+        assertEquals(PortCatalog.all.size, PortCatalog.all.map { it.id }.toSet().size)
+        assertEquals(PortCatalog.all.size, PortCatalog.all.map { it.repo.lowercase() }.toSet().size)
+        assertTrue(PortCatalog.all.all { it.id in CatalogExtras.learnable && it.repo.count { c -> c == '/' } == 1 })
+    }
 }

@@ -19,17 +19,16 @@ object CatalogExtras {
     const val TWOSHIP = "extra.2ship2harkinian"
     const val PEANUTS = "extra.peanutsnative"
 
+    /** FullDex, Recompa et Peanuts Native, puis les ports de [PortCatalog] (dont Ship of Harkinian et 2 Ship 2 Harkinian). */
     val apps: List<ObtainiumApp> = listOf(
         gh(FULLDEX, "FullDex (Pokémon DS/3DS en 16:9)", "mamesj/fulldex", "android"),
         gh(RECOMPA, "Recompa (catalogue de ports natifs)", "kalasyan/recompa"),
-        gh(SOH, "Ship of Harkinian (Zelda OoT, port Android)", "Waterdish/Shipwright-Android"),
-        gh(TWOSHIP, "2Ship2Harkinian (Zelda MM, port Android)", "Waterdish/2ship2harkinian-Android"),
         // Jeux Switch recompilés en natif (pas un émulateur). Demande tes propres clés, firmware et jeux ; Android 13+, Snapdragon, 12 Go de RAM.
         gh(PEANUTS, "Peanuts Native (jeux Switch en natif)", "igawa6/peanuts-native"),
-    )
+    ) + PortCatalog.apps
 
     /** Entrées dont le nom de paquet n'est pas connu d'avance : il est retenu à la première installation. */
-    val learnable: Set<String> = setOf(FULLDEX, SOH, TWOSHIP, PEANUTS)
+    val learnable: Set<String> = setOf(FULLDEX, PEANUTS) + PortCatalog.all.map { it.id }
 
     val learned = ConcurrentHashMap<String, String>()
     @Volatile var onLearn: (String, String) -> Unit = { _, _ -> }
