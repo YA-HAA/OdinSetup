@@ -266,6 +266,8 @@ game (
             scrub("-d 'content://x/tree/primary%3ARoms/document/primary%3ARoms%2Fgba%2FPokemon%20-%20Rouge%20Feu%20(France).gba'"))
         assertEquals("/storage/emulated/0/Roms/switch/jeu.nsp ok", scrub("/storage/emulated/0/Roms/switch/Mon Jeu [0100].nsp ok"))
         assertEquals("switch .nsp : nom", scrub("switch .nsp : nom"))
+        val line = "2 chargée(s) / 0 en échec · 1 × format compressé (.chd) : numéro de série non lisible"
+        assertEquals(line, scrub(line))
         assertEquals("libmain.so et config.ini", scrub("libmain.so et config.ini"))
     }
 }

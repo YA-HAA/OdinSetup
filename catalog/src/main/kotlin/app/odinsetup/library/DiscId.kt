@@ -412,7 +412,7 @@ class DiscIdentifier(private val files: FileAccess, private val http: Http, priv
                 val data = need(path, z.firstBlock, n, size) ?: return DiscInfo(broken = "fichier .gcz incomplet ou tronqué")
                 from((if (z.compressed) DiscFormats.inflateStart(data, 0x80) else data)?.let { DiscFormats.nintendo(it) })
             }
-            else -> DiscInfo(note = "format .$ext : numéro de série non lisible")
+            else -> DiscInfo(note = "format inconnu (.$ext) : numéro de série non lisible")
         }
     }
 
@@ -535,7 +535,7 @@ class DiscIdentifier(private val files: FileAccess, private val http: Http, priv
                 val s = need(target, 0, 0x80, tSize)?.let { DiscFormats.sega(it) }
                 if (s == null) DiscInfo(note = "en-tête Sega introuvable au début de la piste") else DiscInfo(s.product, s.disc)
             }
-            else -> DiscInfo(note = "format .$ext : numéro de série non lisible")
+            else -> DiscInfo(note = "format inconnu (.$ext) : numéro de série non lisible")
         }
     }
 
