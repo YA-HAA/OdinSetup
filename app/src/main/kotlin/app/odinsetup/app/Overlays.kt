@@ -65,11 +65,11 @@ internal object OverlayTable {
 /** Support dessiné par un overlay : la jaquette est posée dessous, l'overlay (cartouche ou disque) par-dessus. Un disque tourne avec [spin]. */
 @Composable
 internal fun OverlayView(
-    ov: Overlay, overlayFile: String, url: String?, title: String, width: Dp, spin: Float, tiltY: Float, near: Float,
+    ov: Overlay, overlayFile: String, url: String?, title: String, width: Dp, spin: () -> Float, tiltY: Float, near: Float,
     modifier: Modifier = Modifier, onCoverError: (String) -> Unit = {},
 ) {
     if (ov.disc) {
-        Box(modifier.size(width).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; rotationZ = spin }.shadow((3f + 17f * near).dp, CircleShape, clip = false)) {
+        Box(modifier.size(width).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen; rotationZ = spin() }.shadow((3f + 17f * near).dp, CircleShape, clip = false)) {
             Box(Modifier.fillMaxSize().clip(CircleShape).background(Color(0xFF1B1E24))) {
                 url?.let { AsyncImage(it, title, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, onError = { e -> onCoverError(e.result.throwable.toString()) }) }
             }
@@ -91,14 +91,14 @@ internal fun OverlayView(
 
 /** Image de support scannée (Skraper / ScreenScraper « support-2D ») : le vrai disque ou la vraie cartouche, avec sa jaquette imprimée. Un disque tourne avec [spin]. */
 @Composable
-internal fun ScanView(file: String, disc: Boolean, width: Dp, spin: Float, modifier: Modifier = Modifier) {
+internal fun ScanView(file: String, disc: Boolean, width: Dp, spin: () -> Float, modifier: Modifier = Modifier) {
     if (!disc) {
         AsyncImage(java.io.File(file), null, modifier = modifier.size(width), imageLoader = svgLoader(), contentScale = ContentScale.Fit)
         return
     }
     // Le disque tourne, mais la lumière qui s'y reflète ne tourne pas avec lui : deux éclats fixes, comme sur un vrai disque.
     Box(modifier.size(width)) {
-        AsyncImage(java.io.File(file), null, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = spin }, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
+        AsyncImage(java.io.File(file), null, modifier = Modifier.fillMaxSize().graphicsLayer { rotationZ = spin() }, imageLoader = svgLoader(), contentScale = ContentScale.Fit)
         Canvas(Modifier.fillMaxSize()) { discSheen() }
     }
 }

@@ -46,11 +46,20 @@ internal object FixedMotion : MotionDurationScale {
     override val scaleFactor: Float = 1f
 }
 
-/** Horloge 0..1 qui boucle toutes les [periodMs] ms, indépendante de l'échelle d'animation du système. */
+/**
+ * Horloge 0..1 qui boucle toutes les [periodMs] ms, indépendante de l'échelle d'animation du système. À lire dans un calque (« graphicsLayer »)
+ * plutôt qu'en composant. [fps] : nombre d'images par seconde utile à une animation lente ; 0 = à chaque image de l'écran. [running] faux : arrêtée.
+ */
 @Composable
-internal fun rememberClock(periodMs: Int): State<Float> = produceState(0f, periodMs) {
-    while (true) withFrameMillis { value = (it % periodMs) / periodMs.toFloat() }
+internal fun rememberClock(periodMs: Int, fps: Int = 0, running: Boolean = true): State<Float> = produceState(0f, periodMs, fps, running) {
+    while (running) {
+        withFrameMillis { value = (it % periodMs) / periodMs.toFloat() }
+        if (fps > 0) kotlinx.coroutines.delay(1000L / fps - 8)
+    }
 }
+
+/** Un support qui ne tourne pas. */
+internal val NoSpin: () -> Float = { 0f }
 
 internal enum class CartShape { GB, WIDE, NECK, CARD }
 
@@ -59,6 +68,8 @@ internal class CartSpec(
     val width: Int, val ratio: Float, val shape: CartShape,
     val lx: Float, val ly: Float, val lw: Float, val lh: Float,
     val ridgesTop: Boolean = false, val ridgesSide: Boolean = false,
+    /** Contacts en haut de l'étiquette (carte PC Engine), au lieu d'en bas. */
+    val contactsTop: Boolean = false,
 )
 
 internal fun cartSpec(system: String): CartSpec = when (system) {
@@ -73,7 +84,7 @@ internal fun cartSpec(system: String): CartSpec = when (system) {
     "switch" -> CartSpec(120, 1.45f, CartShape.CARD, 0.10f, 0.08f, 0.80f, 0.62f)
     "psp" -> CartSpec(150, 1.05f, CartShape.CARD, 0.12f, 0.12f, 0.76f, 0.58f)
     "psvita" -> CartSpec(110, 1.50f, CartShape.CARD, 0.10f, 0.08f, 0.80f, 0.58f)
-    "pcengine" -> CartSpec(120, 1.55f, CartShape.CARD, 0.10f, 0.08f, 0.80f, 0.56f)
+    "pcengine" -> CartSpec(120, 1.55f, CartShape.CARD, 0.10f, 0.34f, 0.80f, 0.58f, contactsTop = true)
     "arcade" -> CartSpec(190, 0.90f, CartShape.NECK, 0.10f, 0.22f, 0.80f, 0.48f, ridgesTop = true)
     else -> CartSpec(160, 1.10f, CartShape.GB, 0.14f, 0.10f, 0.72f, 0.56f, ridgesSide = true)
 }
@@ -132,7 +143,7 @@ internal fun CartridgeView(
                     drawRect(Color.Black.copy(alpha = 0.35f), Offset(w * 0.1f, hh * 0.80f), Size(w * 0.8f, hh * 0.2f))
                     for (i in 0 until 14) drawRect(gold, Offset(w * (0.14f + i * 0.055f), hh * 0.9f), Size(w * 0.03f, hh * 0.1f))
                 }
-                CartShape.CARD -> for (i in 0 until 8) drawRect(gold, Offset(w * (0.18f + i * 0.09f), hh * 0.93f), Size(w * 0.05f, hh * 0.07f))
+                CartShape.CARD -> for (i in 0 until 8) drawRect(gold, Offset(w * (0.18f + i * 0.09f), if (spec.contactsTop) 0f else hh * 0.93f), Size(w * 0.05f, hh * 0.07f))
                 else -> {
                     drawRoundRect(Color.Black.copy(alpha = 0.32f), Offset(w * 0.22f, hh * 0.80f), Size(w * 0.56f, hh * 0.13f), androidx.compose.ui.geometry.CornerRadius(8f))
                     for (i in 0 until 12) drawRect(gold, Offset(w * (0.2f + i * 0.05f), hh * 0.95f), Size(w * 0.03f, hh * 0.05f))

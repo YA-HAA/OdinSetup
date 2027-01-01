@@ -48,7 +48,8 @@ private fun glyphsFor(system: String, accent: Color): List<Glyph> = when (system
 @Composable
 internal fun FloatingBackground(system: String, mode: String, logo: String?, accent: Color) {
     if (mode == "none") return
-    val clock by rememberClock(90000)
+    // Lue dans les calques seulement, trente fois par seconde : le fond flotte sans recomposer l'écran.
+    val clock = rememberClock(90000, fps = 30)
     val glyphs = glyphsFor(system, accent)
     val showButtons = mode == "buttons" || mode == "mix" || logo == null
     val logoCount = when { logo == null -> 0; mode == "logo" -> 4; mode == "mix" -> 2; else -> 0 }
@@ -56,26 +57,29 @@ internal fun FloatingBackground(system: String, mode: String, logo: String?, acc
         val w = maxWidth; val h = maxHeight
         if (showButtons) for (i in 0 until 14) {
             val g = glyphs[i % glyphs.size]
-            val x = ((i * 0.618f) + clock * (1 + i % 3)) % 1f
-            val y = ((i * 0.382f) + clock * (1 + (i + 1) % 2)) % 1f
-            val a = (sin(PI * x) * sin(PI * y)).toFloat().coerceIn(0f, 1f)
             val sz = (26 + (i % 4) * 8).dp
             val dir = if (i % 2 == 0) 1f else -1f
             Box(
                 Modifier.size(sz).graphicsLayer {
+                    val t = clock.value
+                    val x = ((i * 0.618f) + t * (1 + i % 3)) % 1f
+                    val y = ((i * 0.382f) + t * (1 + (i + 1) % 2)) % 1f
+                    val a = (sin(PI * x) * sin(PI * y)).toFloat().coerceIn(0f, 1f)
                     translationX = x * w.toPx() - sz.toPx() / 2f; translationY = y * h.toPx() - sz.toPx() / 2f
-                    rotationZ = clock * 360f * dir * (1 + i % 2); alpha = 0.34f * a
+                    rotationZ = t * 360f * dir * (1 + i % 2); alpha = 0.34f * a
                 }.then(if (g.ring) Modifier.border(BorderStroke(2.dp, g.color), CircleShape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) { Text(g.text, color = g.color, fontSize = (sz.value * (if (g.ring) 0.5f else 0.9f)).sp, fontWeight = FontWeight.Bold) }
         }
         if (logo != null) for (i in 0 until logoCount) {
-            val x = ((i * 0.37f) + clock * (1 + i % 2)) % 1f
-            val y = (0.15f + i * 0.28f + sin(2.0 * PI * (clock + i * 0.25)).toFloat() * 0.04f) % 1f
-            val a = sin(PI * x).toFloat().coerceIn(0f, 1f)
             AsyncImage(
                 java.io.File(logo), null,
-                modifier = Modifier.size(220.dp).graphicsLayer { translationX = x * (w.toPx() + 440.dp.toPx()) - 330.dp.toPx(); translationY = y * h.toPx() - 110.dp.toPx(); alpha = 0.10f * a },
+                modifier = Modifier.size(220.dp).graphicsLayer {
+                    val t = clock.value
+                    val x = ((i * 0.37f) + t * (1 + i % 2)) % 1f
+                    val y = (0.15f + i * 0.28f + sin(2.0 * PI * (t + i * 0.25)).toFloat() * 0.04f) % 1f
+                    val a = sin(PI * x).toFloat().coerceIn(0f, 1f)
+                    translationX = x * (w.toPx() + 440.dp.toPx()) - 330.dp.toPx(); translationY = y * h.toPx() - 110.dp.toPx(); alpha = 0.10f * a },
                 imageLoader = svgLoader(), contentScale = ContentScale.Fit,
             )
         }
