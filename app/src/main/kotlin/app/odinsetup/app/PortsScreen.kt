@@ -75,17 +75,17 @@ private fun play(vm: AppViewModel, ui: AppUi, e: EmuChoice) { libraryPort(ui, e)
 @Composable
 private fun RecompList(vm: AppViewModel, ui: AppUi) {
     // Chaque port retrouve son entrée du catalogue par son identifiant, ou par l'adresse de son dépôt si le pack communautaire le liste déjà sous un autre nom.
-    val byId = remember(ui.emulators) {
+    val byId = remember(ui.emulators, ui.ports) {
         val ids = ui.emulators.associateBy { it.id }; val urls = ui.emulators.associateBy { it.url }
-        PortCatalog.all.mapNotNull { p -> (ids[p.id] ?: urls[p.url.lowercase()])?.let { p.id to it } }.toMap() + listOfNotNull(ids[CatalogExtras.RECOMPA]?.let { CatalogExtras.RECOMPA to it })
+        ui.ports.mapNotNull { p -> (ids[p.id] ?: urls[p.url.lowercase()])?.let { p.id to it } }.toMap() + listOfNotNull(ids[CatalogExtras.RECOMPA]?.let { CatalogExtras.RECOMPA to it })
     }
     // Le fichier du jeu d'origine, s'il est déjà dans les dossiers de jeux de l'utilisateur : rien n'est téléchargé, on le lui montre seulement.
-    val files = remember(ui.library) {
+    val files = remember(ui.library, ui.ports) {
         val bySystem = ui.library.groupBy { it.system }
-        PortCatalog.all.associate { p -> p.id to bySystem[p.system].orEmpty().firstOrNull { PortCatalog.matches(p, it.system, it.fileName) } }
+        ui.ports.associate { p -> p.id to bySystem[p.system].orEmpty().firstOrNull { PortCatalog.matches(p, it.system, it.fileName) } }
     }
     val ports = remember(byId, files) {
-        PortCatalog.all.sortedWith(compareBy({ byId[it.id]?.installedVersion == null }, { files[it.id] == null }, { it.name.lowercase() }))
+        ui.ports.sortedWith(compareBy({ byId[it.id]?.installedVersion == null }, { files[it.id] == null }, { it.name.lowercase() }))
     }
     var guide by remember { mutableStateOf<PortInfo?>(null) }
     val installed = ports.count { byId[it.id]?.installedVersion != null }
@@ -95,7 +95,7 @@ private fun RecompList(vm: AppViewModel, ui: AppUi) {
             Column {
                 Text("Des jeux refaits pour tourner sans émulateur", color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Text(
-                    "$installed installé(s) sur ${ports.size} au catalogue. Chaque port vient du dépôt de son auteur et demande ta propre copie du jeu : l'appli ne télécharge jamais le jeu.",
+                    "${nb(installed, "installé")} sur ${ports.size}. La liste et les versions se mettent à jour toutes seules. Chaque port vient de son auteur et demande ta propre copie du jeu.",
                     color = Skin.muted, fontSize = 13.sp, lineHeight = 17.sp,
                 )
             }
@@ -115,7 +115,7 @@ private fun RecompList(vm: AppViewModel, ui: AppUi) {
                 else -> "Installé · fichier du jeu à fournir"
             }
             PortRow(
-                p.name, p.game + (if (p.system.isNotEmpty()) " · " + RomSystems.label(p.system) else " · jeu PC"), state,
+                p.name + if (app.odinsetup.catalog.OnlineLists.isNew(p.added)) " · nouveau" else "", p.game + (if (p.system.isNotEmpty()) " · " + RomSystems.label(p.system) else " · jeu PC"), state,
                 good = isIn && file != null,
             ) {
                 if (isIn && e != null) {

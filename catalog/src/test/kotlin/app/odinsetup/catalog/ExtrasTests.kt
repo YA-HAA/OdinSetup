@@ -51,7 +51,7 @@ class ExtrasTests {
         // Jeu PC : pas de dossier de ROMs à fouiller.
         assertFalse(PortCatalog.matches(PortCatalog.byId.getValue("extra.devilutionx"), "", "diabdat.mpq"))
         // Un identifiant et un dépôt par port, tous rangés dans Ports et appris à la première installation.
-        assertEquals(PortCatalog.all.size, PortCatalog.all.map { it.id }.toSet().size)
+        assertEquals(PortCatalog.all.size, PortCatalog.byId.size)
         assertEquals(PortCatalog.all.size, PortCatalog.all.map { it.repo.lowercase() }.toSet().size)
         assertTrue(PortCatalog.all.all { it.id in CatalogExtras.learnable && it.repo.count { c -> c == '/' } == 1 })
     }

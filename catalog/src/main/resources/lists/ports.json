@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "ports": [
+    {"id": "extra.shipofharkinian", "name": "Ship of Harkinian", "game": "Zelda : Ocarina of Time", "system": "n64", "repo": "Waterdish/Shipwright-Android", "keywords": ["ocarina"]},
+    {"id": "extra.2ship2harkinian", "name": "2Ship2Harkinian", "game": "Zelda : Majora's Mask", "system": "n64", "repo": "Waterdish/2ship2harkinian-Android", "keywords": ["majora"]},
+    {"id": "extra.spaghettikart", "name": "SpaghettiKart", "game": "Mario Kart 64", "system": "n64", "repo": "izzy2lost/SpaghettiKart", "keywords": ["mario kart 64"]},
+    {"id": "extra.starship", "name": "Starship", "game": "Star Fox 64", "system": "n64", "repo": "izzy2lost/Starship", "keywords": ["star fox 64", "starfox 64", "lylat wars"]},
+    {"id": "extra.ghostship", "name": "Ghostship", "game": "Super Mario 64", "system": "n64", "repo": "izzy2lost/Ghostship", "keywords": ["super mario 64"]},
+    {"id": "extra.perfectdark", "name": "Perfect Dark", "game": "Perfect Dark", "system": "n64", "repo": "izzy2lost/perfect_dark", "keywords": ["perfect dark"]},
+    {"id": "extra.battleship", "name": "BattleShip", "game": "Super Smash Bros.", "system": "n64", "repo": "JRickey/BattleShip", "keywords": ["smash bros"]},
+    {"id": "extra.banjorecomp", "name": "Banjo Recomp", "game": "Banjo-Kazooie", "system": "n64", "repo": "AurelioB/BanjoRecomp-Android", "keywords": ["banjo-kazooie", "banjo kazooie"]},
+    {"id": "extra.goemon64", "name": "Goemon 64 Recomp", "game": "Mystical Ninja Starring Goemon", "system": "n64", "repo": "ogdanimal/Goemon64Recomp-Android", "keywords": ["goemon", "mystical ninja"]},
+    {"id": "extra.harvestmoon64", "name": "Harvest Moon 64 Recomp", "game": "Harvest Moon 64", "system": "n64", "repo": "igawa6/HarvestMoon64Recomp", "keywords": ["harvest moon 64"]},
+    {"id": "extra.cvlod", "name": "Castlevania LoD Recomp", "game": "Castlevania : Legacy of Darkness", "system": "n64", "repo": "sergiomanzur/cvlod_recomp", "keywords": ["legacy of darkness"]},
+    {"id": "extra.symphony", "name": "Symphony Recomp", "game": "Castlevania : Symphony of the Night", "system": "psx", "repo": "sergiomanzur/SymphonyRecomp", "keywords": ["symphony of the night"]},
+    {"id": "extra.crash", "name": "Crash Bandicoot", "game": "Crash Bandicoot", "system": "psx", "repo": "Matteo842/CrashBandicoot-Launcher", "keywords": ["crash bandicoot"]},
+    {"id": "extra.ctr", "name": "CTR natif", "game": "Crash Team Racing", "system": "psx", "repo": "Simon358/ctr-native-android", "keywords": ["crash team racing"]},
+    {"id": "extra.silenthill", "name": "Silent Hill", "game": "Silent Hill", "system": "psx", "repo": "SlickAmogus/silent-hill-decomp", "keywords": ["silent hill"]},
+    {"id": "extra.supermetroid", "name": "Super Metroid", "game": "Super Metroid", "system": "snes", "repo": "Raekwon1603/super_metroid-android", "keywords": ["super metroid"]},
+    {"id": "extra.zelda3", "name": "Zelda 3", "game": "Zelda : A Link to the Past", "system": "snes", "repo": "samyost1/zelda3-android", "keywords": ["link to the past"]},
+    {"id": "extra.minishcap", "name": "The Minish Cap", "game": "Zelda : The Minish Cap", "system": "gba", "repo": "samyost1/tmc-android", "keywords": ["minish cap"]},
+    {"id": "extra.pokemongen1", "name": "Pokémon Gen 1 Recomp", "game": "Pokémon Rouge et Bleu", "system": "gb", "repo": "bryanthaboi/gen1recomp", "keywords": ["pokemon red", "pokemon blue", "pokemon rouge", "pokemon bleu", "pokemon - version rouge", "pokemon - version bleue", "pokemon - red", "pokemon - blue"]},
+    {"id": "extra.pokemongen2", "name": "Gen 2 Recomped", "game": "Pokémon Or, Argent et Cristal", "system": "gbc", "repo": "UNDERdecoded/Gen2Recomped", "keywords": ["pokemon gold", "pokemon silver", "pokemon crystal", "pokemon or", "pokemon argent", "pokemon cristal", "pokemon - version or", "pokemon - version argent", "pokemon - version cristal", "pokemon - gold", "pokemon - silver", "pokemon - crystal"]},
+    {"id": "extra.dusklight", "name": "Dusklight", "game": "Zelda : Twilight Princess", "system": "gc", "repo": "TwilitRealm/dusklight", "keywords": ["twilight princess"]},
+    {"id": "extra.kartpad", "name": "KartPad", "game": "Mario Kart Wii", "system": "wii", "repo": "chrissotraidis/kartpad", "keywords": ["mario kart wii"]},
+    {"id": "extra.devilutionx", "name": "DevilutionX", "game": "Diablo", "system": "", "repo": "diasurgical/DevilutionX", "keywords": [], "needs": "le fichier DIABDAT.MPQ de ta copie de Diablo"},
+    {"id": "extra.openmw", "name": "OpenMW", "game": "The Elder Scrolls III : Morrowind", "system": "", "repo": "xyzz/openmw-android", "keywords": [], "needs": "le dossier « Data Files » de ta copie de Morrowind"},
+    {"id": "extra.simpsons", "name": "The Simpsons : Hit & Run", "game": "The Simpsons : Hit & Run", "system": "", "repo": "Carlox33/The-Simpsons-Hit-and-Run-Android", "keywords": [], "needs": "les fichiers de ta copie PC du jeu"}
+  ]
+}

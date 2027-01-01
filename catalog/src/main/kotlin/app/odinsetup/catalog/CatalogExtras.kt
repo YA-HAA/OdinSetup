@@ -20,15 +20,16 @@ object CatalogExtras {
     const val PEANUTS = "extra.peanutsnative"
 
     /** FullDex, Recompa et Peanuts Native, puis les ports de [PortCatalog] (dont Ship of Harkinian et 2 Ship 2 Harkinian). */
-    val apps: List<ObtainiumApp> = listOf(
+    private val own: List<ObtainiumApp> = listOf(
         gh(FULLDEX, "FullDex (Pokémon DS/3DS en 16:9)", "mamesj/fulldex", "android"),
         gh(RECOMPA, "Recompa (catalogue de ports natifs)", "kalasyan/recompa"),
         // Jeux Switch recompilés en natif (pas un émulateur). Demande tes propres clés, firmware et jeux ; Android 13+, Snapdragon, 12 Go de RAM.
         gh(PEANUTS, "Peanuts Native (jeux Switch en natif)", "igawa6/peanuts-native"),
-    ) + PortCatalog.apps
+    )
+    val apps: List<ObtainiumApp> get() = own + PortCatalog.apps
 
     /** Entrées dont le nom de paquet n'est pas connu d'avance : il est retenu à la première installation. */
-    val learnable: Set<String> = setOf(FULLDEX, PEANUTS) + PortCatalog.all.map { it.id }
+    val learnable: Set<String> get() = setOf(FULLDEX, PEANUTS) + PortCatalog.byId.keys
 
     /** Vrai si le paquet de cette entrée s'apprend à l'installation : les ports ci-dessus et les dépôts ajoutés par l'utilisateur. */
     fun isLearnable(id: String): Boolean = id in learnable || isCustom(id)
