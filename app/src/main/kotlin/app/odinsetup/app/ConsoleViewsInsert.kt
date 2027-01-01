@@ -98,11 +98,12 @@ internal class TraySpec(
  * positif : elle descend vers la droite) ; [way] : sens dans lequel le support avance (90 : il descend tout droit, 0 : vers la droite,
  * négatif : il monte) ; [flat] : écrasement du support dans ce sens-là (1 : vu de face, 0,5 : couché) ; [depth] : ce qui s'enfonce après
  * le déclic, en largeurs de support ; [disc] : c'est un disque qui entre, quel que soit le support du jeu ; [coin] : une pièce (borne
- * d'arcade) ; [screen] : l'écran qui s'allume ensuite, s'il y en a un sur la vue.
+ * d'arcade) ; [screen] : l'écran qui s'allume ensuite, s'il y en a un sur la vue ; [topFirst] : le support entre par le haut de son étiquette
+ * (carte PC Engine : ses contacts sont de ce côté-là, et le joueur lit l'étiquette à l'endroit).
  */
 internal class SlotSpec(
     val cx: Float, val cy: Float, val rx: Float, val slant: Float = 0f, val way: Float = 90f, val flat: Float = 0.9f, val depth: Float = 0.3f,
-    val disc: Boolean = false, val coin: Boolean = false, val screen: PhotoScreen? = null,
+    val disc: Boolean = false, val coin: Boolean = false, val screen: PhotoScreen? = null, val topFirst: Boolean = false,
 )
 
 /** Écran clair par défaut : la console démarre sur fond sombre (seul un écran vert garde sa teinte). */
@@ -148,7 +149,7 @@ internal fun slotSpec(system: String): SlotSpec? = when (system) {
     "mastersystem" -> SlotSpec(0.68f, 0.255f, 0.109f, slant = 9.7f)
     "sega32x" -> SlotSpec(0.71f, 0.095f, 0.152f, slant = 11.1f)
     // Carte ou cartouche couchée, poussée par l'avant.
-    "pcengine" -> SlotSpec(0.482f, 0.438f, 0.134f, slant = 17.4f, way = -62f, flat = 0.75f, depth = 1f)
+    "pcengine" -> SlotSpec(0.482f, 0.438f, 0.134f, slant = 17.4f, way = -62f, flat = 0.75f, depth = 1f, topFirst = true)
     "nes" -> SlotSpec(0.378f, 0.438f, 0.177f, slant = 10.1f, way = -39f, flat = 0.585f, depth = 0.75f)
     // Disque avalé par la fente.
     "wii" -> SlotSpec(0.265f, 0.465f, 0.385f, slant = 93.5f, way = -18f, flat = 0.53f, depth = 1.1f, disc = true)
@@ -416,6 +417,10 @@ internal fun SlotInsert(
         val push = (click * 2.2f).coerceAtMost(1f)
         val bounce = if (click > 0.45f && spec.depth < 0.6f) sin((click - 0.45f) / 0.55f * Math.PI).toFloat() * -w * 0.02f else 0f
         val tau = -(1f - drop) * w * 1.9f + push * spec.depth * w + bounce
+        // Un support qui s'enfonce vers le fond (en montant dans l'image) serait vu comme dans un miroir : on le remet à l'endroit. Carte PC Engine
+        // et disques : étiquette lisible, c'est le haut qui entre. Cartouche NES : les contacts entrent, l'étiquette est à l'envers pour le joueur.
+        val mirrored = ux * vy - uy * vx < 0f
+        val facing = if (!mirrored) Modifier else if (spec.topFirst || spec.disc) Modifier.graphicsLayer { scaleY = -1f } else Modifier.graphicsLayer { scaleX = -1f }
         // Point (x, y) du support → fente + (x − w/2)·u + (y − hauteur + avancée)·v.
         val m = Matrix()
         m.values[0] = ux; m.values[1] = uy; m.values[4] = vx; m.values[5] = vy
@@ -451,7 +456,7 @@ internal fun SlotInsert(
                     Box(
                         Modifier.size(dp(w), dp(boxH)).drawWithContent { withTransform({ transform(m) }) { this@drawWithContent.drawContent() } },
                         contentAlignment = Alignment.BottomCenter,
-                    ) { support(dp(w), Modifier) }
+                    ) { support(dp(w), facing) }
                 }
             }
             if (scr != null && boot > 0f) {
