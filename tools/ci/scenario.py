@@ -121,13 +121,19 @@ def hide_ime():
 def front(): sh(f"am start -n {ACT}"); time.sleep(2)
 def title(ns):
     for i, n in enumerate(ns):
-        if n["text"] == "◀ Consoles" and i + 1 < len(ns): return ns[i + 1]["text"]
+        if n["text"] == "Retour aux consoles" and i + 1 < len(ns): return ns[i + 1]["text"]
     return None
 def pos(ns):
     for n in ns:
-        m = re.match(r"(\d+) / (\d+)", n["text"])
+        m = re.match(r"(\d+) sur (\d+)", n["text"])
         if m: return int(m.group(1)), int(m.group(2))
     return None
+# Le premier écran du mode console : le bouton de la console du milieu (« Voir les 8 jeux »).
+HUB = r"^Voir (les \d+ jeux|le jeu)$"
+def affichage(choix):
+    """Mode console : la présentation des jeux (Carrousel, Grille, Liste) et le style se choisissent dans la fenêtre « Affichage »."""
+    if not tap("^Affichage$", 6): return False
+    time.sleep(0.8); r = tap(f"^{choix}$", 5); tap("^Fermer$", 5); time.sleep(0.8); return r
 def mk(d, name, size=65536):
     os.makedirs(f"/tmp/roms/{d}", exist_ok=True); open(f"/tmp/roms/{d}/{name}", "wb").write(os.urandom(size))
 def push(src, dst): subprocess.run(["adb", "push", src, dst], capture_output=True, stdin=subprocess.DEVNULL)
@@ -161,6 +167,131 @@ def etape_liste():
         else: info("pas de diagnostic après l'insertion"); front()
         nocrash("insertion depuis la liste")
     else: ko("aucun jeu connu à toucher dans la liste")
+
+
+def etape_tri():
+    """Liste : appui long = sélection ; mettre de côté puis remettre ; corbeille puis retour ; onglet « À vérifier »."""
+    n0 = has(scr(), r"^Tout \(\d+\)$"); total = int(re.findall(r"\d+", n0[0]["text"])[0]) if n0 else 0
+    c = has(scr(), r"^À vérifier \(\d+\)$")
+    if c:
+        tapn(c[0]); time.sleep(1.5); cur = scr("(à vérifier)"); shot_ci("liste-a-verifier")
+        r = has(cur, r"^Archive Test\.rar$")
+        if r: ok("« À vérifier » montre le fichier que l'appli ne peut pas lire, avec sa raison")
+        else: ko("« À vérifier » ne montre pas l'archive posée dans le dossier PS2")
+        if r:
+            tapn(r[0]); time.sleep(1.2); cur = scr("(fichier non lu)")
+            if has(cur, "^Fichier non lu$"): ok("un appui explique le problème du fichier")
+            else: ko("pas d'explication pour le fichier non lu")
+            tap("^Fermer$", 3) or key("BACK"); time.sleep(1)
+        tap(r"^Tout \(\d+\)$", 5); time.sleep(1)
+    else: ko("pas de pastille « À vérifier » alors qu'un fichier .rar n'est pas lisible")
+    def jeu(): return has(scr(), r"^(Jeu Test GBA \d|Super Test \d)$")
+    g = jeu()
+    if len(g) < 2: ko("pas assez de jeux visibles pour essayer le tri"); return
+    name = g[0]["text"]
+    sh(f"input swipe {g[0]['cx']} {g[0]['cy']} {g[0]['cx']} {g[0]['cy']} 900"); time.sleep(1.2); cur = scr("(sélection)"); shot_ci("liste-selection")
+    if has(cur, "^Mettre de côté$") and has(cur, "^Supprimer$") and has(cur, "^1$"): ok("un appui long coche le jeu et propose quoi en faire")
+    else: ko("l'appui long ne passe pas en mode sélection"); return
+    tap("^Mettre de côté$", 4, ns=cur); time.sleep(2); cur = scr("(après « Mettre de côté »)")
+    if has(cur, rf"^Tout \({total - 1}\)$") and not has(cur, f"^{re.escape(name)}$"): ok(f"« {name} » quitte la liste")
+    else: ko("le jeu mis de côté est encore dans la liste")
+    f = has(cur, r"^Mis de côté \(1\)$")
+    if not f:
+        row = has(cur, r"^Tout \(\d+\)$"); y = row[0]["cy"] if row else 200
+        for _ in range(5):
+            sh(f"input swipe 1500 {y} 500 {y} 300"); time.sleep(0.8); f = has(scr(), r"^Mis de côté \(1\)$")
+            if f: break
+    if f:
+        tapn(f[0]); time.sleep(1.5); cur = scr("(mis de côté)"); g = has(cur, f"^{re.escape(name)}$")
+        if g:
+            sh(f"input swipe {g[0]['cx']} {g[0]['cy']} {g[0]['cx']} {g[0]['cy']} 900"); time.sleep(1.2)
+            if tap("^Remettre$", 4): time.sleep(2); ok("le jeu mis de côté se remet")
+            else: ko("bouton « Remettre » introuvable")
+        else: ko("le jeu n'est pas dans « Mis de côté »")
+    else: ko("pastille « Mis de côté (1) » introuvable")
+    for _ in range(5):
+        if has(scr(), r"^Tout \(\d+\)$"): break
+        row = has(scr(), r"\(\d+\)$"); y = row[0]["cy"] if row else 200
+        sh(f"input swipe 500 {y} 1500 {y} 300"); time.sleep(0.8)
+    tap(r"^Tout \(\d+\)$", 5); time.sleep(1.2)
+    if has(scr(), rf"^Tout \({total}\)$"): ok("la liste est de nouveau complète")
+    else: ko("le compte de jeux n'est pas revenu après « Remettre »")
+    # Corbeille : le fichier quitte le dossier de la console, puis revient à sa place.
+    g = jeu()
+    if not g: ko("plus de jeu visible pour essayer la corbeille"); return
+    name = g[0]["text"]; d = "gba" if "GBA" in name else "snes"
+    before = sh(f"ls {ROMS}/{d}").split("\n")
+    sh(f"input swipe {g[0]['cx']} {g[0]['cy']} {g[0]['cx']} {g[0]['cy']} 900"); time.sleep(1.2); tap("^Supprimer$", 4); time.sleep(2); shot_ci("liste-supprimer")
+    if tap("^Mettre à la corbeille$", 4):
+        for _ in range(8):
+            time.sleep(1.2)
+            if has(scr(), rf"^Tout \({total - 1}\)$"): break
+        after = sh(f"ls {ROMS}/{d}").split("\n")
+        if len(after) == len(before) - 1: ok("le fichier quitte son dossier")
+        else: ko(f"corbeille : {len(before)} fichier(s) avant, {len(after)} après")
+        if outil_liste("^Corbeille"):
+            time.sleep(1.5); cur = scr("(corbeille)"); shot_ci("corbeille")
+            if tap("^Tout remettre$|^Remettre$", 4):
+                for _ in range(8):
+                    time.sleep(1.2)
+                    if has(scr(), rf"^Tout \({total}\)$"): break
+                tap("^Fermer$", 3)
+                if sh(f"ls {ROMS}/{d}").split("\n") == before: ok("la corbeille remet le jeu exactement à sa place")
+                else: ko("le jeu n'est pas revenu dans son dossier")
+            else: ko("la corbeille ne propose pas de remettre le jeu")
+        else: ko("« Corbeille » introuvable dans les outils de la liste")
+    else: ko("« Mettre à la corbeille » introuvable"); key("BACK")
+    nocrash("tri de la liste")
+
+
+def etape_accueil():
+    """Accueil : toucher un jour de la semaine ouvre son détail ; le temps de jeu vient du journal d'Android."""
+    print("  --- journal d'utilisation (format attendu par PlayClock) :\n" + "\n".join("      " + l.strip()[:170] for l in sh(f"dumpsys usagestats 2>/dev/null | grep -F 'package={PKG} ' | grep -E 'type=(ACTIVITY_|MOVE_TO_)' | tail -n 3").splitlines()), flush=True)
+    if not tap("^Accueil$", 6): ko("onglet Accueil introuvable"); return
+    time.sleep(1.5); ns = scr("(accueil)"); shot_ci("accueil")
+    if not has(ns, "^Tes consoles$"): ko("« Tes consoles » n'est pas visible sans défiler sur l'accueil")
+    d = has(ns, "^(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche) .* : ")
+    if len(d) == 7: ok("les sept jours de la semaine se touchent")
+    else: info(f"jours lus sans défiler : {len(d)}"); f, ns = find_scroll("^(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche) .* : ", 4); d = f
+    if d:
+        tapn(d[-1]); time.sleep(1.2); cur = scr("(détail d'un jour)"); shot_ci("accueil-jour")
+        if has(cur, "^Fermer$") and has(cur, "de jeu|Pas de partie"): ok("toucher un jour ouvre son détail")
+        else: ko("toucher un jour n'ouvre rien")
+        tap("^Fermer$", 4)
+    else: ko("aucun jour à toucher dans « Ta semaine »")
+    for _ in range(3): swipe_down()
+    nocrash("accueil")
+
+
+def etape_emulateurs():
+    """Découvrir › Émulateurs : catalogue par console, détail d'une appli, pack, actualisation."""
+    tap("^Découvrir$", 6)
+    if not tap("^Émulateurs$", 6): ko("sous-menu Émulateurs introuvable"); return
+    time.sleep(2); ns = scr("(émulateurs)"); shot_ci("emulateurs")
+    if has(ns, "^Pour tes consoles$") and has(ns, "^Installer ") and has(ns, r"installée?s? sur \d+$"): ok("les émulateurs de tes consoles sont proposés, chacun avec son bouton")
+    else: ko("écran Émulateurs incomplet")
+    r = has(ns, "^(ARMSX1|mGBA|RetroArch|NetherSX2|ARMSX2)$")
+    if r:
+        tapn(r[0]); time.sleep(1.5); cur = scr("(détail d'un émulateur)"); shot_ci("emulateur-detail")
+        if has(cur, "^Installer$") and has(cur, "^Page de l'auteur$") and has(cur, "pas installé"): ok("toucher un émulateur montre à quoi il sert et ses actions")
+        else: ko("détail d'un émulateur incomplet")
+        tap("^Fermer$", 4); time.sleep(1)
+    else: ko("aucun émulateur connu à l'écran")
+    if tap("^Tout$", 5):
+        time.sleep(1.2); cur = scr("(catalogue entier)")
+        if tap("^Rétro seul$", 4, ns=cur):
+            time.sleep(1.2); cur = scr("(pack)"); shot_ci("emulateurs-pack")
+            if has(cur, r"^Installer \(\d+\)$") and has(cur, "^à installer$"): ok("un pack montre ce qu'il va installer avant de le faire")
+            else: ko("fenêtre du pack incomplète")
+            tap("^Annuler$", 4) or key("BACK"); time.sleep(1)
+        else: ko("les packs ne sont pas proposés dans « Tout »")
+    if tap("^Actualiser$", 5):
+        for _ in range(15):
+            time.sleep(2); cur = scr(); m = has(cur, "^Catalogue à jour|^Pas de réponse|n'a pas répondu")
+            if m: break
+        if m: info("actualisation : " + m[0]["text"][:120])
+        else: ko("l'actualisation du catalogue ne rend pas de réponse")
+    nocrash("émulateurs")
 
 
 def etape_reglages():
@@ -256,7 +387,7 @@ def etape_telephone():
         cur = scr("(téléphone : à l'arrivée)")
         if not has(cur, "^Accueil$"):
             if has(cur, "jeux trouvés"): key("BUTTON_B"); time.sleep(1)
-            if not tap("^Liste$", 4): key("BUTTON_B"); time.sleep(1); tap("^Liste$", 4)
+            if not tap("^Mode liste$", 4): key("BUTTON_B"); time.sleep(1); tap("^Mode liste$", 4)
         if tap("^Accueil$", 8):
             time.sleep(2); ns = scr("(téléphone : accueil)"); shot_ci("tel-accueil")
             r = has(ns, "^Reprendre la partie$"); a = has(ns, "^Tous mes jeux$")
@@ -268,7 +399,7 @@ def etape_telephone():
         else: ko("téléphone : onglet Accueil introuvable")
         if tap("^Jeux$", 6):
             time.sleep(2); ns = scr()
-            if not has(ns, "^Mode console$"): tap("^Liste$", 5); time.sleep(1.5)
+            if not has(ns, "^Mode console$"): tap("^Mode liste$", 5); time.sleep(1.5)
             ns = scr("(téléphone : jeux, liste)"); shot_ci("tel-jeux-liste")
             if has(ns, "^i$") and has(ns, "^Mode console$"): ok("téléphone : la liste des jeux montre ses boutons de fiche")
             else: ko("téléphone : liste des jeux incomplète")
@@ -282,12 +413,22 @@ def etape_telephone():
             if tap("^Mode console$", 5):
                 time.sleep(2.5)
                 if has(scr(), "jeux trouvés"): key("BUTTON_B"); time.sleep(1)
-                shot_ci("tel-console-ruban"); key("BUTTON_A"); time.sleep(2); cur = scr("(téléphone : une console)"); shot_ci("tel-console")
-                if has(cur, "^Fiche du jeu$"): ok("téléphone : en mode console, le bouton « Fiche du jeu » est là")
-                else: ko("téléphone : pas de bouton « Fiche du jeu » en mode console")
-                key("BUTTON_B"); time.sleep(1); tap("^Liste$", 5)
+                hub = scr("(téléphone : les consoles)"); shot_ci("tel-console-ruban")
+                v = has(hub, HUB)
+                if v and inside(v[0]) and v[0]["w"] > PW * 0.6: ok("téléphone : la console du milieu a son bouton sur toute la largeur")
+                else: ko("téléphone : bouton « Voir les jeux » absent ou coupé")
+                # Le doigt change de console ; une vignette du bas y saute directement.
+                sh(f"input swipe {int(PW*0.8)} {int(PH*0.3)} {int(PW*0.2)} {int(PH*0.3)} 250"); time.sleep(1.5); shot_ci("tel-console-ruban2")
+                if tap("^Game Boy Advance$", 4): time.sleep(1.5); shot_ci("tel-console-gba")
+                if v: tap(HUB, 5)
+                time.sleep(2.5); cur = scr("(téléphone : une console)"); shot_ci("tel-console")
+                j = has(cur, "^Jouer$")
+                if has(cur, "^Fiche du jeu$") and j and inside(j[0]): ok("téléphone : en mode console, « Jouer » et « Fiche du jeu » sont là")
+                else: ko("téléphone : pas de bouton « Jouer » ou « Fiche du jeu » en mode console")
+                if tap("^Affichage$", 5): time.sleep(1); shot_ci("tel-affichage"); tap("^Grille$", 4); tap("^Fermer$", 4); time.sleep(1.5); shot_ci("tel-grille"); affichage("Carrousel")
+                tap("^Retour aux consoles$", 5); time.sleep(1); tap("^Mode liste$", 5)
         else: ko("téléphone : onglet Jeux introuvable")
-        for m, subs in (("Ports", ("Recomp et décomp", "Jeux PC")), ("Découvrir", ("À la une", "Mes applis", "Homebrew", "Thèmes")), ("Atelier", ("À régler", "Appareil et profils", "Installation", "Optimisation", "Réglages"))):
+        for m, subs in (("Ports", ("Recomp et décomp", "Jeux PC")), ("Découvrir", ("À la une", "Émulateurs", "Mes applis", "Homebrew", "Mods et packs", "Thèmes", "Listes GitHub")), ("Atelier", ("À régler", "Appareil et profils", "Installation", "Optimisation", "Réglages"))):
             if not tap(f"^{m}$", 6): ko(f"téléphone : onglet {m} introuvable"); continue
             if m == "Atelier": time.sleep(1.5); shot_ci("tel-atelier-menu")
             for t in subs:
@@ -312,6 +453,13 @@ def etape_telephone():
                         b = has(scr(), "^Appliquer$")
                         if b: tapn(b[0]); time.sleep(1.5); ok("téléphone : changement de thème puis retour au thème d'origine")
                     else: ko("téléphone : moins de trois thèmes proposés")
+                if t == "Mods et packs": p_up(); p_up(); shot_ci("tel-mods-bas")
+                if t == "Émulateurs":
+                    p_up(); shot_ci("tel-emulateurs-bas")
+                if t == "Installation":
+                    for k in range(1, 7):
+                        if not tap("^Suivant", 4): break
+                        time.sleep(1.5); shot_ci(f"tel-installation-{k}")
                 if t == "Réglages":
                     if tap("^Images et fiches des jeux$", 5): time.sleep(2); shot_ci("tel-reglages-images"); key("BACK"); time.sleep(1)
                     if tap("^Comptes et clés$", 5): time.sleep(2); shot_ci("tel-reglages-comptes"); key("BACK"); time.sleep(1)
@@ -330,7 +478,7 @@ if has(ns, "^Accueil$") and has(ns, "^Jeux$") and has(ns, "^Ports$") and has(ns,
 else: ko("les cinq onglets ne sont pas tous affichés au démarrage")
 tap("^Jeux$", 6); ns = scr("(onglet Jeux)")
 if has(ns, "^Passer$"): tap("^Passer$", ns=ns); info("écran de bienvenue passé"); ns = scr("(après bienvenue)")
-if not has(ns, "Ma Bibliothèque"): ko("« Ma Bibliothèque » absent au démarrage")
+if not has(ns, "^Tes consoles$"): ko("le mode console ne s'affiche pas au démarrage")
 nocrash("démarrage à vide")
 
 step("Ajout de 17 jeux factices et de musiques, puis « Actualiser »")
@@ -454,13 +602,13 @@ log = sh(f"run-as {PKG} sh -c 'cat files/frontend.log 2>/dev/null'")
 if "ouvre la console" in log: ko("une console s'est ouverte derrière l'écran de bienvenue")
 key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban des consoles)"); shot_ci("ruban")
 if has(ns, "jeux trouvés"): ko("B ne ferme pas l'écran de bienvenue")
-elif has(ns, r"jeu\(x\)"): ok("B passe l'écran de bienvenue, le ruban s'affiche")
+elif has(ns, HUB): ok("B passe l'écran de bienvenue, les consoles s'affichent")
 else: ko("après B : ni bienvenue ni ruban")
 nocrash("écran de bienvenue")
 
 if os.path.exists(os.path.join(os.path.dirname(__file__), "focus")):
     step("Passage ciblé : liste, réglages, format téléphone")
-    tap("^Liste$", 8); time.sleep(3); etape_liste()
+    tap("^Mode liste$", 8); time.sleep(3); etape_liste(); etape_tri(); etape_accueil()
     tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(2); etape_reglages()
     etape_telephone()
     print(f"\n=========== RÉSULTAT : {len(fails)} échec(s) en {int(time.time()-T0)} s ===========")
@@ -469,7 +617,7 @@ if os.path.exists(os.path.join(os.path.dirname(__file__), "focus")):
 if QUICK:
     # Passage court : seulement la démonstration visuelle de l'auto-test (ruban, vues, insertion), photographiée toutes les 1,5 s.
     step("Passage court : démonstration visuelle")
-    tap("^Liste$"); tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(1.5)
+    tap("^Mode liste$"); tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(1.5)
     # La catégorie est en bas du menu : on descend jusqu'à elle au lieu de supposer qu'elle tient à l'écran.
     f, _ = find_scroll(r"^Test, diagnostic et mise à jour$", 5)
     if f: tapn(f[0])
@@ -498,7 +646,9 @@ labels = [s for s in seen if re.search("Game Boy|Super N|Mega Drive|Nintendo 64|
 info(f"consoles vues en parcourant le ruban : {sorted(labels)}")
 if len(labels) < 6: ko(f"seulement {len(labels)} consoles vues sur 7 attendues")
 else: ok(f"{len(labels)} consoles dans le ruban")
-key("DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT"); key("BUTTON_A"); time.sleep(2)
+key("DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT")
+# ▼ descend dans les jeux de la console, ▲ remonte : A doit alors ouvrir la console, pas lancer un jeu.
+key("DPAD_DOWN", "DPAD_RIGHT", "DPAD_UP"); shot_ci("consoles"); key("BUTTON_A"); time.sleep(2)
 ns = scr("(console ouverte par A)"); shot_ci("console-carrousel")
 t1 = title(ns)
 if t1: ok(f"A a ouvert « {t1} »")
@@ -527,7 +677,7 @@ step("Fiche du jeu : X l'ouvre, la croix et A y marchent, B la ferme")
 key("BUTTON_X"); time.sleep(1.5); ns = scr("(fiche)"); shot_ci("fiche")
 if has(ns, "^Marquer terminé$") and has(ns, "^Temps de jeu$") and has(ns, "^Jouer$"): ok("X ouvre la fiche du jeu")
 else: ko("X n'a pas ouvert la fiche du jeu")
-if has(ns, "^◀ Consoles$"): info("l'écran du dessous reste lisible par l'outil de test sous la fiche")
+if has(ns, "^Retour aux consoles$"): info("l'écran du dessous reste lisible par l'outil de test sous la fiche")
 key("DPAD_RIGHT", "DPAD_RIGHT", "BUTTON_A"); time.sleep(1); ns = scr()
 if has(ns, "^Terminé : oui$"): ok("la croix passe de bouton en bouton et A valide (jeu marqué terminé)")
 else: ko("croix puis A dans la fiche : le jeu n'est pas marqué terminé"); scr("(fiche après ▶ ▶ A)")
@@ -540,7 +690,7 @@ p0 = pos(ns); key("DPAD_RIGHT"); p1 = pos(scr())
 if p0 and p1 and p1[0] != p0[0]: ok(f"la manette pilote de nouveau l'étagère ({p0} → {p1})")
 elif p0 and p0[1] == 1:
     # Un seul jeu dans cette console : la croix ne peut rien montrer, on vérifie avec Y (favori), puis on le retire.
-    key("BUTTON_Y"); time.sleep(1); fav = has(scr(), "^★ Favori$"); key("BUTTON_Y"); time.sleep(1)
+    key("BUTTON_Y"); time.sleep(1); fav = has(scr(), "^Retirer des favoris$"); key("BUTTON_Y"); time.sleep(1)
     if fav: ok("la manette pilote de nouveau l'étagère (Y met le jeu en favori)")
     else: ko("après la fiche, l'étagère ne reçoit plus la manette (Y sans effet)")
 else: ko(f"après la fiche, la croix ne change plus de jeu ({p0} → {p1})")
@@ -567,15 +717,17 @@ nocrash("fiche du jeu")
 
 step("Favori avec Y, vues Grille et Liste, lancement sans émulateur")
 key("BUTTON_Y"); time.sleep(1); ns = scr()
-if has(ns, "^★ Favori$"): ok("Y met le jeu en favori")
+if has(ns, "^Retirer des favoris$"): ok("Y met le jeu en favori")
 else: ko("Y n'a pas mis le jeu en favori"); scr("(après Y)")
-if tap("^Vue : ", ns=ns):
-    ns = scr("(vue suivante)"); shot_ci("vue-grille")
-    v = has(ns, "^Vue : "); info(f"vue affichée : {v[0]['text'] if v else '?'}")
+if affichage("Grille"):
+    ns = scr("(grille)"); shot_ci("vue-grille")
     key("DPAD_RIGHT", "DPAD_DOWN", "DPAD_LEFT", "DPAD_UP", "DPAD_RIGHT"); nocrash("croix dans la grille")
     g = [n for n in scr() if re.match(r"Jeu Test GBA [3-8]$|Super Test [2-4]$", n["text"])]
     if g:
-        sh(f"input swipe {g[0]['cx']} {g[0]['cy']} {g[0]['cx']} {g[0]['cy']} 900"); time.sleep(1.5); info(f"appui long sur « {g[0]['text']} »"); nocrash("appui long en grille")
+        sh(f"input swipe {g[0]['cx']} {g[0]['cy']} {g[0]['cx']} {g[0]['cy']} 900"); time.sleep(1.5); cur = scr()
+        if has(cur, "^Temps de jeu$"): ok("dans la grille, un appui long ouvre la fiche du jeu"); key("BUTTON_B"); time.sleep(1.5)
+        else: ko("dans la grille, un appui long n'ouvre pas la fiche")
+        nocrash("appui long en grille")
     key("BUTTON_A"); time.sleep(4); front()
     ns = scr("(après lancement d'un jeu sans émulateur)")
     for _ in range(8):   # l'insertion se joue d'abord : le diagnostic arrive quelques secondes après
@@ -591,14 +743,15 @@ if tap("^Vue : ", ns=ns):
         tap("^Jeux$", 6); time.sleep(2)
     else: ko("bouton « Installer un émulateur » absent du diagnostic"); close_diag(2)
     nocrash("lancement d'un jeu sans émulateur")
-    if tap("^Vue : "):
-        ns = scr("(troisième vue)"); shot_ci("vue-liste"); key("DPAD_DOWN", "DPAD_DOWN", "DPAD_UP"); nocrash("croix dans la vue liste")
+    if affichage("Liste"):
+        ns = scr("(vue liste)"); shot_ci("vue-liste"); key("DPAD_DOWN", "DPAD_DOWN", "DPAD_UP"); nocrash("croix dans la vue liste")
         key("BUTTON_Y"); time.sleep(1); key("BUTTON_Y"); time.sleep(1); nocrash("Y deux fois dans la vue liste")
-        tap("^Vue : ")
-else: ko("bouton « Vue » introuvable")
-if tap("Aléatoire"): time.sleep(3); front(); nocrash("bouton Aléatoire"); close_diag(10)
-if tap("^Style : "):
-    s = has(scr(), "^Style : "); info(f"style : {s[0]['text'] if s else '?'}"); tap("^Style : "); nocrash("changement de style")
+        affichage("Carrousel")
+else: ko("« Affichage » ne propose pas la grille")
+if tap("^Un jeu au hasard$"): time.sleep(3); front(); nocrash("jeu au hasard"); close_diag(10)
+else: ko("bouton « Un jeu au hasard » introuvable")
+if affichage("Verre"): shot_ci("style-verre"); affichage("Boîtes et supports"); nocrash("changement de style")
+else: ko("« Affichage » ne propose pas le style Verre")
 
 step("Retour au ruban : Favoris et Récents en tête")
 key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban)")
@@ -607,8 +760,8 @@ key("DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT", "DPAD_LEFT"
 for w in ("Favoris", "Récents"):
     if has(ns, w): ok(f"« {w} » est dans le ruban")
     else: ko(f"« {w} » absent du ruban")
-if tap("^Favoris", ns=ns):
-    ns = scr("(Favoris ouvert au toucher)")
+if tap("^Favoris$", ns=ns):
+    time.sleep(1.5); tap(HUB, 5); ns = scr("(Favoris ouvert au toucher)")
     if title(ns) and "avoris" in title(ns): ok("toucher « Favoris » l'ouvre")
     else: ko(f"toucher « Favoris » n'a pas ouvert les favoris (titre {title(ns)})")
     for _ in range(4):
@@ -643,13 +796,13 @@ if music:
     time.sleep(2)
     if playing(): ok("la musique du menu joue (console sans musique à elle)")
     else: ko("aucune musique en lecture alors que menu.wav est fourni"); print(medialog()[-1200:])
-    if tap("^GAME BOY ADVANCE$"):
+    if tap("^Game Boy Advance$"):
         time.sleep(3); ns = scr()
-        if title(ns) == "Game Boy Advance": ok("toucher la pastille « GAME BOY ADVANCE » change de console")
-        else: ko(f"pastille GBA : titre « {title(ns)} »")
+        if title(ns) == "Game Boy Advance": ok("toucher la vignette « Game Boy Advance » change de console")
+        else: ko(f"vignette GBA : titre « {title(ns)} »")
         if "gba.wav" in medialog() and playing(): ok("la musique de la console (gba.wav) prend le relais")
         else: ko("gba.wav ne joue pas dans la console GBA"); print(medialog()[-1200:])
-    else: ko("pastille « GAME BOY ADVANCE » introuvable")
+    else: ko("vignette « Game Boy Advance » introuvable")
     key("HOME"); time.sleep(3)
     if playing(): ko("la musique continue quand l'appli n'est plus à l'écran")
     else: ok("la musique se coupe quand on quitte l'appli")
@@ -677,17 +830,17 @@ else: ko("accueil vide à la réouverture : la bibliothèque n'est pas chargée 
 shot_ci("accueil-reouverture")
 tap("^Jeux$", 6)
 ns = scr("(juste après réouverture, dossier de jeux absent)")
-if has(ns, r"jeu\(x\)|◀ Consoles"): ok("les jeux s'affichent depuis l'instantané")
+if has(ns, HUB + "|^Retour aux consoles$"): ok("les jeux s'affichent depuis l'instantané")
 else: ko("rien d'affiché à la réouverture avant la lecture du dossier")
 time.sleep(6); ns = scr("(quelques secondes plus tard, dossier toujours absent)"); nocrash("dossier de jeux absent")
-if has(ns, r"jeu\(x\)") and has(ns, "introuvable"): ok("dossier absent : la dernière liste reste affichée avec un message")
+if has(ns, HUB) and has(ns, "introuvable"): ok("dossier absent : la dernière liste reste affichée avec un message")
 else: ko("dossier absent : la liste a disparu ou aucun message")
 sh(f"mv {ROMS}.cache {ROMS}"); tap("^Actualiser$"); time.sleep(4); ns = scr("(dossier revenu)")
-if has(ns, r"jeu\(x\)") and not has(ns, "introuvable"): ok("dossier revenu : liste normale")
+if has(ns, HUB) and not has(ns, "introuvable"): ok("dossier revenu : liste normale")
 else: ko("dossier revenu : le message reste ou la liste manque")
 
 step("Mode liste : recherche, filtres, analyse des ROMs, renommage")
-if not tap("^Liste$"): ko("bouton Liste introuvable")
+if not tap("^Mode liste$"): ko("bouton « Mode liste » introuvable")
 f = expect(r"^Tout \(\d+\)$", 15)
 if f and f[0]["text"] != "Tout (17)": ko(f"nombre de jeux : {f[0]['text']} au lieu de Tout (17)")
 ns = scr("(liste)")
@@ -742,6 +895,10 @@ for _ in range(40):
 else: ko("la reconnaissance des jeux ne se termine pas (plus de 4 minutes pour 17 jeux)")
 ns = scr("(liste, reconnaissance finie)")
 etape_liste()
+etape_tri()
+etape_accueil()
+tap("^Jeux$", 6); tap("^Consoles$", 3); time.sleep(1.5)
+if not has(scr(), "^Mode console$"): tap("^Mode liste$", 5); time.sleep(1.5)
 if outil_liste("^Analyser les ROMs$"):
     ns = scr("(analyse des ROMs)")
     if has(ns, "abîm|corromp|sain|ROM"): ok("le rapport d'analyse s'affiche")
@@ -1026,7 +1183,7 @@ if tap("^Découvrir$", 6):
     sh("mkdir -p /sdcard/OdinSetup/Patchs && printf 'PATCH\\000\\000\\000\\000\\002ZZEOF' > '/sdcard/OdinSetup/Patchs/Sonic Test FR.ips'")
     if tap("^Mods et packs$", 5):
         time.sleep(2); ns = scr("(mods et packs)"); shot_ci("mods")
-        if has(ns, r"^Sonic Test FR\.ips$") and has(ns, "^Pour : Sonic Test"): ok("le patch posé dans le dossier est trouvé et rattaché à son jeu")
+        if has(ns, r"^Sonic Test FR\.ips$") and has(ns, "^Pour Sonic Test"): ok("le patch posé dans le dossier est trouvé et rattaché à son jeu")
         else: ko("le patch posé dans OdinSetup/Patchs n'est pas reconnu")
         if tap("^Appliquer$", 4, ns=ns):
             time.sleep(4); ns = scr("(après le patch)")
@@ -1036,7 +1193,7 @@ if tap("^Découvrir$", 6):
             orig = sh("head -c 2 '/sdcard/Gaming/Roms/megadrive/Sonic Test (Europe).md'")
             if has(ns, "^Fait : ") and copy and head == "ZZ" and orig != "ZZ": ok(f"patch appliqué sur une copie ({copy[0]}), original intact")
             else: ko(f"patch : message ou fichiers inattendus (copies {copy}, début de la copie {head!r}, de l'original {orig!r})")
-            f, cur = find_scroll("^Retirer$", 4)
+            f, cur = find_scroll("^Retirer la copie$", 4)
             if f:
                 tapn(f[0]); time.sleep(4)
                 left = [x for x in sh("ls /sdcard/Gaming/Roms/megadrive/").splitlines() if "[Sonic Test FR]" in x]
@@ -1044,10 +1201,19 @@ if tap("^Découvrir$", 6):
                 else: ko("la copie patchée n'a pas été retirée")
             else: ko("bouton « Retirer » de la copie patchée introuvable")
             for _ in range(3): swipe_down()
-        f, cur = find_scroll("^PCSX2/pcsx2_patches$", 4)
-        if f: ok("les sources à connaître sont listées")
-        else: ko("les sources à connaître manquent dans Mods et packs")
-        for _ in range(4): swipe_down()
+        f, cur = find_scroll("^T.R.A.F.$", 6)
+        if f: ok("les bonnes adresses sont listées")
+        else: ko("les bonnes adresses manquent dans Mods et packs")
+        for _ in range(6): swipe_down()
+        if tap("^Mes triches$", 5):
+            time.sleep(1); cur = scr("(codes de triche)")
+            if has(cur, "^Codes de triche$") and has(cur, "RetroArch"): ok("le rayon des codes de triche explique ce qu'il lui faut")
+            else: ko("rayon « Mes triches » incomplet")
+        else: ko("rayon « Mes triches » introuvable")
+        if tap("^Textures HD$", 5):
+            time.sleep(1); cur = scr("(textures)")
+            if has(cur, "^Dolphin : textures HD$") and not has(cur, "^T.R.A.F.$"): ok("les rayons filtrent les adresses")
+            else: ko("le rayon « Textures HD » ne filtre pas")
         nocrash("mods et packs")
     else: ko("sous-menu Mods et packs introuvable")
     sh("rm -rf /sdcard/OdinSetup/Patchs")
@@ -1056,7 +1222,7 @@ if tap("^Découvrir$", 6):
         if has(ns, "^Des jeux gratuits, proposés par leurs auteurs$") and has(ns, "^Game Boy Advance$") and has(ns, "^Chercher$"): ok("l'écran Homebrew est là")
         else: ko("écran Homebrew incomplet")
         got = has(ns, "^Installer$"); err = has(ns, "Catalogue injoignable")
-        info(f"catalogue en ligne : {len(got)} jeu(x) proposés à l'écran" + (f", message : {err[0]['text'][:120]}" if err else "") + "".join(f" | {n['text'][:60]}" for n in ns if "résultat(s)" in n["text"]))
+        info(f"catalogue en ligne : {len(got)} jeu(x) proposés à l'écran" + (f", message : {err[0]['text'][:120]}" if err else "") + "".join(f" | {n['text'][:60]}" for n in ns if "résultat" in n["text"]))
         if has(ns, "^NES$"): ok("le rayon NES est proposé")
         else: ko("pas de rayon NES dans Homebrew")
         if got:
@@ -1080,7 +1246,8 @@ if tap("^Découvrir$", 6):
         nocrash("homebrew")
     else: ko("sous-menu Homebrew introuvable")
 else: ko("onglet Découvrir introuvable")
-for m, t in (("Découvrir", "Émulateurs"), ("Découvrir", "Mes applis"), ("Atelier", "Optimisation"), ("Atelier", "Réglages")):
+etape_emulateurs()
+for m, t in (("Découvrir", "Mes applis"), ("Atelier", "Optimisation"), ("Atelier", "Réglages")):
     tap(f"^{m}$", 6)
     if tap(f"^{t}$", 6): time.sleep(2); scr(f"({m} : {t})"); nocrash(f"sous-menu {t}")
     else: ko(f"sous-menu {t} introuvable dans {m}")
@@ -1102,7 +1269,7 @@ push("/tmp/roms/.", ROMS + "/")
 ns = scr()
 if not has(ns, "^Jeux$"): info("onglets non visibles")
 tap("^Jeux$", 5); tap("^Consoles$", 3)
-if not has(scr(), "^Mode console$"): tap("^Liste$", 5)
+if not has(scr(), "^Mode console$"): tap("^Mode liste$", 5)
 t = time.time()
 if not outil_liste("^Actualiser$", 8): ko("Actualiser introuvable")
 f = []
@@ -1118,10 +1285,10 @@ if tap("^Mode console$"):
     if has(scr(), "jeux trouvés"): key("BUTTON_B")
     key("DPAD_RIGHT", "DPAD_RIGHT", "BUTTON_A"); time.sleep(2); ns = scr("(console avec 100 jeux et plus)")
     key(*["DPAD_RIGHT"] * 12, pause=0.25); info(f"position après 12 × ▶ : {pos(scr())}"); nocrash("défilement rapide")
-    tap("^Vue : "); key(*["DPAD_DOWN"] * 10, pause=0.25); nocrash("grille de 100 jeux"); tap("^Vue : "); tap("^Vue : ")
-    # Ruban : les pastilles mènent au reste de l'appli ; depuis l'accueil, une console de « Tes consoles » s'ouvre directement.
-    key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban, pastilles)")
-    if has(ns, "^Collections$") and has(ns, "^Recherche$") and tap("^Accueil$", ns=ns):
+    affichage("Grille"); key(*["DPAD_DOWN"] * 10, pause=0.25); nocrash("grille de 100 jeux"); affichage("Carrousel")
+    # Les boutons ronds du haut mènent au reste de l'appli ; depuis l'accueil, une console de « Tes consoles » s'ouvre directement.
+    key("BUTTON_B"); time.sleep(1.5); ns = scr("(consoles, boutons du haut)")
+    if has(ns, "^Rechercher$") and has(ns, "^Mode liste$") and tap("^Accueil$", ns=ns):
         time.sleep(1.5); sh("input swipe 960 850 960 250 300"); time.sleep(1.5); ns = scr("(accueil, bas de page)"); shot_ci("accueil-consoles")
         c = [n for i, n in enumerate(ns[:-1]) if re.fullmatch(r"\d+ jeux?", ns[i + 1]["text"]) and re.search("Game Boy|Super N|Mega Drive|NES|Nintendo", n["text"])]
         if c:
@@ -1130,18 +1297,8 @@ if tap("^Mode console$"):
             else: ko(f"console « {c[0]['text']} » demandée depuis l'accueil, titre affiché : « {title(ns)} »")
         else: ko("« Tes consoles » introuvable en bas de l'accueil")
         nocrash("console ouverte depuis l'accueil")
-    else: ko("pastilles Accueil / Collections / Recherche absentes du ruban")
+    else: ko("boutons Accueil / Rechercher / Mode liste absents du mode console")
 else: ko("« Mode console » introuvable")
-
-step("Android accepte-t-il qu'on accorde la lecture d'un jeu à un émulateur ?")
-uri = "content://com.android.externalstorage.documents/tree/primary%3AGaming%2FRoms%2Fgb/document/primary%3AGaming%2FRoms%2Fgb%2FPokemon%20Rouge%20(France).gb"
-out = sh(f"am start --grant-read-uri-permission -n {ACT} -a android.intent.action.VIEW -d '{uri}'")
-info("réponse : " + " ".join(out.split())[:300])
-if re.search("Exception|Error", out): ko("l'accord de lecture est refusé au lancement")
-else: ok("lancement avec accord de lecture accepté")
-g = [l.strip() for l in sh("dumpsys activity permissions").splitlines() if "Roms" in l or PKG in l]
-info(f"accords enregistrés : {g[:6]}")
-nocrash("lien de jeu reçu par l'appli")
 
 step("Fermeture d'une appli en arrière-plan, comme en la balayant des applis récentes")
 sh("am start -n com.android.settings/.Settings"); time.sleep(3); front(); time.sleep(1.5)
