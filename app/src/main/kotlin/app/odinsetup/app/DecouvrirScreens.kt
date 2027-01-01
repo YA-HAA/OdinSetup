@@ -101,11 +101,11 @@ internal fun DecouvrirHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Shelf("Émulateurs", "${installed.size} installé(s)" + if (updates.isNotEmpty()) " · ${updates.size} mise(s) à jour" else "") { onOpen(1) }
-                Shelf("Homebrew", "Jeux gratuits : Game Boy, Game Boy Color, GBA") { onOpen(3) }
-                Shelf("Mods et packs", "Traductions et patchs sur une copie de tes jeux") { onOpen(4) }
-                Shelf("Thèmes", "Les couleurs de l'interface") { onOpen(5) }
-                Shelf("Listes GitHub", "Des projets à explorer et à suivre") { onOpen(6) }
+                Shelf(R.drawable.ic_m_sports_esports, "Émulateurs", nb(installed.size, "installé") + if (updates.isNotEmpty()) " · ${nb(updates.size, "mise à jour", "mises à jour")}" else "") { onOpen(1) }
+                Shelf(R.drawable.ic_m_star, "Homebrew", "Jeux gratuits : Game Boy, Game Boy Color, GBA") { onOpen(3) }
+                Shelf(R.drawable.ic_m_extension, "Mods et packs", "Traductions et patchs sur une copie de tes jeux") { onOpen(4) }
+                Shelf(R.drawable.ic_m_palette, "Thèmes", "Les couleurs de l'interface") { onOpen(5) }
+                Shelf(R.drawable.ic_m_view_list, "Listes GitHub", "Des projets à explorer et à suivre") { onOpen(6) }
             }
         }
         item { Title("Nouveau pour toi") }
@@ -131,7 +131,7 @@ internal fun DecouvrirHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
                 SkinButton(if (ui.appsChecking || ui.reposBusy) "Vérification…" else "Vérifier") { vm.checkAppUpdates(); vm.checkRepos(force = true) }
             }
         }
-        if (ui.rollbacks.isNotEmpty()) item { Note("Retour en arrière possible pour ${ui.rollbacks.size} appli(s) : voir Mes applis.") }
+        if (ui.rollbacks.isNotEmpty()) item { Note("Retour en arrière possible pour ${nb(ui.rollbacks.size, "appli")} : voir Mes applis.") }
         item { Title("Téléchargements") }
         item {
             Card {
@@ -159,13 +159,16 @@ internal fun DecouvrirHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
 }
 
 @Composable
-private fun Shelf(title: String, sub: String, onClick: () -> Unit) {
+private fun Shelf(icon: Int, title: String, sub: String, onClick: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Column(
-        Modifier.width(196.dp).height(92.dp).focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button, onClick = onClick).padding(12.dp),
+        Modifier.width(196.dp).height(108.dp).focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button, onClick = onClick).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Text(title, color = Skin.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(Skin.accent.copy(alpha = 0.13f)), contentAlignment = Alignment.Center) { Picto(icon, Skin.accent, 18.dp) }
+            Text(title, color = Skin.text, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
         Text(sub, color = Skin.muted, fontSize = 12.5.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -192,7 +195,7 @@ internal fun HomebrewScreen(vm: AppViewModel, ui: AppUi) {
                     OutlinedTextField(query, { query = it.take(60) }, Modifier.weight(1f), singleLine = true, label = { Text("Titre du homebrew") })
                     SkinButton("Chercher") { vm.hbSearch(query = query) }
                 }
-                if (hb.total > 0) Note("${hb.total} résultat(s) · page ${hb.page} sur ${hb.pages}")
+                if (hb.total > 0) Note("${nb(hb.total, "résultat")} · page ${hb.page} sur ${hb.pages}")
                 hb.error?.let { Note(it, errorRed) }
             }
         }
@@ -221,69 +224,6 @@ internal fun HomebrewScreen(vm: AppViewModel, ui: AppUi) {
             }
         }
         item { Box(Modifier.height(12.dp)) }
-    }
-}
-
-/** Découvrir › Mods et packs : les patchs posés par l'utilisateur, appliqués sur une copie de ses jeux ; et les sources à connaître. */
-@Composable
-internal fun ModsScreen(vm: AppViewModel, ui: AppUi) {
-    val uri = LocalUriHandler.current
-    var choosing by remember { mutableStateOf<PatchFile?>(null) }
-    LaunchedEffect(ui.directFiles) { vm.loadPatches() }
-    val byPath = remember(ui.library) { ui.library.associateBy { it.path } }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Title("Traductions, corrections, améliorations")
-                Note("Pose tes patchs (.ips, .bps ou .ups) dans le dossier OdinSetup/Patchs. L'appli retrouve le jeu, vérifie que c'est la bonne version, applique le patch sur une copie et la range à côté. Ton fichier d'origine ne bouge jamais.")
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SkinButton(if (ui.patchBusy) "Recherche…" else "Actualiser") { vm.loadPatches() }
-                    Note("${ui.patches.size} patch(s) trouvé(s)")
-                }
-                ui.patchMsg?.let { Note(it, Skin.blue) }
-            }
-        }
-        items(ui.patches, key = { it.path }) { p ->
-            val game = p.target?.let { byPath[it] }
-            ActionRow(
-                p.name, "Patch ${p.format}" + if (p.sourceSize != null) " · vérifie la version du jeu" else " · ne vérifie pas la version : choisis bien le jeu",
-                if (game != null) "Pour : ${game.title} (${game.systemLabel})" else "Jeu non reconnu dans ta bibliothèque", if (game != null) Skin.ok else Skin.warn,
-            ) {
-                if (game != null) SkinButton("Appliquer", primary = true) { vm.applyPatch(p, game.path) }
-                SkinButton(if (game != null) "Autre jeu" else "Choisir le jeu") { choosing = p }
-            }
-        }
-        if (ui.patched.isNotEmpty()) item { Title("Copies patchées") }
-        items(ui.patched.entries.toList(), key = { "d" + it.key }) { (path, patch) ->
-            ActionRow(path.substringAfterLast('/'), "Patch : $patch", if (path in byPath) "Dans ta bibliothèque" else "Fichier absent", Skin.soft) {
-                byPath[path]?.let { g -> SkinButton("Fiche") { vm.openFiche(g) } }
-                SkinButton("Retirer") { vm.removePatched(path) }
-            }
-        }
-        item { Title("À connaître") }
-        item { Note("Pour ces sources, l'appli t'emmène à la bonne page. L'installation automatique dans chaque émulateur n'est pas encore faite.") }
-        items(Repos.curated.filter { it.category == "Mods" }, key = { "m" + it.ref.key }) { c ->
-            ActionRow(c.ref.label, c.about, c.role) { SkinButton("Ouvrir la page") { runCatching { uri.openUri(c.ref.pageUrl) } } }
-        }
-        item { Box(Modifier.height(12.dp)) }
-    }
-    choosing?.let { p ->
-        var q by remember { mutableStateOf("") }
-        val games = remember(q, ui.library) { ui.library.filter { it.system != RomSystems.PORTS && (q.isBlank() || it.title.contains(q.trim(), ignoreCase = true)) }.take(40) }
-        AlertDialog(
-            onDismissRequest = { choosing = null }, title = { Text("Jeu à patcher") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(q, { q = it }, singleLine = true, label = { Text("Chercher dans ta bibliothèque") })
-                    LazyColumn(Modifier.height(240.dp)) {
-                        items(games, key = { it.path }) { g ->
-                            Text("${g.title} · ${g.systemLabel}", Modifier.fillMaxWidth().clickable { choosing = null; vm.applyPatch(p, g.path) }.padding(vertical = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton({ choosing = null }) { Text("Annuler") } },
-        )
     }
 }
 

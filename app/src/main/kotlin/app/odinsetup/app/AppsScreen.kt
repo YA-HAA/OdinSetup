@@ -58,7 +58,7 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Mes applis installées (${apps.size})", color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
             Text(
-                when { ui.appsChecking -> "Recherche des nouvelles versions…"; updatable > 0 -> "$updatable mise(s) à jour disponible(s)"; apps.isEmpty() -> "Rien d'installé pour l'instant"; else -> "Tout est à jour" },
+                when { ui.appsChecking -> "Recherche des nouvelles versions…"; updatable > 0 -> nb(updatable, "mise à jour disponible", "mises à jour disponibles"); apps.isEmpty() -> "Rien d'installé pour l'instant"; else -> "Tout est à jour" },
                 color = if (updatable > 0) Skin.warn else Skin.muted, fontSize = 13.sp,
             )
         }
@@ -95,9 +95,10 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text(if (picked) "☑" else "☐", color = if (picked) Skin.accent else Skin.muted, fontSize = 20.sp)
+                        CheckDot(picked)
+                        AppIcon(e, 40.dp)
                         Column(Modifier.weight(1f)) {
-                            Text(e.name, color = Skin.text, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                            Text(e.shortName(), color = Skin.text, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             Text(
                                 when {
                                     vm.appHasUpdate(e) -> "v${e.installedVersion} → v$remote disponible"
@@ -134,7 +135,7 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
     confirmUninstall?.let { ids ->
         AlertDialog(
             onDismissRequest = { confirmUninstall = null },
-            title = { Text("Désinstaller ${ids.size} appli(s) ?") },
+            title = { Text("Désinstaller ${nb(ids.size, "appli")} ?") },
             text = { Text("Les émulateurs sélectionnés seront désinstallés, avec leurs données internes. Tes ROMs ne sont jamais supprimées. Si Android demande confirmation, valide chaque fenêtre.") },
             confirmButton = { TextButton({ vm.uninstallApps(ids); confirmUninstall = null }) { Text("Désinstaller", color = Color(0xFFFF8A80)) } },
             dismissButton = { TextButton({ confirmUninstall = null }) { Text("Annuler") } },
