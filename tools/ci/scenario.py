@@ -187,6 +187,8 @@ def etape_tri():
     else: ko("pas de pastille « À vérifier » alors qu'un fichier .rar n'est pas lisible")
     def jeu(): return has(scr(), r"^(Jeu Test GBA \d|Super Test \d)$")
     g = jeu()
+    if len(g) < 2:  # Le tri n'est pas jugé sur la hauteur des bandeaux : on descend un peu (la densité a son propre contrôle).
+        info("peu de jeux visibles en haut de liste, on descend"); sh("input swipe 900 800 900 500 400"); time.sleep(1.2); g = jeu()
     if len(g) < 2: ko("pas assez de jeux visibles pour essayer le tri"); return
     name = g[0]["text"]
     sh(f"input swipe {g[0]['cx']} {g[0]['cy']} {g[0]['cx']} {g[0]['cy']} 900"); time.sleep(1.2); cur = scr("(sélection)"); shot_ci("liste-selection")

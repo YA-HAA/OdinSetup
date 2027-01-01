@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.offset
@@ -228,7 +229,8 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
                             )
                         }
                         ui.libraryMsg?.let { LibraryNotice(it) { vm.clearLibraryMsg() } }
-                        if (skipped > 0 && system != PICK_CHECK) ArchivesBanner(skipped) { vm.showArchives(true) }
+                        // Un seul bandeau à la fois : à deux, ils prenaient la place des jeux sur un écran couché.
+                        if (skipped > 0 && system != PICK_CHECK && ui.libraryMsg == null) ArchivesBanner(skipped) { vm.showArchives(true) }
                         if (system == PICK_CHECK) Text(
                             "Jeux abîmés, qui ne se lancent pas ou que tu as signalés, puis les fichiers que l'appli ne peut pas lire. Touche un fichier pour voir quoi en faire.",
                             color = Skin.muted, style = MaterialTheme.typography.bodySmall,
@@ -322,6 +324,12 @@ private fun SelectionBar(count: Int, all: Boolean, aside: Boolean, favorite: Boo
 @Composable
 private fun LibraryNotice(text: String, onClose: () -> Unit) {
     val bad = remember(text) { Regex("erreur|impossible|refusé|introuvable|n'est pas prêt|n'ont pas pu|n'a pas pu|aucun jeu|n'a pas le cœur", RegexOption.IGNORE_CASE).containsMatchIn(text) }
+    // Une simple information s'efface seule ; une erreur, ou une action encore en cours (« … »), reste affichée.
+    // Le délai ne court que l'appli à l'écran : un conseil donné au lancement d'un jeu est encore là au retour.
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    if (!bad && !text.trimEnd().endsWith("…")) androidx.compose.runtime.LaunchedEffect(text, owner) {
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) { kotlinx.coroutines.delay(12_000); onClose() }
+    }
     val shape = RoundedCornerShape(12.dp)
     Row(
         Modifier.fillMaxWidth().clip(shape).background(if (bad) MaterialTheme.colorScheme.error.copy(alpha = 0.14f) else Skin.surface2).padding(start = 12.dp, top = 4.dp, bottom = 4.dp, end = 4.dp),
