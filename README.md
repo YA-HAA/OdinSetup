@@ -1,70 +1,59 @@
 # Odin Setup
 
-Appli Android (Kotlin + Jetpack Compose, thème noir OLED) pour configurer une console AYN Odin 2 Portal ou un smartphone Android dédié à l'émulation : catalogue d'émulateurs (Obtainium Emulation Pack), Booster système via Shizuku, Autopilot 1-clic, détection de l'appareil et des manettes.
+Appli Android (Kotlin, Jetpack Compose) pour une console AYN Odin 2 Portal ou un téléphone dédié à l'émulation. Elle installe et règle les émulateurs par Shizuku, et présente tes jeux dans « Ma Bibliothèque ». Gratuite, sans publicité.
 
-## Télécharger l'APK
+**Elle ne fournit ni jeu, ni BIOS, ni clé, ni image de jeu.**
 
-Chaque build de `main` publie une release : https://github.com/YA-HAA/OdinSetup/releases/latest (fichier `OdinSetup.apk`).
+## Installer
 
-## Compiler avec GitHub Actions
+Dernière version : https://github.com/YA-HAA/OdinSetup/releases/latest (fichier `OdinSetup.apk`). Ensuite l'appli se met à jour seule : Atelier › Réglages.
 
-1. Crée un dépôt GitHub vide, puis pousse le contenu de ce dossier sur la branche `main` :
-   ```
-   git init -b main
-   git add .
-   git commit -m "Premier import"
-   git remote add origin https://github.com/<toi>/<depot>.git
-   git push -u origin main
-   ```
-2. Onglet **Actions** du dépôt : le workflow « Build APK » se lance tout seul (ou via « Run workflow »).
-3. À la fin, télécharge l'artefact **OdinSetup-debug-apk** (zip contenant `app-debug.apk`).
-4. Si ça échoue, l'artefact **test-reports** contient le détail des tests ; le log de l'étape « Tests unitaires + APK debug » contient les erreurs de compilation.
+Il faut [Shizuku](https://github.com/RikkaApps/Shizuku), que l'appli sait installer : Atelier › À régler.
 
-`app/debug.keystore` est commité exprès : sans lui, chaque build signerait l'APK avec une clé différente et Android refuserait la mise à jour par-dessus la précédente. Ce n'est pas une clé de publication.
+## Ce qu'elle fait
 
-## Structure
+| Onglet | Rôle |
+|---|---|
+| Accueil | Reprendre une partie, tes consoles, ta semaine de jeu |
+| Jeux | La bibliothèque, en liste ou en mode console ; tri, corbeille, fichiers à vérifier |
+| Ports | Jeux refaits pour tourner sans émulateur, jeux Switch natifs, jeux PC |
+| Découvrir | Émulateurs, mises à jour, homebrew, mods et codes de triche, thèmes, dépôts GitHub |
+| Atelier | Installation guidée, à régler, optimisation, réglages, auto-test et diagnostic |
 
-- `:catalog` : catalogue, résolution des releases, téléchargement, installation, Booster, moteur d'auto-setup (configs, cœurs RetroArch, Turnip, tri des ROMs).
-- `:app` : écrans (Accueil, Émulateurs, Optimisation, Réglages), profils d'appareil, détection des manettes, aperçus visuels.
-- `app/src/main/assets/device_profiles.json` : les 3 profils. Les photos vont dans `app/src/main/assets/devices/` (`odin2_portal.png`, `phone_gamepad.png`, `phone_touch.png`) ; sans photo, une illustration dessinée est affichée.
+- Les jeux sont reconnus par leur contenu : empreinte (listes No-Intro) pour les cartouches, numéro de série (listes Redump) pour les disques.
+- Images et vidéos viennent de ScreenScraper avec tes propres identifiants, une fois par jeu, puis restent sur l'appareil.
+- Un jeu s'ouvre même si son dossier n'a jamais été choisi dans l'émulateur : l'appli lui prête ce fichier, et lui seul, en lecture seule.
+- Musique d'ambiance : tes fichiers dans `OdinSetup/Musique`, nommés d'après la console (`gba.mp3`, `snes.ogg`…).
 
-## Navigation
+## Organisation du code
 
-L1 / R1 changent d'onglet ; le D-pad et A naviguent dans les écrans ; tout fonctionne aussi au tactile.
+- `:catalog` : tout ce qui n'a pas d'écran. Catalogue et téléchargements (`catalog`), configuration des émulateurs (`autosetup`), réglages système par Shizuku (`booster`), lecture et reconnaissance des jeux (`library`). Testé en JUnit.
+- `:app` : les écrans, et leur logique dans `app.odinsetup.app.logic` :
+  - `AppState.kt` : tout ce qui s'affiche, dans une seule classe (`AppUi`) ;
+  - `AppCore.kt` : ce que tous les domaines partagent (état, réglages gardés, réseau, Shizuku) ;
+  - un fichier `…Feature.kt` par domaine (bibliothèque, lancement, triches, applis…) ;
+  - `AppViewModel.kt` : relie le tout et démarre ce qui doit l'être.
+- Listes de ports et de mods : `catalog/src/main/resources/lists`. L'appli les relit ici chaque jour : une ligne ajoutée arrive sans nouvelle version.
 
-Dans « Ma Bibliothèque » : ◀ ▶ choisissent une console ou un jeu, A ouvre ou lance, B revient, Y ajoute aux favoris ; une fois dans une console, L1 / R1 passent à la console voisine.
+Dans du code qui peut être arrêté, utiliser `attempt { }` et non `runCatching { }`, qui avale l'annulation.
 
-## Ma Bibliothèque
+## Vérifications
 
-- Les jeux sont reconnus par leur contenu, pas par leur nom de fichier : empreinte pour les cartouches (listes No-Intro), numéro de série lu dans le fichier pour les disques GameCube, Wii, PlayStation, PS2, PSP, Saturn et Dreamcast (listes Redump). Les fichiers vides ou tronqués et les pistes manquantes sont signalés dans « Analyser les ROMs ».
-- Images des vrais disques et cartouches, photos des consoles et vidéos d'aperçu : téléchargées depuis ScreenScraper avec tes identifiants (Réglages), une fois par jeu, puis gardées sur l'appareil. L'appli ne fournit ni jeu, ni BIOS, ni image.
-- Musique d'ambiance : tes propres fichiers audio dans `OdinSetup/Musique`, nommés d'après la console (`gba.mp3`, `snes.ogg`, `ps1.mp3`…) ; `menu.mp3` pour l'écran des consoles. Rien n'est fourni.
-- Favoris (bouton Y) et jeux récents apparaissent comme deux consoles en tête du ruban.
-- Lecture directe des fichiers : pour ouvrir la bibliothèque vite, l'appli se donne par Shizuku l'accès Android « tous les fichiers » (lecture des jeux, images et musiques). Le réglage se coupe dans Réglages ; l'autorisation se retire dans les paramètres Android de l'appli. Sans elle, tout passe par Shizuku, plus lentement.
+| Workflow | Quand | Quoi |
+|---|---|---|
+| Build APK | chaque pull request, chaque fusion | tests unitaires, lint, APK ; publie une version après une fusion sur `main` |
+| Test émulateur | à la demande | `complet` : tout le scénario ; `court` : liste et format téléphone ; `reel` : vrais émulateurs avec le vrai Shizuku |
+| Vérif émulateurs | à la demande | les commandes de lancement correspondent-elles encore aux dernières versions ? |
 
-## Avant le premier Auto-Setup
+Les essais se font sur l'APK publiée, pas sur une version de développement.
 
-1. Installe et démarre Shizuku (onglet Réglages : assistant débogage sans fil).
-2. Autorise Odin Setup dans Shizuku.
-3. Lance d'abord l'Auto-Setup avec **Mode test** activé et lis le journal.
-
-## Ce qui est vérifié, et ce qui ne l'est pas
-
-Rien n'a été compilé ni lancé sur une console pendant l'écriture : le premier build GitHub Actions est le premier vrai test.
-
-Clés de config : celles marquées `verified = false` dans `ConfigEngine.kt` et `SetupChoices.kt` n'ont pas été confirmées par une documentation. Elles sont écrites par défaut (réglage « Écrire aussi les clés non recoupées »), après une copie `.bak` du fichier d'origine. L'onglet Optimisation propose « Restaurer les configs d'émulateurs (.bak) ».
-
-Mapping manette : non écrit. Le dépôt RobZombie9043/odin-external-controller-setup fournit des profils propres à des manettes précises (DualSense, Xbox) et des projets Tasker, pas un format générique. Seul `input_overlay_enable` de RetroArch est réglé selon la détection de manette.
-
-Cœurs RetroArch dans le stockage partagé : la copie vers `/storage/emulated/0/RetroArch/cores/` fonctionne, mais Android interdit en général d'exécuter du code depuis ce stockage. Le réglage « dossier partagé (expérimental) » est donc désactivé par défaut. Test en 2 minutes :
-1. Active-le, lance l'Auto-Setup.
-2. Dans RetroArch : Charger un cœur. Si les cœurs apparaissent et qu'un jeu SNES démarre, c'est bon.
-3. Sinon : désactive le réglage, puis Optimisation → Restaurer les configs (.bak). Tu peux aussi télécharger les cœurs depuis RetroArch (Online Updater).
-
-Pilotes Turnip : la page de K11MCH1/AdrenoToolsDrivers ne montrait pas de releases lors de l'écriture. L'appli cherche les `.zip` dans les releases, puis à la racine du dépôt ; si rien n'est trouvé elle le dit. Le dépôt et un filtre sur le nom sont réglables.
-
-Shaders : les chemins de presets (`crt/crt-geom.slangp`, etc.) ne sont pas vérifiés ; l'installation des shaders demande `unzip` sur la console.
+`app/debug.keystore` est dans le dépôt exprès : avec une autre clé, Android refuserait la mise à jour par-dessus la version installée. Cette clé est donc publique : n'installe Odin Setup que depuis les versions de ce dépôt.
 
 ## Sécurité
 
-HTTPS uniquement ; nom de paquet de l'APK vérifié avant installation ; SHA-256 vérifié quand GitHub le fournit ; commandes shell construites par l'appli avec chemins et paquets validés ; debloat limité à 5 paquets, jamais `com.ayn.*` ni `com.qualcomm.*` ; sauvegarde des réglages système écrite une seule fois ; tri des ROMs sans écrasement ni suppression, après confirmation, annulable.
+- HTTPS pour tout ce qui vient d'Internet ; paquet de chaque APK vérifié avant installation, empreinte SHA-256 quand GitHub la fournit.
+- Chemins et paquets validés avant chaque commande.
+- Le partage vers un autre appareil reste sur le réseau local, demande un code et s'arrête au bout de trente minutes.
+- Les diagnostics envoyés ne contiennent aucun nom de jeu.
+
+Licence : voir `LICENSE`.

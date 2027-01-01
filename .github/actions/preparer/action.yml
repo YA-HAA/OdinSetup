@@ -1,0 +1,19 @@
+name: Préparer l'essai
+description: Compile l'APK publiée (optimisée) et active l'accélération matérielle dont l'émulateur Android a besoin.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with: { java-version: '17', distribution: temurin }
+    - uses: gradle/actions/setup-gradle@v4
+    - name: Compiler l'APK
+      shell: bash
+      run: |
+        chmod +x ./gradlew
+        ./gradlew assembleRelease --stacktrace
+    - name: Activer KVM
+      shell: bash
+      run: |
+        echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+        sudo udevadm control --reload-rules
+        sudo udevadm trigger --name-match=kvm

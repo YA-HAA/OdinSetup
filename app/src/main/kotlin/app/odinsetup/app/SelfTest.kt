@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -116,12 +117,12 @@ fun SelfTestCard(vm: AppViewModel, ui: AppUi) {
             "Joindre des captures d'écran", "Ruban, vues et insertion. Elles sont publiques sur GitHub, avec tes jaquettes et titres : ne touche pas l'écran pendant qu'elles se font.",
             captures, !st.running,
         ) { captures = it }
-        FilledAction({ vm.runSelfTest(launch, captures) }, enabled = !st.running && !ui.diagRunning && !ui.running) { Text(if (st.running) "Auto-test en cours…" else "Lancer l'auto-test") }
+        FilledAction({ vm.selfTest.runSelfTest(launch, captures) }, enabled = !st.running && !ui.diagRunning && !ui.running) { Text(if (st.running) "Auto-test en cours…" else "Lancer l'auto-test") }
         if (st.stage == 4) {
             Text("Résultat : ${st.lines.count { it.mark == TestMark.OK }} réussi(s), ${st.warnings} à regarder, ${st.failures} échec(s)", style = MaterialTheme.typography.titleSmall)
             st.lines.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall, color = markColor(it.mark)) }
             OutlinedTextField(note, { note = it }, label = { Text("Note pour Claude (facultatif)") }, modifier = Modifier.fillMaxWidth())
-            FilledAction({ vm.sendSelfTest(note) }, enabled = !st.sending) { Text(if (st.sending) "Envoi…" else "Envoyer le résultat à Claude (GitHub)") }
+            FilledAction({ vm.selfTest.sendSelfTest(note) }, enabled = !st.sending) { Text(if (st.sending) "Envoi…" else "Envoyer le résultat à Claude (GitHub)") }
             st.sent?.let { Text(it, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
         }
     }
@@ -144,12 +145,12 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
     fun answer(v: Boolean?) {
         if (!settled()) return
         val all = answers + v
-        if (question >= selfTestQuestions.lastIndex) vm.selfTestAnswers(all) else { answers = all; question++ }
+        if (question >= selfTestQuestions.lastIndex) vm.selfTest.selfTestAnswers(all) else { answers = all; question++ }
     }
     LaunchedEffect(st.stage) { runCatching { focus.requestFocus() } }
     if (st.stage == 2) {
-        LaunchedEffect(Unit) { while (left > 0) { kotlinx.coroutines.delay(1000); left-- }; vm.selfTestPad(pressed) }
-        LaunchedEffect(pressed) { if (PadTest.required.all { it.first in pressed }) { kotlinx.coroutines.delay(1200); vm.selfTestPad(pressed) } }
+        LaunchedEffect(Unit) { while (left > 0) { kotlinx.coroutines.delay(1000); left-- }; vm.selfTest.selfTestPad(pressed) }
+        LaunchedEffect(pressed) { if (PadTest.required.all { it.first in pressed }) { kotlinx.coroutines.delay(1200); vm.selfTest.selfTestPad(pressed) } }
     }
     Box(
         Modifier.fillMaxSize().background(Color.Black).focusRequester(focus).focusable()
@@ -158,7 +159,7 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                 if (st.stage == 3 && e.type == KeyEventType.KeyDown && e.nativeKeyEvent.repeatCount == 0) when (e.key) {
                     Key.ButtonA -> answer(true); Key.ButtonB -> answer(false); Key.ButtonX -> answer(null); else -> {}
                 }
-                if (st.stage == 4 && e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && settled()) vm.closeSelfTestResult()
+                if (st.stage == 4 && e.type == KeyEventType.KeyUp && (e.key == Key.ButtonB || e.key == Key.Escape) && settled()) vm.selfTest.closeSelfTestResult()
                 // Tout est avalé : pendant le test, aucune touche ne doit agir sur l'écran recouvert (ni « Retour » avec B).
                 e.key != Key.VolumeUp && e.key != Key.VolumeDown
             }
@@ -175,7 +176,7 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                         LinearProgressIndicator(progress = { f.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     } else LinearProgressIndicator(Modifier.fillMaxWidth())
                     Text(st.item.orEmpty(), style = MaterialTheme.typography.bodyLarge, color = Skin.soft, textAlign = TextAlign.Center)
-                    TextButton({ vm.stopSelfTest() }) { Text("Arrêter", color = Color.White) }
+                    TextButton({ vm.selfTest.stopSelfTest() }) { Text("Arrêter", color = Color.White) }
                 }
                 2 -> {
                     Text("Test de la manette", style = MaterialTheme.typography.headlineMedium, color = Color.White)
@@ -188,7 +189,7 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                         PadTest.optional.forEach { (k, label) -> Text(label, fontSize = 18.sp, color = if (k in pressed) Color(0xFF7BD88F) else Color(0xFF444444)) }
                     }
                     Text("Ligne du bas : facultatif (gâchettes analogiques, Start, Select, sticks).", style = MaterialTheme.typography.bodySmall, color = Color(0xFF888888))
-                    PlainAction({ if (settled()) vm.selfTestPad(pressed) }) { Text("Passer (pas de manette)", color = Color.White) }
+                    PlainAction({ if (settled()) vm.selfTest.selfTestPad(pressed) }) { Text("Passer (pas de manette)", color = Color.White) }
                 }
                 4 -> {
                     Text("Auto-test terminé", style = MaterialTheme.typography.headlineMedium, color = Color.White)
@@ -199,8 +200,8 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                     }
                     st.sent?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color.White, textAlign = TextAlign.Center) }
                     ActionFlow {
-                        FilledAction({ vm.sendSelfTest("") }, enabled = !st.sending) { Text(if (st.sending) "Envoi…" else "Envoyer le résultat à Claude") }
-                        PlainAction({ vm.closeSelfTestResult() }) { Text("Fermer (B)", color = Color.White) }
+                        FilledAction({ vm.selfTest.sendSelfTest("") }, enabled = !st.sending) { Text(if (st.sending) "Envoi…" else "Envoyer le résultat à Claude") }
+                        PlainAction({ vm.selfTest.closeSelfTestResult() }) { Text("Fermer (B)", color = Color.White) }
                     }
                 }
                 else -> {

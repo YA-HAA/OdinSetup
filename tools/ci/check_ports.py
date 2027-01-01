@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Contrôle des sources des ports (information seulement, ne fait jamais échouer le test) : chaque dépôt a-t-il une version avec un APK ?
-Lit la liste dans PortCatalog.kt (une ligne « port(...) » par port)."""
-import os, re, sys, urllib.request
+Lit la même liste que l'appli : catalog/src/main/resources/lists/ports.json."""
+import json, os, re, sys, urllib.request
 
 ROOT = os.path.join(os.path.dirname(__file__), "..", "..")
-SRC = os.path.join(ROOT, "catalog/src/main/kotlin/app/odinsetup/catalog/PortCatalog.kt")
+SRC = os.path.join(ROOT, "catalog/src/main/resources/lists/ports.json")
 UA = {"User-Agent": "OdinSetup-CI"}
 
 def get(url, timeout=25):
@@ -32,8 +32,7 @@ def check(repo):
     return (f"OK {tag} : " + ", ".join(apks)) if apks else (f"SANS APK ({tag}) : " + ", ".join(others[:6]))
 
 print("=== Sources des ports ===", flush=True)
-ports = re.findall(r'port\("([^"]+)",\s*"([^"]+)",\s*"([^"]+)",\s*"([^"]*)",\s*"([^"]+)"', open(SRC, encoding="utf-8").read())
-for pid, name, game, system, repo in ports:
-    print(f"  {pid:24s} {repo:44s} {check(repo)}", flush=True)
+for p in json.load(open(SRC, encoding="utf-8"))["ports"]:
+    print(f"  {p['id']:24s} {p['repo']:44s} {check(p['repo'])}", flush=True)
 for repo in sys.argv[1:]:
     print(f"  (variante)               {repo:44s} {check(repo)}", flush=True)

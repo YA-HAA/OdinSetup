@@ -1,70 +1,78 @@
 name: Build APK
 
+# Chaque pull request est compilée et vérifiée avant la fusion ; chaque fusion sur main publie une version.
 on:
   push:
     branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+# Un nouveau commit sur une PR remplace la vérification du précédent. Sur main, chaque version va au bout.
+concurrency:
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # historique complet : sert à écrire les notes de version
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           java-version: '17'
-          distribution: 'temurin'
+          distribution: temurin
+      - uses: gradle/actions/setup-gradle@v4
 
-      # Le SDK Android est déjà installé sur l'image ubuntu de GitHub (ANDROID_HOME).
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      # Le wrapper du projet fixe la version de Gradle (8.9, compatible AGP 8.7).
-      - name: Run unit tests & build Debug APK
+      - name: Tests unitaires, lint et APK
         run: |
           chmod +x ./gradlew
-          ./gradlew testDebugUnitTest assembleDebug --stacktrace
+          ./gradlew testDebugUnitTest lintDebug assembleRelease --stacktrace
 
-      - name: Upload Debug APK
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: OdinSetup-apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Upload test reports
+      - name: Rapports
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: test-reports
+          name: rapports
           path: |
             **/build/reports/tests/
             **/build/test-results/
+            **/build/reports/lint-results-debug.*
           if-no-files-found: ignore
 
-      # Une release par build de main : le lien « latest » pointe toujours vers la dernière APK.
-      - name: Publish release
-        if: github.ref == 'refs/heads/main'
+  # Seule cette tâche a le droit d'écrire dans le dépôt, et seulement après une fusion sur main.
+  publier:
+    needs: build
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # historique complet : sert à écrire les notes de version
+      - uses: actions/download-artifact@v4
+        with:
+          name: OdinSetup-apk
+      - name: Publier la version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cp app/build/outputs/apk/debug/app-debug.apk OdinSetup.apk
-          TAG="build-${{ github.run_number }}"
+          mv app-release.apk OdinSetup.apk
           # Notes de version : une ligne par changement depuis la release précédente (sans les merges ni les correctifs de build).
           PREV="$(gh release list --limit 1 --json tagName --jq '.[0].tagName' 2>/dev/null || true)"
           if [ -n "$PREV" ] && git rev-parse -q --verify "refs/tags/$PREV" >/dev/null; then RANGE="$PREV..HEAD"; else RANGE="-15"; fi
           { echo "Nouveautés :"; git log $RANGE --no-merges --pretty='- %s' | grep -viE 'corrige (la compilation|les références)' | head -40 || true; } > notes.md
           [ "$(wc -l < notes.md)" -gt 1 ] || echo "- Maintenance" >> notes.md
-          gh release create "$TAG" OdinSetup.apk \
-            --title "Odin Setup 0.1.${{ github.run_number }}" \
-            --notes-file notes.md \
-            --latest
-        env:
-          GH_TOKEN: ${{ github.token }}
+          # Le lien « latest » pointe toujours vers la dernière APK.
+          gh release create "build-${{ github.run_number }}" OdinSetup.apk \
+            --title "Odin Setup 0.1.${{ github.run_number }}" --notes-file notes.md --latest

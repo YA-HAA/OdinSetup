@@ -10,7 +10,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
 import java.io.File
 import kotlin.system.exitProcess
@@ -36,10 +37,10 @@ class ShizukuShell(private val context: Context) : PrivilegedShell {
     enum class State { NOT_RUNNING, NO_PERMISSION, READY }
 
     /**
-     * Mode test du CI : un fichier « test_mode » dans le dossier privé de l'appli (créable seulement par adb sur une APK debug) remplace Shizuku
+     * Mode test du CI : un fichier « test_mode » dans le dossier privé de l'appli (que seul un appareil déverrouillé permet de créer) remplace Shizuku
      * par un shell local, sous l'identité de l'appli elle-même. Aucun droit en plus ; absent chez l'utilisateur, il ne change rien.
      */
-    private val testMode get() = File(context.filesDir, "test_mode").exists()
+    private val testMode by lazy { File(context.filesDir, "test_mode").exists() }
 
     fun state(): State = when {
         testMode -> State.READY
@@ -52,8 +53,11 @@ class ShizukuShell(private val context: Context) : PrivilegedShell {
 
     @Volatile private var service: IShellService? = null
 
-    private suspend fun service(): IShellService {
-        service?.let { if (it.asBinder().pingBinder()) return it }
+    /** Une seule connexion à la fois : deux commandes lancées ensemble au démarrage ouvraient chacune la leur. */
+    private val connecting = kotlinx.coroutines.sync.Mutex()
+
+    private suspend fun service(): IShellService = connecting.withLock {
+        service?.let { if (it.asBinder().pingBinder()) return@withLock it }
         val ready = CompletableDeferred<IShellService>()
         val conn = object : ServiceConnection {
             override fun onServiceConnected(name: ComponentName, binder: IBinder) { ready.complete(IShellService.Stub.asInterface(binder)) }
@@ -62,7 +66,8 @@ class ShizukuShell(private val context: Context) : PrivilegedShell {
         val args = Shizuku.UserServiceArgs(ComponentName(context.packageName, ShellUserService::class.java.name))
             .processNameSuffix("shell").daemon(false).debuggable(false).version(1)
         Shizuku.bindUserService(args, conn)
-        return withTimeout(15_000) { ready.await() }.also { service = it }
+        // Un délai dépassé doit se voir comme un échec : lancé tel quel, il passait pour une annulation et l'opération s'arrêtait sans rien dire.
+        withTimeoutOrNull(15_000) { ready.await() }?.also { service = it } ?: throw java.io.IOException("Shizuku ne répond pas (15 s)")
     }
 
     /** Les appels au shell tournent à part : ils ne peuvent pas être interrompus, mais celui qui attend, si. */
@@ -85,7 +90,7 @@ class ShizukuShell(private val context: Context) : PrivilegedShell {
         try {
             val raw = service().run(command, pfd)
             val nl = raw.indexOf('\n')
-            ShellResult(raw.substring(0, nl).toIntOrNull() ?: -1, if (nl >= 0) raw.substring(nl + 1) else "")
+            ShellResult(raw.substringBefore('\n').toIntOrNull() ?: -1, if (nl >= 0) raw.substring(nl + 1) else "")
         } finally {
             pfd?.close()
         }

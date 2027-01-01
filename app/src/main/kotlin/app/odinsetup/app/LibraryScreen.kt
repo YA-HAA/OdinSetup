@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.launch
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,8 +70,8 @@ fun LibraryScreen(vm: AppViewModel = viewModel(), onGoto: (Int, Int) -> Unit = {
     var frontEnd by remember { mutableStateOf(Prefs(ctx).frontEnd) }
     // Captures de l'auto-test : le mode console s'affiche le temps des captures, sans changer le réglage.
     val demo = vm.ui.collectAsState().value.demo != null
-    androidx.compose.runtime.LaunchedEffect(frontEnd, demo) { vm.setImmersive(frontEnd || demo) }
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.setImmersive(false) } }
+    androidx.compose.runtime.LaunchedEffect(frontEnd, demo) { vm.settings.setImmersive(frontEnd || demo) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.settings.setImmersive(false) } }
     if (frontEnd || demo) {
         FrontEndScreen(onList = { Prefs(ctx).frontEnd = false; frontEnd = false }, vm = vm, onGoto = onGoto)
         return
@@ -108,8 +109,8 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     val ui by vm.ui.collectAsState()
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val resumed by rememberResumed()
-    LaunchedEffect(Unit) { vm.refreshManualSteps() }
-    LaunchedEffect(resumed) { if (resumed && !ui.libraryScanned) vm.scanLibrary() }
+    LaunchedEffect(Unit) { vm.firstLaunch.refreshManualSteps() }
+    LaunchedEffect(resumed) { if (resumed && !ui.libraryScanned) vm.library.scanLibrary() }
     var system by rememberSaveable { mutableStateOf<String?>(null) }
     var menu by remember { mutableStateOf(false) }
     var sort by remember { mutableStateOf(Prefs(ctx).listSort) }
@@ -125,7 +126,7 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
     // Rayon vidé (dernier jeu réparé, remis ou supprimé) : retour à la liste entière.
     if (system != null && (if (special != null) special == 0 else system !in counts)) system = null
     // Console demandée depuis l'accueil (« Tes consoles ») ou depuis la recherche.
-    LaunchedEffect(ui.openSystem, counts) { ui.openSystem?.let { s -> if (s in counts) { system = s; vm.consoleOpened() } } }
+    LaunchedEffect(ui.openSystem, counts) { ui.openSystem?.let { s -> if (s in counts) { system = s; vm.library.consoleOpened() } } }
     val order = remember(counts) { counts.keys.sortedBy { label(it) } }
     // Une console choisie : ses jeux. Toutes, ou un rayon spécial : console par console, chacune sous son nom.
     val groups = remember(ui.library, ui.aside, troubled, favs, system, order, sort, ui.playTotals, ui.playLast) {
@@ -149,9 +150,9 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
             SelectionBar(
                 count = games.size, all = games.size == shown.size && shown.isNotEmpty(), aside = system == PICK_ASIDE, favorite = games.isNotEmpty() && games.all { it.path in ui.favorites },
                 onAll = { picked = if (games.size == shown.size) emptySet() else shown.map { it.path }.toSet() },
-                onFavorite = { vm.setFavorites(games, games.any { it.path !in ui.favorites }); picked = null },
-                onAside = { vm.setAside(games, system != PICK_ASIDE); picked = null },
-                onDelete = { vm.askDelete(games); picked = null },
+                onFavorite = { vm.library.setFavorites(games, games.any { it.path !in ui.favorites }); picked = null },
+                onAside = { vm.library.setAside(games, system != PICK_ASIDE); picked = null },
+                onDelete = { vm.cleanup.askDelete(games); picked = null },
                 onClose = { picked = null },
             )
         } else Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -168,23 +169,23 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
                 androidx.compose.material3.DropdownMenu(menu, { menu = false }) {
                     @Composable fun entry(text: String, enabled: Boolean = true, action: () -> Unit) =
                         androidx.compose.material3.DropdownMenuItem(text = { Text(text) }, enabled = enabled, onClick = { menu = false; action() })
-                    entry(if (busy) "Lecture en cours…" else "Actualiser", !busy) { vm.scanLibrary() }
+                    entry(if (busy) "Lecture en cours…" else "Actualiser", !busy) { vm.library.scanLibrary() }
                     if (shown.isNotEmpty() && !ui.libraryBusy) entry("Sélectionner des jeux") { picked = emptySet() }
                     listSorts.forEach { (k, name) -> if (k != sort) entry("Trier par : ${name.lowercase()}") { Prefs(ctx).listSort = k; sort = k } }
                     if (ui.library.isNotEmpty() && !ui.libraryBusy) {
-                        if (ui.romChecks.isNotEmpty()) entry("Analyser les ROMs") { vm.openRomReport(true) }
-                        if (ui.covers.isNotEmpty()) entry("Renommer d'après les jaquettes") { vm.planRename() }
-                        if (ui.canUndoRename) entry("Annuler le renommage") { vm.undoRename() }
+                        if (ui.romChecks.isNotEmpty()) entry("Analyser les ROMs") { vm.cleanup.openRomReport(true) }
+                        if (ui.covers.isNotEmpty()) entry("Renommer d'après les jaquettes") { vm.cleanup.planRename() }
+                        if (ui.canUndoRename) entry("Annuler le renommage") { vm.cleanup.undoRename() }
                     }
-                    if (ui.canRestoreRoms && !ui.libraryBusy) entry("Remettre les ROMs isolées") { vm.restoreIsolated() }
-                    if (ui.trash.isNotEmpty()) entry("Corbeille (${ui.trash.size})") { vm.showTrash(true) }
-                    entry("Fichiers compressés : zip, 7z, rar") { vm.showArchives(true) }
+                    if (ui.canRestoreRoms && !ui.libraryBusy) entry("Remettre les ROMs isolées") { vm.cleanup.restoreIsolated() }
+                    if (ui.trash.isNotEmpty()) entry("Corbeille (${ui.trash.size})") { vm.cleanup.showTrash(true) }
+                    entry("Fichiers compressés : zip, 7z, rar") { vm.library.showArchives(true) }
                 }
             }
         }
         ui.renamePlan?.let { plan ->
             AlertDialog(
-                onDismissRequest = { vm.cancelRename() },
+                onDismissRequest = { vm.cleanup.cancelRename() },
                 title = { Text("Renommer ${nb(plan.games.size, "jeu", "jeux")} ?") },
                 text = {
                     LazyColumn {
@@ -205,8 +206,8 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
                         }
                     }
                 },
-                confirmButton = { FilledAction({ vm.confirmRename() }) { Text("Renommer") } },
-                dismissButton = { TextButton({ vm.cancelRename() }) { Text("Annuler") } },
+                confirmButton = { FilledAction({ vm.cleanup.confirmRename() }) { Text("Renommer") } },
+                dismissButton = { TextButton({ vm.cleanup.cancelRename() }) { Text("Annuler") } },
             )
         }
         RomReportDialogs(ui, vm)
@@ -228,9 +229,9 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
                                 color = Skin.muted, style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        ui.libraryMsg?.let { LibraryNotice(it) { vm.clearLibraryMsg() } }
+                        ui.libraryMsg?.let { LibraryNotice(it) { vm.library.clearLibraryMsg() } }
                         // Un seul bandeau à la fois : à deux, ils prenaient la place des jeux sur un écran couché.
-                        if (skipped > 0 && system != PICK_CHECK && ui.libraryMsg == null) ArchivesBanner(skipped) { vm.showArchives(true) }
+                        if (skipped > 0 && system != PICK_CHECK && ui.libraryMsg == null) ArchivesBanner(skipped) { vm.library.showArchives(true) }
                         if (system == PICK_CHECK) Text(
                             "Jeux abîmés, qui ne se lancent pas ou que tu as signalés, puis les fichiers que l'appli ne peut pas lire. Touche un fichier pour voir quoi en faire.",
                             color = Skin.muted, style = MaterialTheme.typography.bodySmall,
@@ -247,8 +248,8 @@ private fun LibraryList(vm: AppViewModel, onFrontEnd: () -> Unit) {
                         GameRow(
                             g, ui.covers[g.path], ui.coverUrls[g.path], ui.peanutsBadges[g.path], ui.romChecks[g.path], g.path in ui.favorites, ui.playTotals[g.path],
                             issue = ui.issueOf(g.path), picked = picked?.let { g.path in it },
-                            showSystem = !titled, enabled = !ui.libraryBusy, onCoverError = vm::coverFailed, onFiche = { vm.openFiche(g) }, onLong = { toggle(g) },
-                        ) { if (picked != null) toggle(g) else vm.play(g) }
+                            showSystem = !titled, enabled = !ui.libraryBusy, onCoverError = vm.images::coverFailed, onFiche = { vm.library.openFiche(g) }, onLong = { toggle(g) },
+                        ) { if (picked != null) toggle(g) else vm.launcher.play(g) }
                     }
                 }
                 if (system == PICK_CHECK && ui.unread.isNotEmpty()) {
@@ -425,10 +426,10 @@ private fun UnreadDialog(f: app.odinsetup.library.UnreadFile, vm: AppViewModel, 
             }
         },
         confirmButton = {
-            if (f.target != null) TextButton({ vm.moveUnread(f); onClose() }) { Text("Ranger dans ${app.odinsetup.autosetup.RomSystems.label(f.target!!)}") }
+            if (f.target != null) TextButton({ vm.cleanup.moveUnread(f); onClose() }) { Text("Ranger dans ${app.odinsetup.autosetup.RomSystems.label(f.target!!)}") }
             else TextButton(onClose) { Text("Fermer") }
         },
-        dismissButton = { TextButton({ onClose(); vm.deleteUnread(f) }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton({ onClose(); vm.cleanup.deleteUnread(f) }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) } },
     )
 }
 
@@ -476,7 +477,7 @@ internal fun DeleteDialogs(ui: AppUi, vm: AppViewModel) {
     ui.deleteAsk?.let { a ->
         val one = a.games.singleOrNull()
         AlertDialog(
-            onDismissRequest = { vm.cancelDelete() },
+            onDismissRequest = { vm.cleanup.cancelDelete() },
             title = { Text(if (one != null) "Supprimer « ${one.title} » ?" else "Supprimer ${a.games.size} jeux ?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -486,18 +487,18 @@ internal fun DeleteDialogs(ui: AppUi, vm: AppViewModel) {
                     )
                     if (a.open) Text("Un de ces jeux tourne encore : ferme-le d'abord, sinon il plantera.", color = Skin.warn, style = MaterialTheme.typography.bodyMedium)
                     if (a.games.size > 1) LazyColumn(Modifier.heightIn(max = 150.dp)) { items(a.games) { g -> Text("${g.title} · ${g.systemLabel}", color = Skin.muted, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall) } }
-                    SkinButton("Mettre à la corbeille", primary = true, modifier = Modifier.fillMaxWidth()) { vm.confirmDelete(false) }
+                    SkinButton("Mettre à la corbeille", primary = true, modifier = Modifier.fillMaxWidth()) { vm.cleanup.confirmDelete(false) }
                     Text("Tu peux changer d'avis : tout revient à sa place. La mémoire n'est libérée qu'en vidant la corbeille.", color = Skin.muted, style = MaterialTheme.typography.bodySmall)
-                    SkinButton("Effacer pour de bon", modifier = Modifier.fillMaxWidth()) { vm.confirmDelete(true) }
+                    SkinButton("Effacer pour de bon", modifier = Modifier.fillMaxWidth()) { vm.cleanup.confirmDelete(true) }
                 }
             },
-            confirmButton = { TextButton({ vm.cancelDelete() }) { Text("Annuler") } },
+            confirmButton = { TextButton({ vm.cleanup.cancelDelete() }) { Text("Annuler") } },
         )
     }
     if (ui.trashOpen) {
         var sure by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { vm.showTrash(false) },
+            onDismissRequest = { vm.cleanup.showTrash(false) },
             title = { Text("Corbeille") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -506,20 +507,20 @@ internal fun DeleteDialogs(ui: AppUi, vm: AppViewModel) {
                         items(ui.trash, key = { it.id }) { t ->
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(t.game.substringAfterLast('/').substringBeforeLast('.'), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall)
-                                TextButton({ vm.restoreTrash(setOf(t.id)) }, enabled = !ui.libraryBusy) { Text("Remettre") }
+                                TextButton({ vm.cleanup.restoreTrash(setOf(t.id)) }, enabled = !ui.libraryBusy) { Text("Remettre") }
                             }
                         }
                     }
                     if (ui.trash.isNotEmpty()) {
                         if (sure) Text("Ces fichiers seront effacés pour de bon.", color = Skin.warn, style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            SkinButton(if (sure) "Oui, tout effacer" else "Vider") { if (sure) { sure = false; vm.emptyTrash() } else sure = true }
-                            SkinButton("Tout remettre") { vm.restoreTrash() }
+                            SkinButton(if (sure) "Oui, tout effacer" else "Vider") { if (sure) { sure = false; vm.cleanup.emptyTrash() } else sure = true }
+                            SkinButton("Tout remettre") { vm.cleanup.restoreTrash() }
                         }
                     }
                 }
             },
-            confirmButton = { TextButton({ vm.showTrash(false) }) { Text("Fermer") } },
+            confirmButton = { TextButton({ vm.cleanup.showTrash(false) }) { Text("Fermer") } },
         )
     }
 }
@@ -580,7 +581,7 @@ fun RomReportDialogs(ui: AppUi, vm: AppViewModel) {
         val unknown = ui.romChecks.filter { it.value is app.odinsetup.library.RomCheck.Unknown }
         val ok = ui.romChecks.count { it.value is app.odinsetup.library.RomCheck.Ok }
         AlertDialog(
-            onDismissRequest = { vm.openRomReport(false) },
+            onDismissRequest = { vm.cleanup.openRomReport(false) },
             title = { Text("Analyse des ROMs") },
             text = {
                 LazyColumn {
@@ -594,11 +595,11 @@ fun RomReportDialogs(ui: AppUi, vm: AppViewModel) {
                     item { Text("Cartouches (Game Boy, GBA, NES, SNES, N64, DS, Sega 8/16 bits, PC Engine) : contenu comparé à la liste officielle ; les .n64 et .v64 le sont quand la lecture directe des fichiers est active. Disques (GameCube, Wii, PlayStation, PS2, PSP, Saturn, Dreamcast) : numéro de série lu dans le fichier (y compris .rvz, .gcz, .wbfs, .cso et .pbp), taille et pistes vérifiées ; un .chd n'est contrôlé que sur sa taille.", Modifier.padding(top = 10.dp), style = MaterialTheme.typography.bodySmall) }
                 }
             },
-            confirmButton = { TextButton({ vm.openRomReport(false) }) { Text("Fermer") } },
+            confirmButton = { TextButton({ vm.cleanup.openRomReport(false) }) { Text("Fermer") } },
             dismissButton = if (broken.isEmpty()) null else ({
                 Row {
-                    TextButton({ vm.isolateBroken() }) { Text("Isoler") }
-                    TextButton({ vm.askDeleteBroken(true) }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) }
+                    TextButton({ vm.cleanup.isolateBroken() }) { Text("Isoler") }
+                    TextButton({ vm.cleanup.askDeleteBroken(true) }) { Text("Supprimer", color = MaterialTheme.colorScheme.error) }
                 }
             }),
         )
@@ -606,11 +607,11 @@ fun RomReportDialogs(ui: AppUi, vm: AppViewModel) {
     if (ui.romDeleteConfirm) {
         val n = ui.romChecks.count { it.value is app.odinsetup.library.RomCheck.Broken }
         AlertDialog(
-            onDismissRequest = { vm.askDeleteBroken(false) },
+            onDismissRequest = { vm.cleanup.askDeleteBroken(false) },
             title = { Text("Supprimer ${nb(n, "jeu abîmé", "jeux abîmés")} ?") },
             text = { Text("Les fichiers seront effacés définitivement, sans corbeille. Pour pouvoir les récupérer, choisis plutôt « Isoler ».") },
-            confirmButton = { FilledAction({ vm.deleteBroken() }) { Text("Supprimer pour de bon") } },
-            dismissButton = { TextButton({ vm.askDeleteBroken(false) }) { Text("Annuler") } },
+            confirmButton = { FilledAction({ vm.cleanup.deleteBroken() }) { Text("Supprimer pour de bon") } },
+            dismissButton = { TextButton({ vm.cleanup.askDeleteBroken(false) }) { Text("Annuler") } },
         )
     }
 }

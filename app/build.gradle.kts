@@ -32,8 +32,11 @@ android {
 
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("debug") }
+        // Version publiée. Une version « debug » est bridée par Android (pas d'optimisation du code) : Compose y saccade et l'APK pèse six fois plus.
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -44,6 +47,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+
+    // Lint bloque la compilation sur une erreur. Règle coupée : elle ne reconnaît pas un « value = » écrit dans une boucle ou un withContext.
+    lint { disable += "ProduceStateDoesNotAssignValue" }
 
     testOptions { unitTests.isReturnDefaultValues = true }
 

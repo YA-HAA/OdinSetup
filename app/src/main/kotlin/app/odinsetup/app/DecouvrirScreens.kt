@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
@@ -93,9 +94,9 @@ private fun ActionRow(title: String, sub: String, state: String? = null, stateCo
 /** Découvrir › À la une : les rayons, ce qu'il y a de nouveau, et ce que l'appli vient de faire. */
 @Composable
 internal fun DecouvrirHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
-    LaunchedEffect(Unit) { vm.checkRepos(); vm.loadRollbacks() }
+    LaunchedEffect(Unit) { vm.repos.checkRepos(); vm.apps.loadRollbacks() }
     val installed = ui.emulators.filter { it.installedVersion != null }
-    val updates = installed.filter { vm.appHasUpdate(it) }
+    val updates = installed.filter { vm.apps.appHasUpdate(it) }
     val fresh = ui.followed.filter { it.isNew }
     val busy = ui.appsBusy != null
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -115,7 +116,7 @@ internal fun DecouvrirHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
                 Text(updates.joinToString(", ") { it.name.substringBefore(" (") }, color = Skin.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Note(if (ui.keepPrevious) "Installées en un appui. La version d'avant est gardée : retour en arrière possible dans Mes applis." else "Installées en un appui.")
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SkinButton("Tout mettre à jour (${updates.size})", primary = true) { if (!busy) vm.updateApps(emptyList()) }
+                    SkinButton("Tout mettre à jour (${updates.size})", primary = true) { if (!busy) vm.apps.updateApps(emptyList()) }
                     SkinButton("Voir le détail") { onOpen(2) }
                 }
             }
@@ -123,12 +124,12 @@ internal fun DecouvrirHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
         items(fresh, key = { "n" + it.key }) { f ->
             ActionRow(f.label, "Dépôt suivi", "Nouvelle version : ${f.latest}", Skin.accent) {
                 SkinButton("Voir") { onOpen(6) }
-                SkinButton("Vu") { vm.markRepoSeen(f.key) }
+                SkinButton("Vu") { vm.repos.markRepoSeen(f.key) }
             }
         }
         if (updates.isEmpty() && fresh.isEmpty()) item {
             ActionRow("Rien de nouveau", if (ui.appsRemote.isEmpty()) "Les mises à jour n'ont pas encore été vérifiées." else "Tes applis sont à jour.") {
-                SkinButton(if (ui.appsChecking || ui.reposBusy) "Vérification…" else "Vérifier") { vm.checkAppUpdates(); vm.checkRepos(force = true) }
+                SkinButton(if (ui.appsChecking || ui.reposBusy) "Vérification…" else "Vérifier") { vm.apps.checkAppUpdates(); vm.repos.checkRepos(force = true) }
             }
         }
         if (ui.rollbacks.isNotEmpty()) item { Note("Retour en arrière possible pour ${nb(ui.rollbacks.size, "appli")} : voir Mes applis.") }
@@ -151,7 +152,7 @@ internal fun DecouvrirHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
                         Text(h.text, color = if (h.error) errorRed else Skin.soft, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                if (ui.history.isNotEmpty()) SkinButton("Effacer l'historique") { vm.clearHistory() }
+                if (ui.history.isNotEmpty()) SkinButton("Effacer l'historique") { vm.core.clearHistory() }
                 Note("Chaque fichier vient du dépôt ou du site de son auteur. Une seule opération à la fois, avec sa barre de progression.")
             }
         }
@@ -179,7 +180,7 @@ internal fun HomebrewScreen(vm: AppViewModel, ui: AppUi) {
     val hb = ui.hb
     var query by rememberSaveable { mutableStateOf(hb.query) }
     val uri = LocalUriHandler.current
-    LaunchedEffect(Unit) { if (hb.entries.isEmpty() && !hb.loading && hb.error == null) vm.hbSearch() }
+    LaunchedEffect(Unit) { if (hb.entries.isEmpty() && !hb.loading && hb.error == null) vm.homebrew.hbSearch() }
     val consoles = listOf("Game Boy" to "GB", "Game Boy Color" to "GBC", "Game Boy Advance" to "GBA", "NES" to "NES")
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
@@ -187,13 +188,13 @@ internal fun HomebrewScreen(vm: AppViewModel, ui: AppUi) {
                 Title("Des jeux gratuits, proposés par leurs auteurs")
                 Note("Catalogue de Homebrew Hub (hh.gbdev.io). Un appui range le jeu dans le dossier de sa console ; il apparaît dans Jeux comme les autres. Aucun jeu du commerce ici.")
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    consoles.forEach { (label, key) -> Pill(label, hb.platform == key, false) { vm.hbSearch(platform = key, query = query) } }
+                    consoles.forEach { (label, key) -> Pill(label, hb.platform == key, false) { vm.homebrew.hbSearch(platform = key, query = query) } }
                     Box(Modifier.width(8.dp))
-                    HomebrewHub.types.forEach { (label, key) -> Pill(label, hb.type == key, false) { vm.hbSearch(type = key, query = query) } }
+                    HomebrewHub.types.forEach { (label, key) -> Pill(label, hb.type == key, false) { vm.homebrew.hbSearch(type = key, query = query) } }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(query, { query = it.take(60) }, Modifier.weight(1f), singleLine = true, label = { Text("Titre du homebrew") })
-                    SkinButton("Chercher") { vm.hbSearch(query = query) }
+                    SkinButton("Chercher") { vm.homebrew.hbSearch(query = query) }
                 }
                 if (hb.total > 0) Note("${nb(hb.total, "résultat")} · page ${hb.page} sur ${hb.pages}")
                 hb.error?.let { Note(it, errorRed) }
@@ -209,8 +210,8 @@ internal fun HomebrewScreen(vm: AppViewModel, ui: AppUi) {
             ) {
                 when {
                     hb.installing == h.slug -> SkinButton("Téléchargement…") {}
-                    there -> SkinButton("Retirer") { vm.hbRemove(h.slug) }
-                    else -> SkinButton("Installer", primary = true) { vm.hbInstall(h) }
+                    there -> SkinButton("Retirer") { vm.homebrew.hbRemove(h.slug) }
+                    else -> SkinButton("Installer", primary = true) { vm.homebrew.hbInstall(h) }
                 }
                 SkinButton("Sa page") { runCatching { uri.openUri(HomebrewHub.pageUrl(h.slug)) } }
             }
@@ -219,7 +220,7 @@ internal fun HomebrewScreen(vm: AppViewModel, ui: AppUi) {
             when {
                 hb.loading -> Note("Chargement…")
                 hb.entries.isEmpty() && hb.error == null -> Note("Aucun résultat.")
-                hb.page < hb.pages -> SkinButton("Charger la suite") { vm.hbSearch(more = true) }
+                hb.page < hb.pages -> SkinButton("Charger la suite") { vm.homebrew.hbSearch(more = true) }
                 else -> Box(Modifier.height(1.dp))
             }
         }
@@ -254,7 +255,7 @@ internal fun ThemesScreen(vm: AppViewModel, ui: AppUi) {
                     Text(p.about, color = Skin.muted, fontSize = 13.sp)
                 }
                 if (current) Text("Thème actuel", color = p.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                else SkinButton("Appliquer") { vm.setTheme(p.name) }
+                else SkinButton("Appliquer") { vm.settings.setTheme(p.name) }
             }
         }
         item { Note("Images des consoles, style Verre ou Supports, musique : ces réglages restent dans Atelier › Réglages et dans le dossier OdinSetup/Assets.") }
@@ -269,7 +270,7 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
     var filter by rememberSaveable { mutableStateOf("Tout") }
     var adding by remember { mutableStateOf(false) }
     var linking by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(Unit) { vm.checkRepos() }
+    LaunchedEffect(Unit) { vm.repos.checkRepos() }
     val followed = remember(ui.followed) { ui.followed.associateBy { it.key } }
     val curatedKeys = remember { Repos.curated.map { it.ref.key }.toSet() }
     val mine = ui.followed.filter { it.key !in curatedKeys }
@@ -284,7 +285,7 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SkinButton("Ajouter un dépôt", primary = true) { adding = true }
-                    SkinButton(if (ui.reposBusy) "Vérification…" else "Vérifier les versions") { vm.checkRepos(force = true) }
+                    SkinButton(if (ui.reposBusy) "Vérification…" else "Vérifier les versions") { vm.repos.checkRepos(force = true) }
                 }
                 ui.reposMsg?.let { Note(it, Skin.blue) }
             }
@@ -303,13 +304,13 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
             }
             ActionRow(f.label, "Ajouté par toi", state, if (f.isNew) Skin.accent else Skin.ok) {
                 if (emu != null) {
-                    if (emu.installedVersion == null) SkinButton("Installer l'appli", primary = true) { vm.installApps(listOf(emu.id)) }
-                    else SkinButton("Mettre à jour", primary = f.isNew) { vm.updateApps(listOf(emu.id)) }
-                    SkinButton(if (linked == null) "Relier une appli installée" else "Changer l'appli reliée") { linking = f.key; vm.loadUserApps() }
+                    if (emu.installedVersion == null) SkinButton("Installer l'appli", primary = true) { vm.apps.installApps(listOf(emu.id)) }
+                    else SkinButton("Mettre à jour", primary = f.isNew) { vm.apps.updateApps(listOf(emu.id)) }
+                    SkinButton(if (linked == null) "Relier une appli installée" else "Changer l'appli reliée") { linking = f.key; vm.repos.loadUserApps() }
                 }
-                if (f.isNew) SkinButton("Vu") { vm.markRepoSeen(f.key) }
+                if (f.isNew) SkinButton("Vu") { vm.repos.markRepoSeen(f.key) }
                 if (ref != null) SkinButton("Ouvrir la page") { runCatching { uri.openUri(ref.pageUrl) } }
-                SkinButton("Ne plus suivre") { vm.unfollowRepo(f.key) }
+                SkinButton("Ne plus suivre") { vm.repos.unfollowRepo(f.key) }
             }
         }
         items(Repos.curated.filter { filter == "Tout" || it.category == filter || (filter == "Suivis" && it.ref.key in followed) }, key = { "c" + it.ref.key }) { c ->
@@ -319,9 +320,9 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
                 when { f == null -> c.role; f.isNew -> "Nouvelle version : ${f.latest}"; else -> "Suivi · ${f.latest.ifBlank { f.seen }}" },
                 when { f == null -> Skin.soft; f.isNew -> Skin.accent; else -> Skin.ok },
             ) {
-                if (f != null && f.isNew) SkinButton("Vu") { vm.markRepoSeen(c.ref.key) }
+                if (f != null && f.isNew) SkinButton("Vu") { vm.repos.markRepoSeen(c.ref.key) }
                 SkinButton("Ouvrir la page") { runCatching { uri.openUri(c.ref.pageUrl) } }
-                if (f == null) SkinButton("Suivre") { vm.followRepo(c.ref.key) } else SkinButton("Ne plus suivre") { vm.unfollowRepo(c.ref.key) }
+                if (f == null) SkinButton("Suivre") { vm.repos.followRepo(c.ref.key) } else SkinButton("Ne plus suivre") { vm.repos.unfollowRepo(c.ref.key) }
             }
         }
         item { Box(Modifier.height(12.dp)) }
@@ -340,7 +341,7 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
                         val on = pkg == current
                         Column(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(if (on) Skin.line else Skin.surface2)
-                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { vm.linkRepoApp(key, pkg); linking = null }.padding(horizontal = 12.dp, vertical = 8.dp),
+                                .clickable(role = androidx.compose.ui.semantics.Role.Button) { vm.repos.linkRepoApp(key, pkg); linking = null }.padding(horizontal = 12.dp, vertical = 8.dp),
                         ) {
                             Text(name + if (on) "  ✓" else "", color = if (on) Skin.accent else Skin.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(pkg, color = Skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -349,7 +350,7 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
                 }
             },
             confirmButton = { TextButton({ linking = null }) { Text("Fermer") } },
-            dismissButton = if (current == null) null else ({ TextButton({ vm.linkRepoApp(key, null); linking = null }) { Text("Ne plus relier") } }),
+            dismissButton = if (current == null) null else ({ TextButton({ vm.repos.linkRepoApp(key, null); linking = null }) { Text("Ne plus relier") } }),
         )
     }
     if (adding) {
@@ -357,7 +358,7 @@ internal fun ReposScreen(vm: AppViewModel, ui: AppUi) {
         AlertDialog(
             onDismissRequest = { adding = false }, title = { Text("Ajouter un dépôt à suivre") },
             text = { OutlinedTextField(input, { input = it.take(200) }, singleLine = true, label = { Text("auteur/depot ou adresse") }) },
-            confirmButton = { TextButton({ vm.followRepo(input); adding = false }, enabled = input.isNotBlank()) { Text("Suivre") } },
+            confirmButton = { TextButton({ vm.repos.followRepo(input); adding = false }, enabled = input.isNotBlank()) { Text("Suivre") } },
             dismissButton = { TextButton({ adding = false }) { Text("Annuler") } },
         )
     }

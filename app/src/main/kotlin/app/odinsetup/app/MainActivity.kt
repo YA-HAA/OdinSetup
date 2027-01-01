@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -42,12 +43,12 @@ import androidx.compose.ui.input.key.type
 class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
-        runCatching { androidx.lifecycle.ViewModelProvider(this)[AppViewModel::class.java].onAppResumed() }
+        runCatching { androidx.lifecycle.ViewModelProvider(this)[AppViewModel::class.java].launcher.onAppResumed() }
     }
 
     override fun onPause() {
         super.onPause()
-        runCatching { androidx.lifecycle.ViewModelProvider(this)[AppViewModel::class.java].onAppPaused() }
+        runCatching { androidx.lifecycle.ViewModelProvider(this)[AppViewModel::class.java].busy.onAppPaused() }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -89,7 +90,7 @@ private fun Root() {
         if (demoOn) { tabBeforeDemo = tab; goto(1, 0) } else if (tabBeforeDemo >= 0) { tab = tabBeforeDemo; tabBeforeDemo = -1 }
     }
     // L'accueil et les ports ont besoin de la bibliothèque dès l'ouverture, sans attendre un passage par l'onglet Jeux.
-    androidx.compose.runtime.LaunchedEffect(Unit) { if (Prefs(context).startOnLibrary && !ui.libraryScanned) vm.scanLibrary() }
+    androidx.compose.runtime.LaunchedEffect(Unit) { if (Prefs(context).startOnLibrary && !ui.libraryScanned) vm.library.scanLibrary() }
     // Mode console de la bibliothèque : tout l'écran est pour lui (le bouton « Liste » ramène les onglets).
     val immersive = tab == 1 && sub == 0 && ui.immersive
     // La racine garde le focus quand l'écran affiché n'en demande pas : sans lui, la manette ne ferait rien sur l'accueil.
@@ -129,12 +130,12 @@ private fun Root() {
     ) {
         if (!immersive) {
             // Toucher « Atelier » ramène toujours à son menu.
-            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp, searching = tab == 1 && sub == 2, dots = if (ui.emulators.any { vm.appHasUpdate(it) } || ui.followed.any { it.isNew }) setOf(3) else emptySet(), onSearch = { goto(1, 2) }) { if (it == 4) atelierHub = true; tab = it } }
+            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp, searching = tab == 1 && sub == 2, dots = if (ui.emulators.any { vm.apps.appHasUpdate(it) } || ui.followed.any { it.isNew }) setOf(3) else emptySet(), onSearch = { goto(1, 2) }) { if (it == 4) atelierHub = true; tab = it } }
             if (tab == 4) {
                 // Dans une catégorie des réglages, le retour ramène au menu des réglages ; ailleurs, au menu de l'Atelier.
                 val cat = if (sub == 4) settingsCats.firstOrNull { it.first == ui.settingsCat } else null
                 if (atelierHub) Unit
-                else if (cat != null) BackHeader("Réglages", cat.second) { vm.openSettings(null) }
+                else if (cat != null) BackHeader("Réglages", cat.second) { vm.settings.openSettings(null) }
                 else BackHeader("Atelier", subTabs[4][sub]) { atelierHub = true }
             }
             else if (subTabs[tab].size > 1) SubBar(subTabs[tab], sub, pickSub)
@@ -166,29 +167,29 @@ private fun Root() {
             }
         }
         // Installation, mise à jour ou désinstallation en cours : visible sur tous les écrans, avec de quoi l'arrêter.
-        if (ui.appsBusy != null && !immersive) TaskBar(ui) { vm.cancelApps() }
+        if (ui.appsBusy != null && !immersive) TaskBar(ui) { vm.apps.cancelApps() }
         // Un refus (Shizuku arrêté, surtout) se voit sur tous les écrans : sans ce bandeau, un bouton semblait ne rien faire.
         val ownMessage = tab == 4 && !atelierHub && (sub == 2 || sub == 4)
-        if (!immersive && !ownMessage) ui.message?.let { m -> MessageBar(m, onFix = if ("Shizuku" in m) ({ vm.clearMessage(); goto(4, 0) }) else null) { vm.clearMessage() } }
+        if (!immersive && !ownMessage) ui.message?.let { m -> MessageBar(m, onFix = if ("Shizuku" in m) ({ vm.core.clearMessage(); goto(4, 0) }) else null) { vm.core.clearMessage() } }
     }
     ui.fiche?.let { path -> (ui.library.firstOrNull { it.path == path } ?: ui.aside.firstOrNull { it.path == path })?.let { GameFiche(vm, ui, it, playFocus) } }
     DeleteDialogs(ui, vm)
     ui.cheat?.let { CheatsDialog(vm, it) }
     InstallBlockedDialog(vm, ui)
-    if (ui.archivesOpen) ArchivesDialog(ui) { vm.showArchives(false) }
+    if (ui.archivesOpen) ArchivesDialog(ui) { vm.library.showArchives(false) }
     ui.switchAsk?.let { a ->
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = { vm.dismissSwitch() },
+            onDismissRequest = { vm.launcher.dismissSwitch() },
             title = { Text("Un autre jeu est encore ouvert") },
             text = { Text("« ${a.openTitle} » tourne encore dans cet émulateur. Pour lancer « ${a.game.title} », il faut le fermer : ce qui n'a pas été sauvegardé dans le jeu sera perdu.") },
-            confirmButton = { androidx.compose.material3.TextButton({ vm.answerSwitch(true) }) { Text("Fermer et lancer") } },
-            dismissButton = { androidx.compose.material3.TextButton({ vm.answerSwitch(false) }) { Text("Retourner à ${a.openTitle.take(24)}") } },
+            confirmButton = { androidx.compose.material3.TextButton({ vm.launcher.answerSwitch(true) }) { Text("Fermer et lancer") } },
+            dismissButton = { androidx.compose.material3.TextButton({ vm.launcher.answerSwitch(false) }) { Text("Retourner à ${a.openTitle.take(24)}") } },
         )
     }
     ui.insertPath?.let { path ->
         val g = ui.library.firstOrNull { it.path == path } ?: ui.aside.firstOrNull { it.path == path }
-        if (g != null) androidx.compose.runtime.key(path) { PlayWithInsert(g, ui, vm) { vm.endInsert() } }
-        else androidx.compose.runtime.LaunchedEffect(path) { vm.endInsert() }
+        if (g != null) androidx.compose.runtime.key(path) { PlayWithInsert(g, ui, vm) { vm.library.endInsert() } }
+        else androidx.compose.runtime.LaunchedEffect(path) { vm.library.endInsert() }
     }
     ui.launchDiag?.let { d -> LaunchDiagOverlay(vm, d, goto) }
     }
@@ -271,13 +272,13 @@ private fun InstallBlockedDialog(vm: AppViewModel, ui: AppUi) {
                     "Sinon, « Confirmer à la main » : Android te demandera chaque appli, une seule fenêtre à la fois.",
             )
         },
-        confirmButton = { androidx.compose.material3.TextButton({ vm.answerInstallBlocked(true) }) { Text("Réessayer en silencieux") } },
+        confirmButton = { androidx.compose.material3.TextButton({ vm.apps.answerInstallBlocked(true) }) { Text("Réessayer en silencieux") } },
         dismissButton = {
             androidx.compose.foundation.layout.Row {
                 androidx.compose.material3.TextButton({
                     runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 }) { Text("Options dév.") }
-                androidx.compose.material3.TextButton({ vm.answerInstallBlocked(false) }) { Text("Confirmer à la main") }
+                androidx.compose.material3.TextButton({ vm.apps.answerInstallBlocked(false) }) { Text("Confirmer à la main") }
             }
         },
     )

@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.compositeOver
@@ -68,20 +69,20 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
     ) {
         var day by rememberSaveable { mutableStateOf<String?>(null) }
         val week: @Composable (Modifier) -> Unit = { m -> WeekCard(ui, byPath, m) { day = it } }
-        day?.let { d -> DayDialog(d, ui, byPath, cover, { vm.openFiche(it) }) { day = null } }
+        day?.let { d -> DayDialog(d, ui, byPath, cover, { vm.library.openFiche(it) }) { day = null } }
         val consoles = remember(ui.library) { ui.library.groupingBy { it.system }.eachCount().entries.sortedByDescending { it.value } }
         val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp > 700
         if (wide) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.weight(2f).height(236.dp), { last?.let(vm::play) }, onOpenGames, onOpenAtelier)
+            ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.weight(2f).height(236.dp), { last?.let(vm.launcher::play) }, onOpenGames, onOpenAtelier)
             week(Modifier.weight(1f).height(236.dp))
-        } else ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.fillMaxWidth(), { last?.let(vm::play) }, onOpenGames, onOpenAtelier)
+        } else ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.fillMaxWidth(), { last?.let(vm.launcher::play) }, onOpenGames, onOpenAtelier)
         // Les consoles juste dessous : c'est par elles qu'on choisit à quoi jouer.
         if (consoles.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Tes consoles", Modifier.weight(1f), color = Skin.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text("${ui.library.size} jeux · ${consoles.size} consoles", color = Skin.muted, fontSize = 13.sp)
             }
-            LaunchedEffect(consoles.size, ui.consoleLogos.size) { vm.ensureLogos() }
+            LaunchedEffect(consoles.size, ui.consoleLogos.size) { vm.images.ensureLogos() }
             // Deux rangées dès qu'il y a de quoi les remplir : plus de consoles sous les yeux sans faire défiler.
             val rows = if (!wide && consoles.size > 3) 2 else 1
             androidx.compose.foundation.lazy.grid.LazyHorizontalGrid(
@@ -90,12 +91,12 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
             ) {
                 items(consoles.size, key = { consoles[it].key }) { i ->
                     val (sys, n) = consoles[i]
-                    ConsoleTile(sys, n, ui.consoleLogos[sys], ui.consoleViews[sys]?.let { v -> v["vue"] ?: v["face"] ?: v["fermee"] } ?: ui.consolePhotos[sys]) { vm.openConsole(sys); onOpenGames() }
+                    ConsoleTile(sys, n, ui.consoleLogos[sys], ui.consoleViews[sys]?.let { v -> v["vue"] ?: v["face"] ?: v["fermee"] } ?: ui.consolePhotos[sys]) { vm.library.openConsole(sys); onOpenGames() }
                 }
             }
         }
         // Des jeux compressés que l'appli ne lit pas : on le dit dès l'accueil, avec le détail à un appui. Une fois lu, le bandeau se retire.
-        ui.archivesToTell.takeIf { it > 0 }?.let { n -> ArchivesBanner(n) { vm.showArchives(true) } }
+        ui.archivesToTell.takeIf { it > 0 }?.let { n -> ArchivesBanner(n) { vm.library.showArchives(true) } }
         // Changer de jeu : ceux dont l'émulateur tourne encore en arrière-plan ; on y revient sans rien relancer.
         val open = ui.openGames.mapNotNull { (pkg, path) -> byPath[path]?.let { pkg to it } }
         if (open.isNotEmpty()) {
@@ -110,8 +111,8 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
                             Text(g.title, color = Skin.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(g.systemLabel, color = Skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
-                        SkinButton("Revenir au jeu", primary = true) { vm.backToGame(pkg) }
-                        SkinButton("Fermer") { vm.closeOpenGame(pkg) }
+                        SkinButton("Revenir au jeu", primary = true) { vm.launcher.backToGame(pkg) }
+                        SkinButton("Fermer") { vm.launcher.closeOpenGame(pkg) }
                     }
                 }
             }
@@ -122,7 +123,7 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
                 items(recents.drop(1).take(12), key = { it.path }) { g ->
                     val shape = RoundedCornerShape(12.dp)
                     Column(
-                        Modifier.width(124.dp).focusRing(shape).clip(shape).clickable(role = Role.Button) { vm.openFiche(g) }.padding(6.dp),
+                        Modifier.width(124.dp).focusRing(shape).clip(shape).clickable(role = Role.Button) { vm.library.openFiche(g) }.padding(6.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Box(Modifier.fillMaxWidth().height(124.dp), contentAlignment = Alignment.BottomCenter) { GameCase(g.system, g.title, cover(g), 118.dp, maxWidth = 112.dp) }

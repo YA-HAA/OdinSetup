@@ -6,6 +6,10 @@ def adb(*a, check=False):
     try: return subprocess.run(["adb", *a], capture_output=True, text=True, errors="replace", check=check, stdin=subprocess.DEVNULL, timeout=40).stdout
     except subprocess.TimeoutExpired: return ""
 
+def in_app(cmd, pkg="app.odinsetup"):
+    """Commande dans le dossier privé de l'appli, par root (image de test) : marche aussi avec l'APK publiée, qui n'a pas d'accès debug."""
+    return adb("shell", f"su 0 sh -c 'cd /data/data/{pkg} && {cmd}'")
+
 def dump():
     for _ in range(3):
         adb("shell", "uiautomator", "dump", "/sdcard/ui.xml")

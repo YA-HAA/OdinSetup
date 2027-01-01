@@ -34,7 +34,7 @@ class Prefs(context: Context) {
             // Faux « gamepads » des surcouches constructeur (ex. « uinput-xiaomi » de HyperOS, lecteur d'empreinte).
             val n = d.name.orEmpty().lowercase()
             val fake = n.startsWith("uinput") || "virtual" in n || "fingerprint" in n || "gpio" in n
-            pad && !fake && !d.isVirtual && (android.os.Build.VERSION.SDK_INT < 29 || !d.isExternal)
+            pad && !fake && !d.isVirtual && !d.isExternal
         }
     }.getOrDefault(false)
 

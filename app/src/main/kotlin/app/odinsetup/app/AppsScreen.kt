@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -46,13 +47,13 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
     val ui by vm.ui.collectAsState()
     val view = LocalView.current
     DisposableEffect(ui.appsBusy) { view.keepScreenOn = ui.appsBusy != null; onDispose { view.keepScreenOn = false } }
-    LaunchedEffect(Unit) { if (ui.appsRemote.isEmpty()) vm.checkAppUpdates() }
+    LaunchedEffect(Unit) { if (ui.appsRemote.isEmpty()) vm.apps.checkAppUpdates() }
     var confirmUninstall by remember { mutableStateOf<List<String>?>(null) }
     var confirmRollback by remember { mutableStateOf<EmuChoice?>(null) }
-    androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadRollbacks() }
-    val apps = vm.installedApps
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.apps.loadRollbacks() }
+    val apps = vm.apps.installedApps
     val busy = ui.appsBusy != null || ui.running || ui.resetting
-    val updatable = apps.count { vm.appHasUpdate(it) }
+    val updatable = apps.count { vm.apps.appHasUpdate(it) }
 
     Column(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -68,30 +69,30 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
         )
         // Une seule ligne d'actions qui défile ; celles de la sélection n'apparaissent que si quelque chose est coché.
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (updatable > 0) SkinButton("Tout mettre à jour ($updatable)", primary = true) { if (!busy) vm.updateApps(emptyList()) }
-            SkinButton(if (ui.appsChecking) "Vérification…" else "Vérifier") { if (!busy && !ui.appsChecking) vm.checkAppUpdates() }
+            if (updatable > 0) SkinButton("Tout mettre à jour ($updatable)", primary = true) { if (!busy) vm.apps.updateApps(emptyList()) }
+            SkinButton(if (ui.appsChecking) "Vérification…" else "Vérifier") { if (!busy && !ui.appsChecking) vm.apps.checkAppUpdates() }
             if (ui.appsSel.isNotEmpty()) {
-                SkinButton("Mettre à jour (${ui.appsSel.size})") { if (!busy) vm.updateApps(ui.appsSel) }
+                SkinButton("Mettre à jour (${ui.appsSel.size})") { if (!busy) vm.apps.updateApps(ui.appsSel) }
                 SkinButton("Désinstaller (${ui.appsSel.size})") { if (!busy) confirmUninstall = ui.appsSel.toList() }
-                SkinButton("Tout décocher") { if (!busy) vm.clearAppSel() }
-            } else if (apps.isNotEmpty()) SkinButton("Tout cocher") { if (!busy) vm.selectAllApps() }
+                SkinButton("Tout décocher") { if (!busy) vm.apps.clearAppSel() }
+            } else if (apps.isNotEmpty()) SkinButton("Tout cocher") { if (!busy) vm.apps.selectAllApps() }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Pill("Garder la version d'avant : " + if (ui.keepPrevious) "oui" else "non", ui.keepPrevious, true) { if (!busy) vm.setKeepPrevious(!ui.keepPrevious) }
-            if (ui.rollbacks.isNotEmpty()) Pill("Vider les versions gardées (${ui.rollbacks.size})", false, true) { if (!busy) vm.clearRollbacks() }
+            Pill("Garder la version d'avant : " + if (ui.keepPrevious) "oui" else "non", ui.keepPrevious, true) { if (!busy) vm.apps.setKeepPrevious(!ui.keepPrevious) }
+            if (ui.rollbacks.isNotEmpty()) Pill("Vider les versions gardées (${ui.rollbacks.size})", false, true) { if (!busy) vm.apps.clearRollbacks() }
         }
         LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (apps.isEmpty()) item { Text("Aucun émulateur du catalogue n'est installé. Va dans Découvrir, Émulateurs, ou dans l'Atelier, Installation.", color = Skin.muted, fontSize = 13.sp) }
             items(apps, key = { it.id }) { e ->
                 val remote = ui.appsRemote[e.id]
-                val previous = vm.previousOf(e)
+                val previous = vm.apps.previousOf(e)
                 val heldVersion = ui.held[e.id]
                 val picked = e.id in ui.appsSel
                 val shape = RoundedCornerShape(14.dp)
                 // Toucher la ligne la coche ; ses propres actions sont à droite (ou dessous sur un écran étroit).
                 Column(
                     Modifier.fillMaxWidth().focusRing(shape).clip(shape).background(if (picked) Skin.surface2 else Skin.surface)
-                        .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Checkbox) { vm.toggleAppSel(e.id) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                        .clickable(enabled = !busy, role = androidx.compose.ui.semantics.Role.Checkbox) { vm.apps.toggleAppSel(e.id) }.padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -101,18 +102,18 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
                             Text(e.shortName(), color = Skin.text, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             Text(
                                 when {
-                                    vm.appHasUpdate(e) -> "v${e.installedVersion} → v$remote disponible"
+                                    vm.apps.appHasUpdate(e) -> "v${e.installedVersion} → v$remote disponible"
                                     remote != null -> "À jour (v${e.installedVersion})"
                                     else -> "v${e.installedVersion}"
                                 },
-                                color = if (vm.appHasUpdate(e)) Skin.warn else Skin.muted, fontSize = 13.sp,
+                                color = if (vm.apps.appHasUpdate(e)) Skin.warn else Skin.muted, fontSize = 13.sp,
                             )
                             if (heldVersion != null && heldVersion == remote) Text("Mise à jour v$heldVersion mise de côté après ton retour en arrière.", color = Skin.blue, fontSize = 12.5.sp)
                         }
                     }
-                    if (vm.appHasUpdate(e) || previous != null || (heldVersion != null && heldVersion == remote)) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (vm.appHasUpdate(e)) SkinButton("Mettre à jour", primary = true) { if (!busy) vm.updateApps(listOf(e.id)) }
-                        if (heldVersion != null && heldVersion == remote) SkinButton("La reproposer") { if (!busy) vm.unhold(e.id) }
+                    if (vm.apps.appHasUpdate(e) || previous != null || (heldVersion != null && heldVersion == remote)) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (vm.apps.appHasUpdate(e)) SkinButton("Mettre à jour", primary = true) { if (!busy) vm.apps.updateApps(listOf(e.id)) }
+                        if (heldVersion != null && heldVersion == remote) SkinButton("La reproposer") { if (!busy) vm.apps.unhold(e.id) }
                         if (previous != null) SkinButton("Revenir à la v$previous") { if (!busy) confirmRollback = e }
                     }
                 }
@@ -126,8 +127,8 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
         AlertDialog(
             onDismissRequest = { confirmRollback = null },
             title = { Text("Revenir à la version d'avant ?") },
-            text = { Text("${e.name} : la version ${vm.previousOf(e).orEmpty()}, gardée avant la dernière mise à jour, est réinstallée par-dessus. Rien n'est désinstallé, tes réglages et tes sauvegardes restent en place. Si Android refuse ce retour, rien n'est modifié et l'appli te le dit.") },
-            confirmButton = { TextButton({ vm.rollback(e); confirmRollback = null }) { Text("Revenir en arrière") } },
+            text = { Text("${e.name} : la version ${vm.apps.previousOf(e).orEmpty()}, gardée avant la dernière mise à jour, est réinstallée par-dessus. Rien n'est désinstallé, tes réglages et tes sauvegardes restent en place. Si Android refuse ce retour, rien n'est modifié et l'appli te le dit.") },
+            confirmButton = { TextButton({ vm.apps.rollback(e); confirmRollback = null }) { Text("Revenir en arrière") } },
             dismissButton = { TextButton({ confirmRollback = null }) { Text("Annuler") } },
         )
     }
@@ -137,7 +138,7 @@ fun AppsScreen(vm: AppViewModel = viewModel()) {
             onDismissRequest = { confirmUninstall = null },
             title = { Text("Désinstaller ${nb(ids.size, "appli")} ?") },
             text = { Text("Les émulateurs sélectionnés seront désinstallés, avec leurs données internes. Tes ROMs ne sont jamais supprimées. Si Android demande confirmation, valide chaque fenêtre.") },
-            confirmButton = { TextButton({ vm.uninstallApps(ids); confirmUninstall = null }) { Text("Désinstaller", color = Color(0xFFFF8A80)) } },
+            confirmButton = { TextButton({ vm.apps.uninstallApps(ids); confirmUninstall = null }) { Text("Désinstaller", color = Color(0xFFFF8A80)) } },
             dismissButton = { TextButton({ confirmUninstall = null }) { Text("Annuler") } },
         )
     }
