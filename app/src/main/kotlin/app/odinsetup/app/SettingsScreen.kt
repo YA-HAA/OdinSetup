@@ -12,11 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
@@ -30,23 +27,17 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 
 @Composable
-private fun SwitchRow(label: String, note: String?, value: Boolean, onChange: (Boolean) -> Unit) {
-    Column {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Switch(value, onChange); Text(label, Modifier.weight(1f))
-        }
-        if (note != null) Text(note, style = MaterialTheme.typography.bodySmall)
-    }
-}
+private fun SwitchRow(label: String, note: String?, value: Boolean, onChange: (Boolean) -> Unit) = SwitchLine(label, note, value, onChange = onChange)
 
 /** Une ligne de choix exclusifs : le choix actif est plein, les autres sont contourés. */
 @Composable
 private fun ChoiceRow(label: String, options: List<Pair<String, String>>, selected: String, onPick: (String) -> Unit) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(label, color = Skin.text, fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
         // Les choix défilent s'ils ne tiennent pas dans la largeur (avant, le dernier s'écrasait en rond sur un téléphone).
         Row(Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for ((key, text) in options) Pill(text, key == selected, true) { onPick(key) }
@@ -74,13 +65,13 @@ private fun Keypad(code: String, onChange: (String) -> Unit) {
         Text(code.padEnd(6, '·').toCharArray().joinToString(" "), style = MaterialTheme.typography.headlineMedium)
         listOf("123", "456", "789").forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { d -> Button({ if (code.length < 6) onChange(code + d) }, Modifier.weight(1f).height(48.dp)) { Text(d.toString()) } }
+                row.forEach { d -> FilledAction({ if (code.length < 6) onChange(code + d) }, Modifier.weight(1f).height(48.dp)) { Text(d.toString()) } }
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            OutlinedButton({ onChange(code.dropLast(1)) }, Modifier.weight(1f).height(48.dp)) { Text("⌫") }
-            Button({ if (code.length < 6) onChange(code + "0") }, Modifier.weight(1f).height(48.dp)) { Text("0") }
-            OutlinedButton({
+            PlainAction({ onChange(code.dropLast(1)) }, Modifier.weight(1f).height(48.dp)) { Text("⌫") }
+            FilledAction({ if (code.length < 6) onChange(code + "0") }, Modifier.weight(1f).height(48.dp)) { Text("0") }
+            PlainAction({
                 (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("code", code))
             }, Modifier.weight(1f).height(48.dp), enabled = code.length == 6) { Text("Copier") }
         }
@@ -135,20 +126,22 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
         return
     }
     androidx.activity.compose.BackHandler { vm.openSettings(null) }
-    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         when (cat) {
             "depart" -> {
                 item { ManualStepsCard(ui.manualSteps, ui.manualBusy, ui.coresTest, ui.coresReport, vm::refreshManualSteps, vm::toggleManualStep, vm::openApp, vm::testCores) }
-                item { ShizukuSetupCard(vm, ui) }
-                item { Text("Pavé pour noter le code d'association (optionnel)", style = MaterialTheme.typography.titleSmall) }
-                item { Keypad(code) { code = it } }
+                item { SkinBlock { ShizukuSetupCard(vm, ui) } }
+                item { SkinBlock("Noter le code d'association", "Facultatif : tape ici le code à 6 chiffres qu'Android affiche, puis copie-le.", R.drawable.ic_m_key) { Keypad(code) { code = it } } }
             }
             "biblio" -> item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SkinBlock("Affichage du mode console", icon = R.drawable.ic_m_shelves) {
                     ChoiceRow("Style des supports", listOf("supports" to "Supports", "glass" to "Verre"), if (ui.glassStyle) "glass" else "supports") { vm.setGlassStyle(it == "glass") }
                     ChoiceRow("Vue de l'étagère", listOf("carousel" to "Carrousel", "grid" to "Grille", "list" to "Liste"), ui.frontView, vm::setFrontView)
                     ChoiceRow("Fond flottant", listOf("none" to "Aucun", "buttons" to "Boutons", "logo" to "Logo", "mix" to "Mélange"), ui.frontBg, vm::setFrontBg)
-                    Text("Boutons : ronds, croix, triangles et carrés de la manette de la console. Logo : le logo de la console (OdinSetup/Assets), très pâle. Sans logo, la console n'a que les boutons.", style = MaterialTheme.typography.bodySmall)
+                    Text("Boutons : ronds, croix, triangles et carrés de la manette de la console. Logo : le logo de la console (OdinSetup/Assets), très pâle. Sans logo, la console n'a que les boutons.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+                    }
+                    SkinBlock("Son et vidéos", icon = R.drawable.ic_m_play_arrow) {
                     ChoiceRow("Vidéos d'aperçu dans la bibliothèque", listOf("off" to "Aucune", "mute" to "Sans le son", "sound" to "Avec le son"), ui.previewMode, vm::setPreviewMode)
                     SwitchRow(
                         "Musique d'ambiance par console",
@@ -156,6 +149,8 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                             (if (ui.musicFiles.isNotEmpty()) " Trouvées : ${ui.musicFiles.keys.sorted().joinToString(", ")}." else " Aucune trouvée pour l'instant."),
                         ui.musicOn, vm::setMusicOn,
                     )
+                    }
+                    SkinBlock("Fichiers et émulateurs", icon = R.drawable.ic_m_memory) {
                     SwitchRow(
                         "Lecture directe des fichiers (rapide)",
                         "L'appli se donne, par Shizuku, l'accès Android « tous les fichiers » pour lire elle-même tes jeux, images et musiques : la bibliothèque s'ouvre bien plus vite. " +
@@ -171,54 +166,58 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                             "Les émulateurs ouverts par l'appli elle-même (auto-test, test des cœurs, premier lancement) sont toujours refermés.",
                         ui.closeOnReturn, vm::setCloseOnReturn,
                     )
+                    }
                 }
             }
             "images" -> item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Téléchargées depuis ScreenScraper, une fois par jeu, puis gardées sur l'appareil (aucun PC nécessaire). Le jeu est reconnu par le contenu de son fichier : son nom ne compte pas.", style = MaterialTheme.typography.bodySmall)
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    SkinBlock("Ce qui se télécharge", icon = R.drawable.ic_m_photo_library) {
+                    Text("Téléchargées depuis ScreenScraper, une fois par jeu, puis gardées sur l'appareil (aucun PC nécessaire). Le jeu est reconnu par le contenu de son fichier : son nom ne compte pas.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                     LaunchedEffect(Unit) { vm.refreshImagesCache() }
                     SwitchRow("Vrais disques et cartouches", "Arcade : le bandeau lumineux de la borne.", ui.dlSupports, vm::setDlSupports)
                     SwitchRow("Photos des consoles", null, ui.dlConsoles, vm::setDlConsoles)
                     SwitchRow("Écrans-titres des jeux", "Une petite image par jeu : c'est elle que l'écran de la console affiche pendant l'insertion.", ui.dlTitles, vm::setDlTitles)
                     SwitchRow("Fiches des jeux", "Résumé, année, genre, joueurs et note : du texte seulement, affiché sur la fiche de chaque jeu.", ui.dlInfos, vm::setDlInfos)
                     SwitchRow("Vidéos d'aperçu des jeux", "Environ 2 à 5 Mo par jeu. Elles passent en fond quand un jeu reste choisi.", ui.dlVideos, vm::setDlVideos)
+                    }
+                    SkinBlock("Téléchargement", icon = R.drawable.ic_m_download) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Button({ vm.downloadSupports() }, enabled = !ui.ssBusy) { Text(if (ui.ssBusy) "Téléchargement en cours…" else "Récupérer ce qui manque") }
-                        if (ui.ssBusy) OutlinedButton({ vm.stopDownload() }) { Text("Arrêter") }
+                        FilledAction({ vm.downloadSupports() }, enabled = !ui.ssBusy) { Text(if (ui.ssBusy) "Téléchargement en cours…" else "Récupérer ce qui manque") }
+                        if (ui.ssBusy) PlainAction({ vm.stopDownload() }) { Text("Arrêter") }
                     }
                     ui.ssMsg?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
-                    OutlinedButton({ vm.downloadSupports(retryMissing = true) }, enabled = !ui.ssBusy) { Text("Réessayer les jeux sans image") }
-                    OutlinedButton({ vm.redownloadAllImages() }, enabled = !ui.ssBusy) { Text("Tout retélécharger (images)") }
-                    if (ui.videos.isNotEmpty()) OutlinedButton({ vm.deleteVideos() }, enabled = !ui.ssBusy) { Text("Supprimer les vidéos (${ui.videos.size})") }
-                    Text("Place utilisée : " + if (ui.imagesCacheKo >= 1024) "%.1f Mo".format(ui.imagesCacheKo / 1024f) else "${ui.imagesCacheKo} Ko", style = MaterialTheme.typography.bodySmall)
-                    Text("Tes propres images", style = MaterialTheme.typography.titleSmall)
-                    Text("Si tu as déjà des images de supports (Skraper, ES-DE), copie-les dans le dossier ci-dessous, une par jeu, au même nom que la ROM, dans un sous-dossier dont le nom contient « support » ou « physicalmedia ». Le dossier ES-DE/downloaded_media est lu aussi.", style = MaterialTheme.typography.bodySmall)
+                    PlainAction({ vm.downloadSupports(retryMissing = true) }, enabled = !ui.ssBusy) { Text("Réessayer les jeux sans image") }
+                    PlainAction({ vm.redownloadAllImages() }, enabled = !ui.ssBusy) { Text("Tout retélécharger (images)") }
+                    if (ui.videos.isNotEmpty()) PlainAction({ vm.deleteVideos() }, enabled = !ui.ssBusy) { Text("Supprimer les vidéos (${ui.videos.size})") }
+                    Text("Place utilisée : " + if (ui.imagesCacheKo >= 1024) "%.1f Mo".format(ui.imagesCacheKo / 1024f) else "${ui.imagesCacheKo} Ko", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+                    }
+                    SkinBlock("Tes propres images", icon = R.drawable.ic_m_image) {
+                    Text("Si tu as déjà des images de supports (Skraper, ES-DE), copie-les dans le dossier ci-dessous, une par jeu, au même nom que la ROM, dans un sous-dossier dont le nom contient « support » ou « physicalmedia ». Le dossier ES-DE/downloaded_media est lu aussi.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                     Field("Dossier des images de supports (dans le stockage)", ui.supportsDir) { vm.setSupportsDir(it) }
-                    OutlinedButton({ vm.refreshSupports() }) { Text("Chercher mes images de supports") }
-                    ui.supportsMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                    PlainAction({ vm.refreshSupports() }) { Text("Chercher mes images de supports") }
+                    ui.supportsMsg?.let { Text(it, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
+                    }
                 }
             }
             "comptes" -> {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Compte ScreenScraper", style = MaterialTheme.typography.titleSmall)
-                        Text("Identifiants développeur donnés par ScreenScraper sur demande (forum screenscraper.fr). Ton compte personnel est facultatif : il augmente le quota quotidien.", style = MaterialTheme.typography.bodySmall)
+                    SkinBlock("Compte ScreenScraper", icon = R.drawable.ic_m_photo_library) {
+                        Text("Identifiants développeur donnés par ScreenScraper sur demande (forum screenscraper.fr). Ton compte personnel est facultatif : il augmente le quota quotidien.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                         Field("Identifiant développeur ScreenScraper", vm.ssDevId) { vm.setSsDevId(it) }
                         Field("Mot de passe développeur ScreenScraper", vm.ssDevPass, secret = true) { vm.setSsDevPass(it) }
                         Field("Ton compte ScreenScraper (facultatif)", vm.ssUser) { vm.setSsUser(it) }
                         Field("Mot de passe du compte (facultatif)", vm.ssPass, secret = true) { vm.setSsPass(it) }
                     }
                 }
-                item { Field("Jeton GitHub (mises à jour de l'appli, envoi du diagnostic, limite de requêtes)", vm.githubToken, secret = true, onSave = vm::setGithubToken) }
-                item { Field("Clé API SteamGridDB (jaquettes Switch et jeux sans jaquette)", vm.steamGridKey, secret = true, onSave = vm::setSteamGridKey) }
+                item { SkinBlock("GitHub", icon = R.drawable.ic_m_key) { Field("Jeton GitHub (mises à jour de l'appli, envoi du diagnostic, limite de requêtes)", vm.githubToken, secret = true, onSave = vm::setGithubToken) } }
+                item { SkinBlock("SteamGridDB", icon = R.drawable.ic_m_image) { Field("Clé API SteamGridDB (jaquettes Switch et jeux sans jaquette)", vm.steamGridKey, secret = true, onSave = vm::setSteamGridKey) } }
             }
             "emus" -> {
                 item { ReapplyCard(vm, ui) }
                 item {
-                    androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
-                        androidx.compose.material3.Text("Vérificateur de BIOS", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-                        androidx.compose.material3.Text("Regarde les noms de fichiers dans ton dossier BIOS. L'appli ne fournit aucun BIOS.", style = androidx.compose.material3.MaterialTheme.typography.bodySmall)
-                        androidx.compose.material3.OutlinedButton(vm::checkBios, enabled = !ui.biosChecking) { androidx.compose.material3.Text(if (ui.biosChecking) "Vérification…" else "Vérifier mes BIOS") }
+                    SkinBlock("Vérificateur de BIOS", icon = R.drawable.ic_m_memory) {
+                        androidx.compose.material3.Text("Regarde les noms de fichiers dans ton dossier BIOS. L'appli ne fournit aucun BIOS.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+                        PlainAction(vm::checkBios, enabled = !ui.biosChecking) { androidx.compose.material3.Text(if (ui.biosChecking) "Vérification…" else "Vérifier mes BIOS") }
                         ui.biosStatus.forEach { b ->
                             androidx.compose.material3.Text(
                                 (if (b.present) "✓ " else if (b.optional) "– " else "✗ ") + b.system + " : " + (b.found ?: (if (b.optional) "absent (facultatif)" else "manquant, attendu : " + b.expected)),
@@ -228,30 +227,29 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                         }
                     }
                 }
-                item { Text("Auto-setup", style = MaterialTheme.typography.titleMedium) }
-                item { SwitchRow("Écrire aussi les clés de config non recoupées", "Activé : les clés non confirmées par la doc sont écrites (sauvegarde .bak faite avant).", ui.applyUnverified, vm::setApplyUnverified) }
-                item {
+                item { SkinBlock("Écriture des réglages", icon = R.drawable.ic_m_tune) { SwitchRow("Écrire aussi les clés de config non recoupées", "Activé : les clés non confirmées par la doc sont écrites (sauvegarde .bak faite avant).", ui.applyUnverified, vm::setApplyUnverified)
                     SwitchRow(
                         "Cœurs RetroArch : dossier partagé (expérimental)",
                         "Écrit libretro_directory dans retroarch.cfg. Android bloque souvent l'exécution depuis le stockage partagé : si RetroArch ne trouve plus ses cœurs, désactive et utilise « Restaurer les configs » (Atelier, Optimisation).",
                         ui.sharedCoresDir, vm::setSharedCoresDir,
                     )
-                }
-                item { Field("Dépôt de pilotes Turnip (owner/repo)", vm.turnipRepo, onSave = vm::setTurnipRepo) }
-                item { Field("Filtre regex sur le nom du .zip (ex. 740|a7)", vm.turnipRegex, onSave = vm::setTurnipRegex) }
-                item { Field("URL Raw des profils d'appareil (optionnel)", vm.profilesUrl, onSave = vm::setProfilesUrl) }
-                item { OutlinedButton(vm::refreshProfiles) { Text("Actualiser les profils depuis l'URL") } }
+                } }
+                item { SkinBlock("Pilotes et profils", icon = R.drawable.ic_m_download) {
+                    Field("Dépôt de pilotes Turnip (owner/repo)", vm.turnipRepo, onSave = vm::setTurnipRepo)
+                    Field("Filtre regex sur le nom du .zip (ex. 740|a7)", vm.turnipRegex, onSave = vm::setTurnipRegex)
+                    Field("URL Raw des profils d'appareil (optionnel)", vm.profilesUrl, onSave = vm::setProfilesUrl)
+                    PlainAction(vm::refreshProfiles) { Text("Actualiser les profils depuis l'URL") }
+                } }
             }
             "apparence" -> {
-                item { Text("Les couleurs de l'appli se choisissent dans Découvrir, Thèmes. Les logos des consoles viennent de ScreenScraper ; pour mettre les tiens, pose des images nommées d'après la console (gb.png, switch.png…) dans OdinSetup/Assets/Logos.", style = MaterialTheme.typography.bodySmall) }
+                item { SkinBlock("Couleurs et logos", icon = R.drawable.ic_m_palette) { Text("Les couleurs de l'appli se choisissent dans Découvrir, Thèmes. Les logos des consoles viennent de ScreenScraper ; pour mettre les tiens, pose des images nommées d'après la console (gb.png, switch.png…) dans OdinSetup/Assets/Logos.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) } }
                 item {
                     var packUrl by remember { mutableStateOf("") }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Thèmes & Personnalisation", style = MaterialTheme.typography.titleMedium)
-                        Text("Colle le lien d'une archive .zip de logos de consoles sur GitHub (https://github.com/…). Les logos .svg/.png reconnus (nes, snes, n64, gc, wii, switch, gb, gba, nds, 3ds, psx, ps2, psp, vita, megadrive, dreamcast, saturn, arcade…) sont copiés dans OdinSetup/Assets. Vérifie la licence du pack avant de l'utiliser : rien n'est fourni avec l'appli.", style = MaterialTheme.typography.bodySmall)
+                    SkinBlock("Pack de logos", icon = R.drawable.ic_m_image) {
+                        Text("Colle le lien d'une archive .zip de logos de consoles sur GitHub (https://github.com/…). Les logos .svg/.png reconnus (nes, snes, n64, gc, wii, switch, gb, gba, nds, 3ds, psx, ps2, psp, vita, megadrive, dreamcast, saturn, arcade…) sont copiés dans OdinSetup/Assets. Vérifie la licence du pack avant de l'utiliser : rien n'est fourni avec l'appli.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                         OutlinedTextField(packUrl, { packUrl = it }, Modifier.fillMaxWidth(), label = { Text("Lien du pack (.zip GitHub)") }, singleLine = true)
-                        OutlinedButton({ vm.downloadIconPack(packUrl) }, enabled = !ui.iconPackBusy && packUrl.isNotBlank()) { Text(if (ui.iconPackBusy) "En cours…" else "Télécharger les logos de consoles") }
-                        ui.iconPackMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        PlainAction({ vm.downloadIconPack(packUrl) }, enabled = !ui.iconPackBusy && packUrl.isNotBlank()) { Text(if (ui.iconPackBusy) "En cours…" else "Télécharger les logos de consoles") }
+                        ui.iconPackMsg?.let { Text(it, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
                     }
                 }
             }
@@ -260,25 +258,23 @@ fun SettingsScreen(vm: AppViewModel = viewModel()) {
                 item { SelfTestCard(vm, ui) }
                 item { DiagnosticCard(vm, ui) }
                 item {
-                    androidx.compose.foundation.layout.Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(6.dp)) {
-                        androidx.compose.material3.Text("Mise à jour d'Odin Setup", style = androidx.compose.material3.MaterialTheme.typography.titleMedium)
-                        androidx.compose.material3.Button(vm::selfUpdate, enabled = !ui.selfUpdateRunning && !ui.running) {
+                    SkinBlock("Mise à jour d'Odin Setup", icon = R.drawable.ic_m_download) {
+                        FilledAction(vm::selfUpdate, enabled = !ui.selfUpdateRunning && !ui.running) {
                             androidx.compose.material3.Text(if (ui.selfUpdateRunning) "En cours…" else "Vérifier et mettre à jour")
                         }
                         ui.selfUpdateProgress?.let { f -> androidx.compose.material3.LinearProgressIndicator(progress = { f }, modifier = androidx.compose.ui.Modifier.fillMaxWidth()) }
-                        ui.selfUpdateMsg?.let { androidx.compose.material3.Text(it, style = androidx.compose.material3.MaterialTheme.typography.bodySmall) }
+                        ui.selfUpdateMsg?.let { androidx.compose.material3.Text(it, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
                     }
                 }
             }
             else -> {
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Crédits et licence", style = MaterialTheme.typography.titleMedium)
-                        Text("Odin Setup est publié sous licence GNU GPL v3.0.", style = MaterialTheme.typography.bodySmall)
-                        Text("Jaquettes : Libretro thumbnails, SteamGridDB. Supports scannés, photos de consoles et vidéos d'aperçu : ScreenScraper (screenscraper.fr). Listes de jeux : libretro-database (No-Intro, Redump). Chacun garde ses droits. Les dessins de consoles, cartouches et disques sont réalisés dans l'appli. Logos, textures et musiques perso : dossiers OdinSetup/Assets et OdinSetup/Musique de ton appareil, sous ta responsabilité.", style = MaterialTheme.typography.bodySmall)
-                        Text("Inspirations de style : Cartouche (Hakimba), slot. (Baggio94), RetroHrai!.", style = MaterialTheme.typography.bodySmall)
-                        Text("Catalogue des émulateurs : pack Obtainium-Emulation-Pack (RJNY). Sélection des ports : pack Obtainium Recomp-Decomp (BBoi34). Chaque port et chaque émulateur appartient à son auteur et s'installe depuis son dépôt.", style = MaterialTheme.typography.bodySmall)
-                        Text("Pictos des menus : Material Symbols, de Google, sous licence Apache 2.0.", style = MaterialTheme.typography.bodySmall)
+                    SkinBlock("Crédits et licence", icon = R.drawable.ic_m_favorite) {
+                        Text("Odin Setup est publié sous licence GNU GPL v3.0.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+                        Text("Jaquettes : Libretro thumbnails, SteamGridDB. Supports scannés, photos de consoles et vidéos d'aperçu : ScreenScraper (screenscraper.fr). Listes de jeux : libretro-database (No-Intro, Redump). Chacun garde ses droits. Les dessins de consoles, cartouches et disques sont réalisés dans l'appli. Logos, textures et musiques perso : dossiers OdinSetup/Assets et OdinSetup/Musique de ton appareil, sous ta responsabilité.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+                        Text("Inspirations de style : Cartouche (Hakimba), slot. (Baggio94), RetroHrai!.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+                        Text("Catalogue des émulateurs : pack Obtainium-Emulation-Pack (RJNY). Sélection des ports : pack Obtainium Recomp-Decomp (BBoi34). Chaque port et chaque émulateur appartient à son auteur et s'installe depuis son dépôt.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+                        Text("Pictos des menus : Material Symbols, de Google, sous licence Apache 2.0.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                     }
                 }
             }
@@ -297,18 +293,18 @@ private fun ManualStepsCard(
     val required = steps.filter { !it.optional }
     val doneN = required.count { it.done == true }
     val optional = steps.filter { it.optional }
-    androidx.compose.material3.Card {
-        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    SkinBlock {
+        androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Text("À faire à la main", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                OutlinedButton(onRefresh, enabled = !busy && coresTest == null) { Text(if (busy) "…" else "Vérifier") }
+                Text("À faire à la main", Modifier.weight(1f), color = Skin.text, fontSize = 17.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+                PlainAction(onRefresh, enabled = !busy && coresTest == null) { Text(if (busy) "…" else "Vérifier") }
             }
-            if (steps.isEmpty()) Text("Vérification en cours…", style = MaterialTheme.typography.bodySmall)
+            if (steps.isEmpty()) Text("Vérification en cours…", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             else {
                 Text(
                     "$doneN/${required.size} étapes obligatoires faites" + (if (optional.isNotEmpty()) " · ${optional.count { it.done == true }}/${optional.size} facultatives" else ""),
                     style = MaterialTheme.typography.titleSmall,
-                    color = if (doneN == required.size) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    color = if (doneN == required.size) Skin.ok else Skin.warn,
                 )
                 androidx.compose.material3.LinearProgressIndicator(
                     progress = { if (required.isEmpty()) 1f else doneN.toFloat() / required.size }, modifier = Modifier.fillMaxWidth(),
@@ -320,24 +316,24 @@ private fun ManualStepsCard(
                     Text(
                         "$mark ${st.title}" + (st.sub?.let { " ($it)" } ?: "") + (if (st.optional) " · facultatif" else ""),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = if (st.done == true) MaterialTheme.colorScheme.primary else if (st.optional) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.error,
+                        color = if (st.done == true) Skin.ok else if (st.optional) Skin.text else Skin.warn,
                     )
-                    if (st.done != true) Text(st.how, style = MaterialTheme.typography.bodySmall)
+                    if (st.done != true) Text(st.how, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                     if (st.action == "tester-coeurs" && coresTest != null) {
-                        Text("Test en cours : $coresTest (RetroArch s'affiche un instant)", style = MaterialTheme.typography.bodySmall)
+                        Text("Test en cours : $coresTest (RetroArch s'affiche un instant)", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                         androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
                     }
                     if (st.action == "tester-coeurs") {
                         if (coresTest == null && coresReport.isEmpty() && st.done != true)
-                            Text("Le test lance chaque cœur 4 s : RetroArch passe à l'écran puis l'appli revient d'elle-même (compte ~4 s par cœur).", style = MaterialTheme.typography.bodySmall)
-                        coresReport.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
+                            Text("Le test lance chaque cœur 4 s : RetroArch passe à l'écran puis l'appli revient d'elle-même (compte ~4 s par cœur).", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+                        coresReport.forEach { Text(it, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        st.pkg?.let { p -> if (st.done != true) OutlinedButton({ onOpen(p) }, enabled = coresTest == null) { Text("Ouvrir") } }
-                        if (st.action == "tester-coeurs") OutlinedButton(onTestCores, enabled = coresTest == null) { Text(if (st.done == true) "Relancer le test" else "Tester les cœurs") }
+                    ActionFlow {
+                        st.pkg?.let { p -> if (st.done != true) PlainAction({ onOpen(p) }, enabled = coresTest == null) { Text("Ouvrir") } }
+                        if (st.action == "tester-coeurs") PlainAction(onTestCores, enabled = coresTest == null) { Text(if (st.done == true) "Relancer le test" else "Tester les cœurs") }
                         // Étapes que l'appli ne sait pas vérifier d'elle-même : c'est toi qui dis quand c'est fait.
                         if (st.id == "autres-dossiers" || (st.id == "retroarch-coeurs" && st.done == true)) {
-                            OutlinedButton({ onToggle(st.id) }, enabled = coresTest == null) { Text(if (st.done == true) "Marquer à refaire" else "C'est fait") }
+                            PlainAction({ onToggle(st.id) }, enabled = coresTest == null) { Text(if (st.done == true) "Marquer à refaire" else "C'est fait") }
                         }
                     }
                 }

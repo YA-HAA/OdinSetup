@@ -111,8 +111,8 @@ internal fun AReglerScreen(vm: AppViewModel, ui: AppUi, goto: (Int, Int) -> Unit
             })))
         }
         if (!ui.directFiles) add(Issue("CONFORT", "Lecture directe des fichiers coupée", "La bibliothèque se lit plus vite avec, et les patchs et le partage en ont besoin.", false, listOf("Ouvrir les réglages" to { vm.openSettings("biblio"); goto(4, 4) })))
-        if (updates > 0) add(Issue("CONFORT", "$updates mise(s) à jour d'applis", "La version d'avant est gardée avant chaque mise à jour.", false, listOf("Voir" to { goto(3, 0) })))
-        if (broken > 0) add(Issue("CONFORT", "$broken fichier(s) de jeu abîmé(s)", "L'analyse des jeux les a repérés.", false, listOf("Voir dans Jeux" to { goto(1, 0) })))
+        if (updates > 0) add(Issue("CONFORT", nb(updates, "mise à jour d'appli", "mises à jour d'applis"), "La version d'avant est gardée avant chaque mise à jour.", false, listOf("Voir" to { goto(3, 0) })))
+        if (broken > 0) add(Issue("CONFORT", nb(broken, "jeu abîmé", "jeux abîmés"), "L'analyse des jeux les a repérés.", false, listOf("Voir dans Jeux" to { goto(1, 0) })))
     }
     val blocking = issues.count { it.blocking }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -142,8 +142,8 @@ internal fun AReglerScreen(vm: AppViewModel, ui: AppUi, goto: (Int, Int) -> Unit
         item { Head("État de l'installation") }
         item {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Tile("Émulateurs", "$installed installé(s)", if (updates > 0) "$updates mise(s) à jour" else "à jour ou non vérifié") { goto(3, 2) }
-                Tile("Jeux", "${ui.library.size}", "${systems.size} console(s)") { goto(1, 0) }
+                Tile("Émulateurs", nb(installed, "installé"), if (updates > 0) nb(updates, "mise à jour", "mises à jour") else "à jour ou non vérifié") { goto(3, 2) }
+                Tile("Jeux", "${ui.library.size}", nb(systems.size, "console")) { goto(1, 0) }
                 Tile("Shizuku", if (ui.shizuku == ShizukuShell.State.READY) "Prêt" else "Pas prêt", "installe, règle, lance") { goto(4, 2) }
                 Tile("Puissance", when (ui.powerProfile) { "eco" -> "Éco"; "max" -> "Max"; else -> "Équilibré" }, "profil actif") { goto(4, 1) }
                 Tile("Mode Salon", if (ui.salonActive) "Actif" else "Au repos", when (ui.salonMode) { "on" -> "toujours"; "off" -> "jamais"; else -> "automatique" }) { goto(4, 1) }
@@ -240,7 +240,7 @@ internal fun AppareilScreen(vm: AppViewModel, ui: AppUi) {
                         Fact("Code", s.code, big = true)
                     }
                     Small("Sur l'autre appareil : Odin Setup › Atelier › Réglages › « Récupérer depuis mon PC », tape cette adresse et ce code. Ensuite, ici même sur l'autre appareil : « Reprendre des réglages reçus ».", Skin.soft)
-                    Small("${s.files} fichier(s), ${size(s.bytes)}" + (if (s.withGames) ", jeux compris" else ", sans les jeux") + " · déjà envoyés : ${s.sentFiles} fichier(s), ${size(s.sentBytes)}")
+                    Small("${nb(s.files, "fichier")}, ${size(s.bytes)}" + (if (s.withGames) ", jeux compris" else ", sans les jeux") + " · déjà envoyés : ${nb(s.sentFiles.toInt(), "fichier")}, ${size(s.sentBytes)}")
                     Small("Le partage s'arrête tout seul au bout de trente minutes. Cinq codes faux bloquent l'appareil qui essaie.")
                     SkinButton("Arrêter le partage", primary = true) { vm.shareStop() }
                 }
@@ -347,9 +347,9 @@ internal fun AtelierHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
     val left = steps.count { it.done != true }
     val profile = when (ui.powerProfile) { "eco" -> "Éco"; "max" -> "Max"; else -> "Équilibré" }
     val rows = listOf(
-        Triple("À régler", "Ce qu'il reste à faire pour que tout marche, et l'auto-test complet.", if (left > 0) "$left étape(s) à faire à la main" else if (ui.noEmulator.isNotEmpty()) "${ui.noEmulator.size} console(s) sans émulateur" else "Tout est prêt"),
+        Triple("À régler", "Ce qu'il reste à faire pour que tout marche, et l'auto-test complet.", if (left > 0) "${nb(left, "étape")} à faire à la main" else if (ui.noEmulator.isNotEmpty()) "${ui.noEmulator.size} console(s) sans émulateur" else "Tout est prêt"),
         Triple("Appareil et profils", "Puissance des émulateurs, mode Salon, copie vers un autre appareil.", "Profil $profile" + (if (ui.salonActive) " · mode Salon" else "")),
-        Triple("Installation", "Installer les émulateurs et écrire leurs réglages, étape par étape.", if (installed == 0) "Rien d'installé pour l'instant" else "$installed appli(s) installée(s)"),
+        Triple("Installation", "Installer les émulateurs et écrire leurs réglages, étape par étape.", if (installed == 0) "Rien d'installé pour l'instant" else nb(installed, "appli installée", "applis installées")),
         Triple("Optimisation", "Réglages d'Android pour le jeu, et retour en arrière.", ui.screenHz?.let { (now, best) -> if (best > now) "Écran à $now Hz ($best Hz possible)" else "Écran à $now Hz" }),
         Triple("Réglages", "Bibliothèque, images, comptes, diagnostic, mise à jour.", null),
     )

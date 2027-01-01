@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import androidx.compose.ui.unit.sp
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -11,10 +12,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -71,14 +70,14 @@ class ShizukuInstaller(private val ctx: Context, private val http: Http, private
 
 @Composable
 private fun StepRow(n: Int, title: String, done: Boolean, active: Boolean, content: @Composable () -> Unit) {
-    val color = when { done -> Color(0xFF43A047); active -> Color(0xFF6EA8FF); else -> Color(0xFF55555F) }
+    val color = when { done -> Skin.ok; active -> Skin.accent; else -> Skin.muted }
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14161B)).padding(10.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Skin.surface2).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(if (done) "✓" else "$n", color = color, style = MaterialTheme.typography.titleMedium)
-            Text(title, color = if (done) Color(0xFFB0B0BA) else Color.White, style = MaterialTheme.typography.titleSmall)
+            Text(title, color = if (done) Skin.muted else Skin.text, style = MaterialTheme.typography.titleSmall)
         }
         if (active) content()
     }
@@ -101,7 +100,7 @@ fun ShizukuSetupCard(vm: AppViewModel, ui: AppUi, compact: Boolean = false) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             if (ready) "Accès privilégié : prêt ✓" else "Accès privilégié (Shizuku) : ${listOf(installed, running, ready).count { it }}/3",
-            style = MaterialTheme.typography.titleMedium, color = if (ready) Color(0xFF43A047) else Color(0xFFFFB74D),
+            style = MaterialTheme.typography.titleMedium, color = if (ready) Skin.ok else Skin.warn,
         )
         if (!(ready && compact)) ShizukuSteps(vm, ui, installed, running, ready)
     }
@@ -115,16 +114,16 @@ private fun ShizukuSteps(vm: AppViewModel, ui: AppUi, installed: Boolean, runnin
             Text(
                 "Shizuku donne à Odin Setup les droits du débogage ADB, sans root : réglages système (120 Hz, Doze…), " +
                     "installation silencieuse des émulateurs, écriture des configs dans Android/data.",
-                style = MaterialTheme.typography.bodySmall,
+                color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp,
             )
         }
 
         StepRow(1, "Installer Shizuku", installed || running, !installed && !running) {
-            Text("Application gratuite et open source (RikkaApps). Téléchargée depuis GitHub, Android te demandera de confirmer.", style = MaterialTheme.typography.bodySmall)
+            Text("Application gratuite et open source (RikkaApps). Téléchargée depuis GitHub, Android te demandera de confirmer.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             ui.shizukuDownload?.let { p -> LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(vm::installShizuku, enabled = ui.shizukuDownload == null) { Text("Télécharger et installer") }
-                OutlinedButton({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_RELEASES)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("Page GitHub") }
+            ActionFlow {
+                FilledAction(vm::installShizuku, enabled = ui.shizukuDownload == null) { Text("Télécharger et installer") }
+                PlainAction({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_RELEASES)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("Page GitHub") }
             }
         }
 
@@ -135,19 +134,19 @@ private fun ShizukuSteps(vm: AppViewModel, ui: AppUi, installed: Boolean, runnin
                     "b. Options développeur → active « Débogage sans fil ». (Si les Options développeur sont cachées : Paramètres → À propos → touche 7 fois « Numéro de build ».)\n" +
                     "c. Ouvre Shizuku → « Associer » (première fois) : une notification apparaît. Dans Débogage sans fil → « Associer avec un code », puis tape le code à 6 chiffres dans la notification Shizuku.\n" +
                     "d. Dans Shizuku → « Démarrer ». Reviens ici : l'état se met à jour tout seul.",
-                style = MaterialTheme.typography.bodySmall,
+                color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("Options développeur") }
-                OutlinedButton({ ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { Text("Ouvrir Shizuku") }
+            ActionFlow {
+                FilledAction({ ctx.startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("Options développeur") }
+                PlainAction({ ctx.packageManager.getLaunchIntentForPackage(SHIZUKU_PKG)?.let { ctx.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }) { Text("Ouvrir Shizuku") }
             }
         }
 
         StepRow(3, "Autoriser Odin Setup", ready, running && !ready) {
-            Text("Shizuku va afficher « Autoriser Odin Setup ? » : choisis « Toujours autoriser ».", style = MaterialTheme.typography.bodySmall)
-            Button(vm::requestShizukuPermission) { Text("Autoriser") }
+            Text("Shizuku va afficher « Autoriser Odin Setup ? » : choisis « Toujours autoriser ».", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
+            FilledAction(vm::requestShizukuPermission) { Text("Autoriser") }
         }
 
-        if (!ready) OutlinedButton(vm::refreshShizuku) { Text("Revérifier") }
+        if (!ready) PlainAction(vm::refreshShizuku) { Text("Revérifier") }
     }
 }
