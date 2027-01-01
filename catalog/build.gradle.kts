@@ -21,6 +21,9 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Lint bloque la compilation sur une erreur. Règle coupée : elle ne reconnaît pas un « value = » écrit dans une boucle ou un withContext.
+    lint { disable += "ProduceStateDoesNotAssignValue" }
+
     testOptions { unitTests.isReturnDefaultValues = true }
 }
 
