@@ -61,6 +61,11 @@ class MainActivity : ComponentActivity() {
             val best = d?.supportedModes?.filter { it.physicalWidth == now?.physicalWidth && it.physicalHeight == now?.physicalHeight }?.maxByOrNull { it.refreshRate }
             if (best != null && now != null && best.refreshRate > now.refreshRate + 1f) window.attributes = window.attributes.apply { preferredDisplayModeId = best.modeId; preferredRefreshRate = best.refreshRate }
         }
+        // Barre des boutons Android : HyperOS la laissait blanche sous un écran sombre. Couleur donnée ici, sans voile ni icônes foncées.
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = 0xFF05070B.toInt()
+        window.isNavigationBarContrastEnforced = false
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightNavigationBars = false
         setContent { SkinTheme { Surface(Modifier.fillMaxSize(), color = Skin.bg) { Root(); BusyOverlay(); SelfTestOverlay() } } }
     }
 }

@@ -141,7 +141,7 @@ fun FrontEndScreen(onList: () -> Unit, vm: AppViewModel = viewModel(), onGoto: (
     // Dernière console vue au milieu : en revenant d'une console, on la retrouve au lieu de repartir de la première.
     var lastSystem by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(system) { system?.let { lastSystem = it } }
-    val gamepad = rememberGamepad()
+    val gamepad = ui.gamepadConnected
     var selectedGame by remember { mutableStateOf<Game?>(null) }
     var inserting by remember { mutableStateOf<Game?>(null) }
     // Silence juste après un lancement : ni musique ni vidéo pendant que l'émulateur prend la main.

@@ -57,6 +57,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         setup.start()
         catalogue.start()
         busy.start()
+        selfTest.restoreHeadsUp()
     }
 
     override fun onCleared() {
