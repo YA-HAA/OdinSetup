@@ -1,9 +1,6 @@
 package app.odinsetup.app
 
 import app.odinsetup.app.logic.*
-import android.content.Context
-import android.hardware.input.InputManager
-import android.view.InputDevice
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -32,12 +29,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -56,7 +51,6 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -71,27 +65,6 @@ import app.odinsetup.library.LibrarySystems
 import coil.compose.AsyncImage
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-
-/** Vrai si une manette (ou les boutons d'une console portable) est branchée : les rappels de boutons ne s'affichent qu'à ce moment-là. */
-@Composable
-internal fun rememberGamepad(): Boolean {
-    val ctx = LocalContext.current
-    fun here() = runCatching {
-        InputDevice.getDeviceIds().any { id -> InputDevice.getDevice(id)?.let { !it.isVirtual && it.sources and InputDevice.SOURCE_GAMEPAD == InputDevice.SOURCE_GAMEPAD } == true }
-    }.getOrDefault(false)
-    var pad by remember { mutableStateOf(here()) }
-    DisposableEffect(Unit) {
-        val im = ctx.getSystemService(Context.INPUT_SERVICE) as? InputManager
-        val l = object : InputManager.InputDeviceListener {
-            override fun onInputDeviceAdded(deviceId: Int) { pad = here() }
-            override fun onInputDeviceRemoved(deviceId: Int) { pad = here() }
-            override fun onInputDeviceChanged(deviceId: Int) { pad = here() }
-        }
-        im?.registerInputDeviceListener(l, null)
-        onDispose { im?.unregisterInputDeviceListener(l) }
-    }
-    return pad
-}
 
 /** L'image d'une console : la vraie vue détourée, sinon l'image de l'utilisateur, sinon la photo ; null s'il faut la dessiner. */
 internal fun consoleImage(ui: AppUi, system: String): String? =
