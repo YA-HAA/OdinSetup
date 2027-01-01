@@ -26,8 +26,8 @@ data class StorageChoice(val label: String, val base: String, val freeBytes: Lon
 
         fun human(bytes: Long): String = when {
             bytes < 0 -> "espace inconnu"
-            bytes >= 1L shl 30 -> String.format("%.1f Go libres", bytes / (1L shl 30).toDouble())
-            else -> String.format("%d Mo libres", bytes / (1L shl 20))
+            bytes >= 1L shl 30 -> String.format(java.util.Locale.FRENCH, "%.1f Go libres", bytes / (1L shl 30).toDouble())
+            else -> String.format(java.util.Locale.FRENCH, "%d Mo libres", bytes / (1L shl 20))
         }
 
         /** content://…/tree/primary%3ADocuments%2FROMs → /storage/emulated/0/Documents/ROMs (et XXXX-XXXX:… → /storage/XXXX-XXXX/…). */

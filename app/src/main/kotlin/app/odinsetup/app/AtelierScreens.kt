@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -76,15 +77,15 @@ private val biosLabels = mapOf("psx" to "PlayStation 1", "ps2" to "PlayStation 2
 @Composable
 internal fun AReglerScreen(vm: AppViewModel, ui: AppUi, goto: (Int, Int) -> Unit) {
     val ctx = LocalContext.current
-    LaunchedEffect(Unit) { vm.refreshAtelier() }
+    LaunchedEffect(Unit) { vm.atelier.refreshAtelier() }
     val installed = ui.emulators.count { it.installedVersion != null }
-    val updates = ui.emulators.count { it.installedVersion != null && vm.appHasUpdate(it) }
+    val updates = ui.emulators.count { it.installedVersion != null && vm.apps.appHasUpdate(it) }
     val broken = ui.romChecks.values.count { it is RomCheck.Broken }
     val systems = remember(ui.library) { ui.library.map { it.system }.toSet() }
     val issues = buildList {
         if (ui.shizuku != ShizukuShell.State.READY) add(Issue(
             "BLOQUE TOUT", "Shizuku n'est pas prêt", "L'appli passe par lui pour installer, régler et lancer. Il s'arrête à chaque redémarrage de l'appareil.", true,
-            listOf("Autoriser" to { vm.requestShizukuPermission() }, "Ouvrir Shizuku" to { vm.launchApp(listOf("moe.shizuku.privileged.api")) }),
+            listOf("Autoriser" to { vm.core.requestShizukuPermission() }, "Ouvrir Shizuku" to { vm.core.launchApp(listOf("moe.shizuku.privileged.api")) }),
         ))
         if (ui.noEmulator.isNotEmpty()) add(Issue(
             "BLOQUE ${ui.noEmulator.size} CONSOLE(S)", "Aucun émulateur pour : " + ui.noEmulator.joinToString(), "Tu as des jeux pour ces consoles, mais rien pour les lire. L'installation coche déjà l'émulateur conseillé.", true,
@@ -94,9 +95,9 @@ internal fun AReglerScreen(vm: AppViewModel, ui: AppUi, goto: (Int, Int) -> Unit
             add(Issue(
                 "À FAIRE À LA MAIN", st.title + (st.sub?.let { " ($it)" } ?: ""), st.how, true,
                 buildList {
-                    st.pkg?.let { p -> add("Ouvrir l'appli" to { vm.openApp(p) }) }
-                    if (st.action == "tester-coeurs") add("Tester les cœurs" to { vm.testCores() })
-                    if (st.done == null) add("C'est fait" to { vm.toggleManualStep(st.id) })
+                    st.pkg?.let { p -> add("Ouvrir l'appli" to { vm.core.openApp(p) }) }
+                    if (st.action == "tester-coeurs") add("Tester les cœurs" to { vm.firstLaunch.testCores() })
+                    if (st.done == null) add("C'est fait" to { vm.firstLaunch.toggleManualStep(st.id) })
                 },
             ))
         }
@@ -110,7 +111,7 @@ internal fun AReglerScreen(vm: AppViewModel, ui: AppUi, goto: (Int, Int) -> Unit
                 runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }; Unit
             })))
         }
-        if (!ui.directFiles) add(Issue("CONFORT", "Lecture directe des fichiers coupée", "La bibliothèque se lit plus vite avec, et les patchs et le partage en ont besoin.", false, listOf("Ouvrir les réglages" to { vm.openSettings("biblio"); goto(4, 4) })))
+        if (!ui.directFiles) add(Issue("CONFORT", "Lecture directe des fichiers coupée", "La bibliothèque se lit plus vite avec, et les patchs et le partage en ont besoin.", false, listOf("Ouvrir les réglages" to { vm.settings.openSettings("biblio"); goto(4, 4) })))
         if (updates > 0) add(Issue("CONFORT", nb(updates, "mise à jour d'appli", "mises à jour d'applis"), "La version d'avant est gardée avant chaque mise à jour.", false, listOf("Voir" to { goto(3, 0) })))
         if (broken > 0) add(Issue("CONFORT", nb(broken, "jeu abîmé", "jeux abîmés"), "L'analyse des jeux les a repérés.", false, listOf("Voir dans Jeux" to { goto(1, 0) })))
     }
@@ -125,8 +126,8 @@ internal fun AReglerScreen(vm: AppViewModel, ui: AppUi, goto: (Int, Int) -> Unit
                 )
                 Small(if (blocking > 0) "$blocking empêche(nt) de jouer. Chaque souci a son bouton, au lieu d'un jeu qui ne se lance pas sans explication." else "Rien n'empêche de jouer.")
                 Buttons {
-                    SkinButton("Lancer l'auto-test complet", primary = true) { vm.runSelfTest(launchGames = true) }
-                    SkinButton(if (ui.manualBusy || ui.biosChecking) "Vérification…" else "Revérifier") { vm.refreshAtelier() }
+                    SkinButton("Lancer l'auto-test complet", primary = true) { vm.selfTest.runSelfTest(launchGames = true) }
+                    SkinButton(if (ui.manualBusy || ui.biosChecking) "Vérification…" else "Revérifier") { vm.atelier.refreshAtelier() }
                 }
             }
         }
@@ -169,7 +170,7 @@ private fun Tile(label: String, value: String, sub: String, onClick: () -> Unit)
 /** Atelier › Appareil et profils : ce que l'appli a lu de l'appareil, les trois profils de puissance, le mode Salon et la copie vers un autre appareil. */
 @Composable
 internal fun AppareilScreen(vm: AppViewModel, ui: AppUi) {
-    LaunchedEffect(Unit) { vm.refreshAtelier(); if (ui.pcCheck == null) vm.checkPc() }
+    LaunchedEffect(Unit) { vm.atelier.refreshAtelier(); if (ui.pcCheck == null) vm.atelier.checkPc() }
     val weak = ui.active?.upscale == "low"
     val current = ui.powerProfile.ifBlank { "equilibre" }
     val busy = ui.reapplyRunning
@@ -192,17 +193,17 @@ internal fun AppareilScreen(vm: AppViewModel, ui: AppUi) {
         item { Head("Un profil règle tout d'un coup") }
         item { Small("Seule la résolution des consoles 3D change. Écran large, filtres et manette gardent tes choix. Les réglages de chaque émulateur sont réécrits avec leur copie de secours, comme avec « Réappliquer les réglages ».") }
         item {
-            Profile("Éco", "Longue autonomie, appareil plus froid", listOf("PS2, GameCube, PSP et 3DS en 2×", "Dreamcast en 720p", "Nintendo 64 en 2×"), current == "eco", if (weak) "Conseillé pour ton appareil" else null, busy) { vm.setPowerProfile("eco") }
+            Profile("Éco", "Longue autonomie, appareil plus froid", listOf("PS2, GameCube, PSP et 3DS en 2×", "Dreamcast en 720p", "Nintendo 64 en 2×"), current == "eco", if (weak) "Conseillé pour ton appareil" else null, busy) { vm.atelier.setPowerProfile("eco") }
         }
         item {
             Profile(
                 "Équilibré", "Le réglage conseillé pour ton appareil",
                 if (weak) listOf("Les mêmes valeurs que Éco sur cet appareil") else listOf("PS2 et GameCube en 3×", "PSP et 3DS en 4×, PS1 en 5×", "Dreamcast en 1080p"),
                 current == "equilibre", if (weak) null else "Conseillé pour ton appareil", busy,
-            ) { vm.setPowerProfile("equilibre") }
+            ) { vm.atelier.setPowerProfile("equilibre") }
         }
         item {
-            Profile("Max", "Le plus beau, appareil puissant branché sur secteur", listOf("PS2 et GameCube en 4×", "PSP et 3DS en 5×", "Dreamcast en 1440p", "Nintendo 64 en 4×"), current == "max", null, busy) { vm.setPowerProfile("max") }
+            Profile("Max", "Le plus beau, appareil puissant branché sur secteur", listOf("PS2 et GameCube en 4×", "PSP et 3DS en 5×", "Dreamcast en 1440p", "Nintendo 64 en 4×"), current == "max", null, busy) { vm.atelier.setPowerProfile("max") }
         }
         if (busy || ui.reapplyLog.isNotEmpty()) item {
             Panel {
@@ -215,9 +216,9 @@ internal fun AppareilScreen(vm: AppViewModel, ui: AppUi) {
             Panel {
                 Small("Quand un écran ou une manette externe est branché : tout est affiché plus grand, pour être lu depuis le canapé.")
                 Buttons {
-                    Pill("Automatique", ui.salonMode == "auto", false) { vm.setSalonMode("auto") }
-                    Pill("Toujours", ui.salonMode == "on", false) { vm.setSalonMode("on") }
-                    Pill("Jamais", ui.salonMode == "off", false) { vm.setSalonMode("off") }
+                    Pill("Automatique", ui.salonMode == "auto", false) { vm.atelier.setSalonMode("auto") }
+                    Pill("Toujours", ui.salonMode == "on", false) { vm.atelier.setSalonMode("on") }
+                    Pill("Jamais", ui.salonMode == "off", false) { vm.atelier.setSalonMode("off") }
                 }
                 Small(if (ui.salonActive) "Actif en ce moment." else "Au repos en ce moment.", if (ui.salonActive) Skin.ok else Skin.muted)
             }
@@ -229,9 +230,9 @@ internal fun AppareilScreen(vm: AppViewModel, ui: AppUi) {
                 if (s == null) {
                     Small("Copie ton installation vers ton autre appareil par le Wi-Fi de la maison : ton dossier Gaming (BIOS, clés, firmwares) et tes réglages d'Odin Setup (favoris, collections, temps de jeu, émulateurs à installer). Ce sont tes fichiers ; ils ne quittent pas ton réseau.")
                     Buttons {
-                        SkinButton("Partager sans les jeux", primary = true) { vm.shareStart(withGames = false) }
-                        SkinButton("Partager avec les jeux") { vm.shareStart(withGames = true) }
-                        SkinButton("Reprendre des réglages reçus") { vm.importTransfer() }
+                        SkinButton("Partager sans les jeux", primary = true) { vm.share.shareStart(withGames = false) }
+                        SkinButton("Partager avec les jeux") { vm.share.shareStart(withGames = true) }
+                        SkinButton("Reprendre des réglages reçus") { vm.share.importTransfer() }
                     }
                 } else {
                     Text("PARTAGE OUVERT", color = Skin.accent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.5.sp)
@@ -242,7 +243,7 @@ internal fun AppareilScreen(vm: AppViewModel, ui: AppUi) {
                     Small("Sur l'autre appareil : Odin Setup › Atelier › Réglages › « Récupérer depuis mon PC », tape cette adresse et ce code. Ensuite, ici même sur l'autre appareil : « Reprendre des réglages reçus ».", Skin.soft)
                     Small("${nb(s.files, "fichier")}, ${size(s.bytes)}" + (if (s.withGames) ", jeux compris" else ", sans les jeux") + " · déjà envoyés : ${nb(s.sentFiles.toInt(), "fichier")}, ${size(s.sentBytes)}")
                     Small("Le partage s'arrête tout seul au bout de trente minutes. Cinq codes faux bloquent l'appareil qui essaie.")
-                    SkinButton("Arrêter le partage", primary = true) { vm.shareStop() }
+                    SkinButton("Arrêter le partage", primary = true) { vm.share.shareStop() }
                 }
                 ui.shareMsg?.let { Small(it, Skin.blue) }
             }
@@ -283,7 +284,7 @@ private fun Profile(name: String, about: String, lines: List<String>, active: Bo
  */
 @Composable
 internal fun LaunchDiagOverlay(vm: AppViewModel, d: LaunchDiag, goto: (Int, Int) -> Unit) {
-    BackHandler { vm.closeLaunchDiag() }
+    BackHandler { vm.launcher.closeLaunchDiag() }
     val pane = remember { FocusRequester() }
     val first = remember { FocusRequester() }
     LaunchedEffect(d) {
@@ -292,17 +293,17 @@ internal fun LaunchDiagOverlay(vm: AppViewModel, d: LaunchDiag, goto: (Int, Int)
         runCatching { first.requestFocus() }
     }
     val repair: () -> Unit = {
-        vm.closeLaunchDiag()
+        vm.launcher.closeLaunchDiag()
         when (d.kind) {
             "shizuku", "coeur" -> goto(4, 0)
             "emulateur", "bios" -> goto(4, 2)
-            "fichier" -> vm.scanLibrary()
+            "fichier" -> vm.library.scanLibrary()
         }
     }
     Box(
         Modifier.fillMaxSize().background(Color(0xE6000000)).semantics { paneTitle = "Diagnostic de lancement" }.pointerInput(Unit) { detectTapGestures { } }
             .focusRequester(pane).focusable().onKeyEvent { e ->
-                if (e.key == Key.ButtonB || e.key == Key.Escape) { if (e.type == KeyEventType.KeyUp) vm.closeLaunchDiag(); true } else false
+                if (e.key == Key.ButtonB || e.key == Key.Escape) { if (e.type == KeyEventType.KeyUp) vm.launcher.closeLaunchDiag(); true } else false
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -324,8 +325,8 @@ internal fun LaunchDiagOverlay(vm: AppViewModel, d: LaunchDiag, goto: (Int, Int)
             }
             Buttons {
                 if (d.repair != null) SkinButton(d.repair, primary = true, modifier = Modifier.focusRequester(first), onClick = repair)
-                else SkinButton("Envoyer le diagnostic", primary = true, modifier = Modifier.focusRequester(first)) { vm.sendDiagnostic("Lancement raté (${d.kind}) · ${d.systemLabel}"); vm.closeLaunchDiag() }
-                SkinButton("Fermer") { vm.closeLaunchDiag() }
+                else SkinButton("Envoyer le diagnostic", primary = true, modifier = Modifier.focusRequester(first)) { vm.diagnostics.sendDiagnostic("Lancement raté (${d.kind}) · ${d.systemLabel}"); vm.launcher.closeLaunchDiag() }
+                SkinButton("Fermer") { vm.launcher.closeLaunchDiag() }
             }
         }
     }
@@ -341,7 +342,7 @@ internal val atelierIcons = listOf(R.drawable.ic_m_checklist, R.drawable.ic_m_sp
  */
 @Composable
 internal fun AtelierHub(vm: AppViewModel, ui: AppUi, onOpen: (Int) -> Unit) {
-    LaunchedEffect(Unit) { vm.refreshAtelier() }
+    LaunchedEffect(Unit) { vm.atelier.refreshAtelier() }
     val installed = ui.emulators.count { it.installedVersion != null }
     val steps = ui.manualSteps.filter { !it.optional }
     val left = steps.count { it.done != true }

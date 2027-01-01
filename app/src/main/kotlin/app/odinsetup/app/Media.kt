@@ -23,7 +23,7 @@ import androidx.lifecycle.LifecycleEventObserver
 @Composable
 internal fun rememberResumed(): State<Boolean> {
     @Suppress("DEPRECATION")
-    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     val state = remember { mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     DisposableEffect(owner) {
         val observer = LifecycleEventObserver { _, event ->

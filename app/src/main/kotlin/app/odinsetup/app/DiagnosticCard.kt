@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.ui.unit.sp
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -32,7 +33,7 @@ fun DiagnosticCard(vm: AppViewModel, ui: AppUi) {
             "Relève où chaque émulateur range ses fichiers, si les réglages de l'assistant y sont toujours, et l'état de ton installation. Rien n'est modifié. Les noms de tes jeux ne sont pas listés, mais relis le rapport avant de le partager.",
             color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp,
         )
-        FilledAction(vm::runDiagnostic, enabled = !ui.diagRunning && !ui.running && !ui.resetting) {
+        FilledAction(vm.diagnostics::runDiagnostic, enabled = !ui.diagRunning && !ui.running && !ui.resetting) {
             Text(if (ui.diagRunning) "Diagnostic en cours…" else "Lancer le diagnostic")
         }
         if (ui.diagRunning) {
@@ -43,7 +44,7 @@ fun DiagnosticCard(vm: AppViewModel, ui: AppUi) {
         ui.diagReport?.let {
             var note by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
             androidx.compose.material3.OutlinedTextField(note, { note = it }, label = { Text("Note pour Claude (facultatif)") }, modifier = Modifier.fillMaxWidth())
-            FilledAction({ vm.sendDiagnostic(note) }, enabled = !ui.diagSending) { Text(if (ui.diagSending) "Envoi…" else "Envoyer à Claude (GitHub)") }
+            FilledAction({ vm.diagnostics.sendDiagnostic(note) }, enabled = !ui.diagSending) { Text(if (ui.diagSending) "Envoi…" else "Envoyer à Claude (GitHub)") }
             ui.diagSent?.let { m -> Text(m, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
         }
         ui.diagReport?.let { report ->

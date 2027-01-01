@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,9 +26,9 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ImportCard(vm: AppViewModel, ui: AppUi) {
     var perms by remember { mutableStateOf(true) }
-    var host by remember { mutableStateOf(vm.lanHost) }
+    var host by remember { mutableStateOf(vm.gaming.lanHost) }
     var code by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf(vm.restoreUrl) }
+    var url by remember { mutableStateOf(vm.gaming.restoreUrl) }
     var user by remember { mutableStateOf("") }
     var pass by remember { mutableStateOf("") }
     val busy = ui.importRunning || ui.running || ui.resetting || ui.reapplyRunning
@@ -48,7 +49,7 @@ fun ImportCard(vm: AppViewModel, ui: AppUi) {
             code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("Code à 6 chiffres") }, singleLine = true, enabled = !busy,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword), modifier = Modifier.fillMaxWidth(),
         )
-        FilledAction({ vm.fetchFromPc(host, code, perms) }, enabled = !busy && host.isNotBlank() && code.length == 6) { Text("Récupérer depuis mon PC et importer") }
+        FilledAction({ vm.gaming.fetchFromPc(host, code, perms) }, enabled = !busy && host.isNotBlank() && code.length == 6) { Text("Récupérer depuis mon PC et importer") }
     }
     SkinBlock("Restaurer depuis mon lien", icon = R.drawable.ic_m_download) {
         Text(
@@ -61,13 +62,13 @@ fun ImportCard(vm: AppViewModel, ui: AppUi) {
             pass, { pass = it }, label = { Text("Mot de passe (facultatif)") }, singleLine = true, enabled = !busy,
             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
         )
-        FilledAction({ vm.restoreFromUrl(url, user, pass, perms) }, enabled = !busy && url.isNotBlank()) { Text("Restaurer depuis mon lien et importer") }
+        FilledAction({ vm.gaming.restoreFromUrl(url, user, pass, perms) }, enabled = !busy && url.isNotBlank()) { Text("Restaurer depuis mon lien et importer") }
     }
     SkinBlock("Importer le dossier copié par USB", icon = R.drawable.ic_m_drive_file_move) {
         CheckLine("Accorder aussi les autorisations", "Accès aux fichiers et notifications pour les émulateurs (micro et caméra pour Azahar).", perms, !busy) { perms = it }
         ActionFlow {
-            PlainAction(vm::createGamingTree, enabled = !busy) { Text("Créer les dossiers") }
-            FilledAction({ vm.importGaming(perms) }, enabled = !busy) { Text(if (ui.importRunning) "Import en cours…" else "Importer") }
+            PlainAction(vm.gaming::createGamingTree, enabled = !busy) { Text("Créer les dossiers") }
+            FilledAction({ vm.gaming.importGaming(perms) }, enabled = !busy) { Text(if (ui.importRunning) "Import en cours…" else "Importer") }
         }
         if (ui.importRunning) {
             val f = ui.importProgress

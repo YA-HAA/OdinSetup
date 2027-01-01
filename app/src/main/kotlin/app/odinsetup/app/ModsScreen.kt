@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -66,13 +67,13 @@ internal fun ModsScreen(vm: AppViewModel, ui: AppUi) {
     var tab by rememberSaveable { mutableStateOf("Tout") }
     var patching by remember { mutableStateOf<PatchFile?>(null) }
     var cheating by remember { mutableStateOf(false) }
-    LaunchedEffect(ui.directFiles) { vm.loadPatches() }
+    LaunchedEffect(ui.directFiles) { vm.patches.loadPatches() }
     val byPath = remember(ui.library) { ui.library.associateBy { it.path } }
     val mine = remember(ui.library) { ui.library.map { it.system }.toSet() }
     val kind = ModCatalog.kinds.entries.firstOrNull { it.value == tab }?.key
     val sources = remember(ui.mods, kind, mine) { ModCatalog.pick(kind, mine) }
     // Une console dont aucun jeu ne passe par RetroArch n'a pas de codes ici : un seul essai par console suffit à le savoir.
-    val cheatSystems = remember(ui.library, ui.emulators) { ui.library.distinctBy { it.system }.filter { runCatching { vm.cheatsPossible(it) }.getOrDefault(false) }.map { it.system }.toSet() }
+    val cheatSystems = remember(ui.library, ui.emulators) { ui.library.distinctBy { it.system }.filter { runCatching { vm.cheats.cheatsPossible(it) }.getOrDefault(false) }.map { it.system }.toSet() }
 
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item(key = "tete") {
@@ -86,7 +87,7 @@ internal fun ModsScreen(vm: AppViewModel, ui: AppUi) {
             item(key = "patchs") {
                 SkinBlock("Appliquer un patch", "Pose un fichier .ips, .bps ou .ups dans OdinSetup/Patchs. L'appli retrouve le jeu, vérifie sa version et patche une copie : ton fichier d'origine ne bouge pas.", R.drawable.ic_m_extension) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        SkinButton(if (ui.patchBusy) "Recherche…" else "Chercher mes patchs", primary = ui.patches.isNotEmpty()) { vm.loadPatches() }
+                        SkinButton(if (ui.patchBusy) "Recherche…" else "Chercher mes patchs", primary = ui.patches.isNotEmpty()) { vm.patches.loadPatches() }
                         SkinNote(if (ui.patches.isEmpty()) "aucun pour l'instant" else if (ui.patches.size == 1) "1 trouvé" else "${ui.patches.size} trouvés")
                     }
                     ui.patchMsg?.let { SkinNote(it, Skin.blue) }
@@ -98,14 +99,14 @@ internal fun ModsScreen(vm: AppViewModel, ui: AppUi) {
                     R.drawable.ic_m_extension, p.name, if (game != null) "Pour ${game.title} · ${game.systemLabel}" else "Jeu non reconnu : choisis-le toi-même.",
                     if (p.sourceSize != null) "La version du jeu sera vérifiée." else "Ce format ne dit pas pour quelle version il est fait.", warn = game == null,
                 ) {
-                    if (game != null) SkinButton("Appliquer", primary = true) { vm.applyPatch(p, game.path) }
+                    if (game != null) SkinButton("Appliquer", primary = true) { vm.patches.applyPatch(p, game.path) }
                     SkinButton(if (game != null) "Un autre jeu" else "Choisir le jeu", primary = game == null) { patching = p }
                 }
             }
             items(ui.patched.entries.toList(), key = { "d" + it.key }) { (path, patch) ->
                 ModCard(R.drawable.ic_m_check_circle, path.substringAfterLast('/').substringBeforeLast('.'), "Copie patchée avec $patch", if (path in byPath) "Dans ta bibliothèque." else "Le fichier n'est plus là.", warn = path !in byPath) {
-                    byPath[path]?.let { g -> SkinButton("Ouvrir sa fiche") { vm.openFiche(g) } }
-                    SkinButton("Retirer la copie") { vm.removePatched(path) }
+                    byPath[path]?.let { g -> SkinButton("Ouvrir sa fiche") { vm.library.openFiche(g) } }
+                    SkinButton("Retirer la copie") { vm.patches.removePatched(path) }
                 }
             }
         }
@@ -120,8 +121,8 @@ internal fun ModsScreen(vm: AppViewModel, ui: AppUi) {
             }
             items(ui.cheatGames.mapNotNull { byPath[it] }, key = { "t" + it.path }) { g ->
                 ModCard(R.drawable.ic_m_casino, g.title, g.systemLabel, "Des codes sont allumés pour ce jeu.") {
-                    SkinButton("Modifier") { vm.openCheats(g) }
-                    SkinButton("Tout éteindre") { vm.removeCheats(g) }
+                    SkinButton("Modifier") { vm.cheats.openCheats(g) }
+                    SkinButton("Tout éteindre") { vm.cheats.removeCheats(g) }
                 }
             }
         }
@@ -137,8 +138,8 @@ internal fun ModsScreen(vm: AppViewModel, ui: AppUi) {
         item(key = "fin") { Box(Modifier.height(14.dp)) }
     }
 
-    patching?.let { p -> GamePicker("Jeu à patcher", ui.library.filter { it.system != RomSystems.PORTS }, { patching = null }) { patching = null; vm.applyPatch(p, it.path) } }
-    if (cheating) GamePicker("Pour quel jeu ?", ui.library.filter { it.system in cheatSystems }, { cheating = false }) { cheating = false; vm.openCheats(it) }
+    patching?.let { p -> GamePicker("Jeu à patcher", ui.library.filter { it.system != RomSystems.PORTS }, { patching = null }) { patching = null; vm.patches.applyPatch(p, it.path) } }
+    if (cheating) GamePicker("Pour quel jeu ?", ui.library.filter { it.system in cheatSystems }, { cheating = false }) { cheating = false; vm.cheats.openCheats(it) }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -204,24 +205,24 @@ internal fun CheatsDialog(vm: AppViewModel, c: CheatUi) {
     var q by remember(c.list) { mutableStateOf("") }
     val shown = remember(q, c.cheats) { if (q.isBlank()) c.cheats else c.cheats.filter { it.name.contains(q.trim(), ignoreCase = true) } }
     AlertDialog(
-        onDismissRequest = { vm.closeCheats() }, title = { Text("Codes de triche") },
+        onDismissRequest = { vm.cheats.closeCheats() }, title = { Text("Codes de triche") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SkinNote(c.game.title + if (c.on.isNotEmpty()) " · ${nb(c.on.size, "allumé")}" else "", Skin.text)
                 if (c.lists.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    c.lists.take(8).forEach { l -> Pill(CheatBook.label(l), c.list == l, true) { vm.pickCheatList(l) } }
+                    c.lists.take(8).forEach { l -> Pill(CheatBook.label(l), c.list == l, true) { vm.cheats.pickCheatList(l) } }
                 }
                 c.list?.takeIf { CheatBook.otherRegion(c.game.baseName, it) }?.let { SkinNote("Ces codes sont faits pour une autre version du jeu (${CheatBook.label(it)}) : certains ne marcheront pas.", Skin.warn) }
                 c.error?.let { SkinNote(it, Skin.warn) }
                 if (c.busy && c.cheats.isEmpty()) SkinNote("Recherche des codes…")
                 if (c.cheats.size > 12) OutlinedTextField(q, { q = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Chercher parmi ${c.cheats.size} codes") })
                 if (c.cheats.isNotEmpty()) LazyColumn(Modifier.height(300.dp)) {
-                    items(shown, key = { it.index }) { code -> CheckLine(code.name, checked = code.index in c.on, enabled = !c.busy) { vm.toggleCheat(code.index) } }
+                    items(shown, key = { it.index }) { code -> CheckLine(code.name, checked = code.index in c.on, enabled = !c.busy) { vm.cheats.toggleCheat(code.index) } }
                 }
                 if (c.cheats.isNotEmpty()) SkinNote("Un code peut bloquer un jeu ou abîmer une sauvegarde : garde une sauvegarde à part. Appliqués au prochain lancement.")
             }
         },
-        confirmButton = { if (c.cheats.isNotEmpty()) TextButton({ vm.saveCheats() }, enabled = !c.busy && c.changed) { Text("Enregistrer") } },
-        dismissButton = { TextButton({ vm.closeCheats() }) { Text("Fermer") } },
+        confirmButton = { if (c.cheats.isNotEmpty()) TextButton({ vm.cheats.saveCheats() }, enabled = !c.busy && c.changed) { Text("Enregistrer") } },
+        dismissButton = { TextButton({ vm.cheats.closeCheats() }) { Text("Fermer") } },
     )
 }

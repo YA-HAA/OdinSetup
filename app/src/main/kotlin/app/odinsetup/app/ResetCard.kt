@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -27,7 +28,7 @@ import app.odinsetup.autosetup.ResetOptions
 fun ResetCard(vm: AppViewModel, ui: AppUi) {
     var open by remember { mutableStateOf(false) }
     var o by remember { mutableStateOf(ResetOptions()) }
-    val j = remember(open, ui.resetting) { vm.journalSummary }
+    val j = remember(open, ui.resetting) { vm.setup.journalSummary }
 
     SkinBlock("Tout annuler", icon = R.drawable.ic_m_report) {
         Text(
@@ -63,7 +64,7 @@ fun ResetCard(vm: AppViewModel, ui: AppUi) {
                     Text("Aucune ROM n'est supprimée.", color = Skin.ok, style = MaterialTheme.typography.bodySmall)
                 }
             },
-            confirmButton = { TextButton({ open = false; vm.resetAll(o) }) { Text("Tout annuler") } },
+            confirmButton = { TextButton({ open = false; vm.setup.resetAll(o) }) { Text("Tout annuler") } },
             dismissButton = { TextButton({ open = false }) { Text("Garder") } },
         )
     }

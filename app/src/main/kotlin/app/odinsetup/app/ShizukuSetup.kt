@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.ui.unit.sp
 import android.content.Context
 import android.content.Intent
@@ -22,7 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -89,7 +90,7 @@ fun ShizukuSetupCard(vm: AppViewModel, ui: AppUi, compact: Boolean = false) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     DisposableEffect(owner) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) vm.refreshShizuku() }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_RESUME) vm.core.refreshShizuku() }
         owner.lifecycle.addObserver(obs)
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
@@ -122,7 +123,7 @@ private fun ShizukuSteps(vm: AppViewModel, ui: AppUi, installed: Boolean, runnin
             Text("Application gratuite et open source (RikkaApps). Téléchargée depuis GitHub, Android te demandera de confirmer.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             ui.shizukuDownload?.let { p -> LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) }
             ActionFlow {
-                FilledAction(vm::installShizuku, enabled = ui.shizukuDownload == null) { Text("Télécharger et installer") }
+                FilledAction(vm.core::installShizuku, enabled = ui.shizukuDownload == null) { Text("Télécharger et installer") }
                 PlainAction({ ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SHIZUKU_RELEASES)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }) { Text("Page GitHub") }
             }
         }
@@ -144,9 +145,9 @@ private fun ShizukuSteps(vm: AppViewModel, ui: AppUi, installed: Boolean, runnin
 
         StepRow(3, "Autoriser Odin Setup", ready, running && !ready) {
             Text("Shizuku va afficher « Autoriser Odin Setup ? » : choisis « Toujours autoriser ».", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
-            FilledAction(vm::requestShizukuPermission) { Text("Autoriser") }
+            FilledAction(vm.core::requestShizukuPermission) { Text("Autoriser") }
         }
 
-        if (!ready) PlainAction(vm::refreshShizuku) { Text("Revérifier") }
+        if (!ready) PlainAction(vm.core::refreshShizuku) { Text("Revérifier") }
     }
 }

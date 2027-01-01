@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -72,7 +73,7 @@ internal fun EmulatorsScreen(vm: AppViewModel, ui: AppUi, onFix: () -> Unit) {
     var filter by rememberSaveable { mutableStateOf(MINE) }
     var detail by rememberSaveable { mutableStateOf<String?>(null) }
     var pack by remember { mutableStateOf<Pack?>(null) }
-    LaunchedEffect(Unit) { if (ui.appsRemote.isEmpty()) vm.checkAppUpdates() }
+    LaunchedEffect(Unit) { if (ui.appsRemote.isEmpty()) vm.apps.checkAppUpdates() }
     // Les ports ont leur propre onglet, et les dépôts ajoutés à la main le leur : ici, seulement ce qui fait tourner ou accompagne les jeux.
     val apps = remember(ui.emulators) { ui.emulators.filter { it.group != ConsoleGroup.PORTS && it.group != ConsoleGroup.PERSO } }
     val mine = remember(apps, systems) {
@@ -80,7 +81,7 @@ internal fun EmulatorsScreen(vm: AppViewModel, ui: AppUi, onFix: () -> Unit) {
         else apps.filter { e -> e.group.systems.any { it in systems } || e.recommended && e.group == ConsoleGroup.MULTI }
     }
     val there = apps.filter { it.installedVersion != null }
-    val updates = there.filter { vm.appHasUpdate(it) }
+    val updates = there.filter { vm.apps.appHasUpdate(it) }
     val groups = remember(apps) { ConsoleGroup.entries.filter { g -> apps.any { it.group == g } } }
     val shown = when (filter) { MINE -> mine; ALL -> apps; THERE -> there; else -> apps.filter { it.group.label == filter } }
     val busy = ui.appsBusy != null
@@ -101,10 +102,10 @@ internal fun EmulatorsScreen(vm: AppViewModel, ui: AppUi, onFix: () -> Unit) {
                             color = Skin.muted, fontSize = 13.sp, lineHeight = 17.sp,
                         )
                     }
-                    SkinButton(if (ui.catalogBusy) "…" else "Actualiser") { vm.refreshCatalog() }
+                    SkinButton(if (ui.catalogBusy) "…" else "Actualiser") { vm.catalogue.refreshCatalog() }
                 }
                 if (ui.shizuku != ShizukuShell.State.READY) SkinBlock("Shizuku n'est pas prêt", "L'appli s'en sert pour installer. Il s'arrête à chaque redémarrage de l'appareil.", R.drawable.ic_m_warning) { SkinButton("Le relancer", primary = true, onClick = onFix) }
-                if (updates.isNotEmpty() && !busy) SkinButton("Tout mettre à jour (${updates.size})", primary = true, modifier = Modifier.fillMaxWidth()) { vm.updateApps(emptyList()) }
+                if (updates.isNotEmpty() && !busy) SkinButton("Tout mettre à jour (${updates.size})", primary = true, modifier = Modifier.fillMaxWidth()) { vm.apps.updateApps(emptyList()) }
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     (listOf(MINE, ALL, THERE) + groups.map { it.label }).forEach { f -> Pill(f, filter == f, false) { filter = f } }
                 }
@@ -167,7 +168,7 @@ internal fun EmulatorsScreen(vm: AppViewModel, ui: AppUi, onFix: () -> Unit) {
                     }
                 }
             },
-            confirmButton = { if (left.isNotEmpty()) TextButton({ pack = null; if (!busy) vm.installApps(left.map { it.id }) }) { Text("Installer (${left.size})") } else TextButton({ pack = null }) { Text("Fermer") } },
+            confirmButton = { if (left.isNotEmpty()) TextButton({ pack = null; if (!busy) vm.apps.installApps(left.map { it.id }) }) { Text("Installer (${left.size})") } else TextButton({ pack = null }) { Text("Fermer") } },
             dismissButton = { if (left.isNotEmpty()) TextButton({ pack = null }) { Text("Annuler") } },
         )
     }
@@ -203,7 +204,7 @@ private fun Badge(text: String, color: Color) =
 @Composable
 private fun AppLine(vm: AppViewModel, ui: AppUi, e: EmuChoice, busy: Boolean, onOpen: () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
-    val update = vm.appHasUpdate(e)
+    val update = vm.apps.appHasUpdate(e)
     val now = busy && ui.appsItem?.startsWith(e.shortName()) == true
     Row(
         Modifier.fillMaxWidth().focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 12.dp, vertical = 10.dp),
@@ -219,9 +220,9 @@ private fun AppLine(vm: AppViewModel, ui: AppUi, e: EmuChoice, busy: Boolean, on
         }
         when {
             now -> Text("En cours", color = Skin.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-            update -> RoundIcon(R.drawable.ic_m_download, "Mettre à jour ${e.shortName()}", bg = Skin.warn, tint = Color.Black) { if (!busy) vm.updateApps(listOf(e.id)) }
-            e.installedVersion != null -> RoundIcon(R.drawable.ic_m_play_arrow, "Ouvrir ${e.shortName()}") { vm.launchApp(e.packages) }
-            else -> RoundIcon(R.drawable.ic_m_download, "Installer ${e.shortName()}", bg = Skin.accent, tint = Skin.onAccent) { if (!busy) vm.installApps(listOf(e.id)) }
+            update -> RoundIcon(R.drawable.ic_m_download, "Mettre à jour ${e.shortName()}", bg = Skin.warn, tint = Color.Black) { if (!busy) vm.apps.updateApps(listOf(e.id)) }
+            e.installedVersion != null -> RoundIcon(R.drawable.ic_m_play_arrow, "Ouvrir ${e.shortName()}") { vm.core.launchApp(e.packages) }
+            else -> RoundIcon(R.drawable.ic_m_download, "Installer ${e.shortName()}", bg = Skin.accent, tint = Skin.onAccent) { if (!busy) vm.apps.installApps(listOf(e.id)) }
         }
     }
 }
@@ -231,7 +232,7 @@ private fun AppLine(vm: AppViewModel, ui: AppUi, e: EmuChoice, busy: Boolean, on
 private fun AppDetail(vm: AppViewModel, ui: AppUi, e: EmuChoice, busy: Boolean, onClose: () -> Unit) {
     val uri = LocalUriHandler.current
     val there = e.installedVersion != null
-    val update = vm.appHasUpdate(e)
+    val update = vm.apps.appHasUpdate(e)
     var removing by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onClose,
@@ -241,7 +242,7 @@ private fun AppDetail(vm: AppViewModel, ui: AppUi, e: EmuChoice, busy: Boolean, 
                 if (removing) {
                     SkinNote("${e.shortName()} sera désinstallé, avec ses réglages et les sauvegardes gardées dans l'appli elle-même. Tes jeux ne sont pas touchés.", Skin.text)
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        FilledAction({ onClose(); vm.uninstallApps(listOf(e.id)) }, danger = true) { Text("Désinstaller") }
+                        FilledAction({ onClose(); vm.apps.uninstallApps(listOf(e.id)) }, danger = true) { Text("Désinstaller") }
                         PlainAction({ removing = false }) { Text("Annuler") }
                     }
                 } else {
@@ -257,9 +258,9 @@ private fun AppDetail(vm: AppViewModel, ui: AppUi, e: EmuChoice, busy: Boolean, 
                     )
                     Reco.afterInstall[e.id]?.let { SkinNote("Après l'installation : " + it.substringAfter(" : ")) }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (!there) FilledAction({ onClose(); if (!busy) vm.installApps(listOf(e.id)) }, enabled = !busy) { Text("Installer") }
-                        if (update) FilledAction({ onClose(); vm.updateApps(listOf(e.id)) }, enabled = !busy) { Text("Mettre à jour") }
-                        if (there) PlainAction({ onClose(); vm.launchApp(e.packages) }) { Text("Ouvrir") }
+                        if (!there) FilledAction({ onClose(); if (!busy) vm.apps.installApps(listOf(e.id)) }, enabled = !busy) { Text("Installer") }
+                        if (update) FilledAction({ onClose(); vm.apps.updateApps(listOf(e.id)) }, enabled = !busy) { Text("Mettre à jour") }
+                        if (there) PlainAction({ onClose(); vm.core.launchApp(e.packages) }) { Text("Ouvrir") }
                         PlainAction({ runCatching { uri.openUri(e.page) } }) { Text("Page de l'auteur") }
                         if (there) PlainAction({ removing = true }, enabled = !busy) { Text("Désinstaller") }
                     }

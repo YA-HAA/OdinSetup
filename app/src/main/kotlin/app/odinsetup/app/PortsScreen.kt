@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -70,7 +71,7 @@ private fun InstallProgress(ui: AppUi) {
 /** Le jeu de la bibliothèque (catégorie Ports) qui correspond à cette appli installée, pour la lancer comme un jeu (temps de jeu, récents). */
 private fun libraryPort(ui: AppUi, e: EmuChoice): Game? = ui.library.firstOrNull { it.system == RomSystems.PORTS && ui.portPackages[it.path] in e.packages }
 
-private fun play(vm: AppViewModel, ui: AppUi, e: EmuChoice) { libraryPort(ui, e)?.let(vm::launchGame) ?: vm.launchApp(e.packages.ifEmpty { listOf(e.id) }) }
+private fun play(vm: AppViewModel, ui: AppUi, e: EmuChoice) { libraryPort(ui, e)?.let(vm.launcher::launchGame) ?: vm.core.launchApp(e.packages.ifEmpty { listOf(e.id) }) }
 
 @Composable
 private fun RecompList(vm: AppViewModel, ui: AppUi) {
@@ -104,7 +105,7 @@ private fun RecompList(vm: AppViewModel, ui: AppUi) {
             val e = byId[p.id]
             val isIn = e?.installedVersion != null
             val file = files[p.id]
-            val update = e != null && vm.appHasUpdate(e)
+            val update = e != null && vm.apps.appHasUpdate(e)
             val state = when {
                 e == null -> "Catalogue en cours de chargement"
                 !isIn && file != null -> "Pas installé · ton fichier du jeu est déjà là"
@@ -120,10 +121,10 @@ private fun RecompList(vm: AppViewModel, ui: AppUi) {
             ) {
                 if (isIn && e != null) {
                     SkinButton("Jouer", primary = true) { play(vm, ui, e) }
-                    if (update) SkinButton("Mettre à jour") { if (!busy) vm.installApps(listOf(e.id)) }
+                    if (update) SkinButton("Mettre à jour") { if (!busy) vm.apps.installApps(listOf(e.id)) }
                     SkinButton(if (file != null) "Fichier du jeu" else "Me guider") { guide = p }
                 } else {
-                    SkinButton("Installer", primary = true) { if (!busy && e != null) vm.installApps(listOf(e.id)) }
+                    SkinButton("Installer", primary = true) { if (!busy && e != null) vm.apps.installApps(listOf(e.id)) }
                     SkinButton("Détails") { guide = p }
                 }
             }
@@ -132,8 +133,8 @@ private fun RecompList(vm: AppViewModel, ui: AppUi) {
             val r = byId[CatalogExtras.RECOMPA]
             val isIn = r?.installedVersion != null
             PortRow("Recompa", "Un catalogue bien plus large de ports natifs, dans sa propre appli", if (isIn) "Installé" else "Pas installé", good = false) {
-                if (isIn && r != null) SkinButton("Ouvrir") { vm.launchApp(r.packages) }
-                else SkinButton("Installer") { if (!busy && r != null) vm.installApps(listOf(CatalogExtras.RECOMPA)) }
+                if (isIn && r != null) SkinButton("Ouvrir") { vm.core.launchApp(r.packages) }
+                else SkinButton("Installer") { if (!busy && r != null) vm.apps.installApps(listOf(CatalogExtras.RECOMPA)) }
             }
         }
         item {
@@ -193,7 +194,7 @@ private fun SwitchNative(vm: AppViewModel, ui: AppUi, onDiscover: () -> Unit) {
     val compatible = remember(ui.library, ui.peanutsBadges) {
         ui.library.mapNotNull { g -> when (val b = ui.peanutsBadges[g.path]) { is PeanutsBadge.Native -> g to "compatible"; is PeanutsBadge.NeedsUpdate -> g to "compatible, mise à jour ${b.game.update.ifBlank { "du jeu" }} à vérifier"; else -> null } }
     }
-    LaunchedEffect(Unit) { if (ui.pcCheck == null) vm.checkPc() }
+    LaunchedEffect(Unit) { if (ui.pcCheck == null) vm.atelier.checkPc() }
     val busy = ui.appsBusy != null
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
@@ -209,20 +210,20 @@ private fun SwitchNative(vm: AppViewModel, ui: AppUi, onDiscover: () -> Unit) {
                 if (c.adreno != null) "Snapdragon : oui" else "Snapdragon : non détecté",
                 "mémoire : ${c.ramGb} Go" + if (c.ramOk) "" else " (12 demandés)",
             ).joinToString(" · ")
-            PortRow("Peanuts Native", device, if (isIn) (if (peanuts != null && vm.appHasUpdate(peanuts)) "Installé · mise à jour disponible" else "Installé") else "Pas installé", good = isIn) {
+            PortRow("Peanuts Native", device, if (isIn) (if (peanuts != null && vm.apps.appHasUpdate(peanuts)) "Installé · mise à jour disponible" else "Installé") else "Pas installé", good = isIn) {
                 if (isIn && peanuts != null) {
-                    SkinButton("Ouvrir", primary = true) { vm.launchApp(peanuts.packages) }
-                    if (vm.appHasUpdate(peanuts)) SkinButton("Mettre à jour") { if (!busy) vm.installApps(listOf(peanuts.id)) }
-                } else SkinButton("Installer", primary = true) { if (!busy && peanuts != null) vm.installApps(listOf(CatalogExtras.PEANUTS)) }
+                    SkinButton("Ouvrir", primary = true) { vm.core.launchApp(peanuts.packages) }
+                    if (vm.apps.appHasUpdate(peanuts)) SkinButton("Mettre à jour") { if (!busy) vm.apps.installApps(listOf(peanuts.id)) }
+                } else SkinButton("Installer", primary = true) { if (!busy && peanuts != null) vm.apps.installApps(listOf(CatalogExtras.PEANUTS)) }
             }
         }
         if (converted.isNotEmpty()) item { Text("Déjà convertis", color = Skin.text, fontSize = 16.sp, fontWeight = FontWeight.Bold) }
-        items(converted, key = { "c" + it.path }) { g -> PortRow(g.title, "Appli native", "Prêt à jouer", good = true) { SkinButton("Jouer", primary = true) { vm.launchGame(g) } } }
+        items(converted, key = { "c" + it.path }) { g -> PortRow(g.title, "Appli native", "Prêt à jouer", good = true) { SkinButton("Jouer", primary = true) { vm.launcher.launchGame(g) } } }
         item { Text(if (compatible.isEmpty()) "Aucun de tes jeux Switch n'est dans la liste de Peanuts Native pour l'instant." else "Dans ta bibliothèque, compatibles avec Peanuts Native", color = if (compatible.isEmpty()) Skin.muted else Skin.text, fontSize = if (compatible.isEmpty()) 13.sp else 16.sp, fontWeight = if (compatible.isEmpty()) FontWeight.Normal else FontWeight.Bold) }
         items(compatible, key = { "k" + it.first.path }) { (g, why) ->
             PortRow(g.title, "Nintendo Switch", why, good = false) {
-                if (isIn && peanuts != null) SkinButton("Convertir dans Peanuts Native") { vm.launchApp(peanuts.packages) }
-                SkinButton("Fiche") { vm.openFiche(g) }
+                if (isIn && peanuts != null) SkinButton("Convertir dans Peanuts Native") { vm.core.launchApp(peanuts.packages) }
+                SkinButton("Fiche") { vm.library.openFiche(g) }
             }
         }
         if (ui.peanutsListSize == 0) item { SkinButton("Charger la liste de compatibilité (Découvrir)") { onDiscover() } }
@@ -234,7 +235,7 @@ private fun PcGames(vm: AppViewModel, ui: AppUi) {
     val pc = remember(ui.emulators) { ui.emulators.filter { it.group == ConsoleGroup.PC } }
     val deck = pc.firstOrNull { it.id == "com.droiddeck.launcher" }
     val others = pc.filter { it.id != "com.droiddeck.launcher" }
-    LaunchedEffect(Unit) { if (ui.pcCheck == null) vm.checkPc() }
+    LaunchedEffect(Unit) { if (ui.pcCheck == null) vm.atelier.checkPc() }
     val busy = ui.appsBusy != null
     val c = ui.pcCheck
     LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -245,7 +246,7 @@ private fun PcGames(vm: AppViewModel, ui: AppUi) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("DroidDeck", color = Skin.text, fontSize = 24.sp, fontWeight = FontWeight.Bold)
                     Text(
-                        when { deck == null -> "Catalogue en cours de chargement"; !isIn -> "Pas installé"; vm.appHasUpdate(deck) -> "Installé · mise à jour disponible"; else -> "Installé" },
+                        when { deck == null -> "Catalogue en cours de chargement"; !isIn -> "Pas installé"; vm.apps.appHasUpdate(deck) -> "Installé · mise à jour disponible"; else -> "Installé" },
                         color = if (isIn) Skin.ok else Skin.muted, fontSize = 13.sp,
                     )
                 }
@@ -274,22 +275,22 @@ private fun PcGames(vm: AppViewModel, ui: AppUi) {
                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (isIn && deck != null) {
                         SkinButton("Ouvrir DroidDeck", primary = true) { play(vm, ui, deck) }
-                        if (vm.appHasUpdate(deck)) SkinButton("Mettre à jour") { if (!busy) vm.installApps(listOf(deck.id)) }
-                    } else SkinButton("Installer DroidDeck", primary = true) { if (!busy && deck != null) vm.installApps(listOf("com.droiddeck.launcher")) }
+                        if (vm.apps.appHasUpdate(deck)) SkinButton("Mettre à jour") { if (!busy) vm.apps.installApps(listOf(deck.id)) }
+                    } else SkinButton("Installer DroidDeck", primary = true) { if (!busy && deck != null) vm.apps.installApps(listOf("com.droiddeck.launcher")) }
                     if (c != null && c.childLimitMatters && c.childLimitOff != null)
-                        SkinButton(if (c.childLimitOff) "Remettre la limite" else "Lever la limite") { vm.setChildLimit(!c.childLimitOff) }
-                    SkinButton(if (ui.pcChecking) "Vérification…" else "Revérifier mon appareil") { vm.checkPc() }
+                        SkinButton(if (c.childLimitOff) "Remettre la limite" else "Lever la limite") { vm.atelier.setChildLimit(!c.childLimitOff) }
+                    SkinButton(if (ui.pcChecking) "Vérification…" else "Revérifier mon appareil") { vm.atelier.checkPc() }
                 }
             }
         }
         if (others.isNotEmpty()) item { Text("Autres lanceurs de jeux PC", color = Skin.text, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp)) }
         items(others, key = { it.id }) { e ->
             val isIn = e.installedVersion != null
-            PortRow(e.name, e.why ?: "Jeux PC sur ton appareil", if (isIn) (if (vm.appHasUpdate(e)) "Installé · mise à jour disponible" else "Installé") else "Pas installé", good = isIn) {
+            PortRow(e.name, e.why ?: "Jeux PC sur ton appareil", if (isIn) (if (vm.apps.appHasUpdate(e)) "Installé · mise à jour disponible" else "Installé") else "Pas installé", good = isIn) {
                 if (isIn) {
                     SkinButton("Ouvrir", primary = true) { play(vm, ui, e) }
-                    if (vm.appHasUpdate(e)) SkinButton("Mettre à jour") { if (!busy) vm.installApps(listOf(e.id)) }
-                } else SkinButton("Installer") { if (!busy) vm.installApps(listOf(e.id)) }
+                    if (vm.apps.appHasUpdate(e)) SkinButton("Mettre à jour") { if (!busy) vm.apps.installApps(listOf(e.id)) }
+                } else SkinButton("Installer") { if (!busy) vm.apps.installApps(listOf(e.id)) }
             }
         }
         item { Text("Seules sources utilisées : les dépôts officiels de chaque projet.", color = Skin.muted, fontSize = 12.sp, modifier = Modifier.padding(bottom = 12.dp)) }

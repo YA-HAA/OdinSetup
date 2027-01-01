@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -98,7 +99,7 @@ fun HomeScreen(vm: AppViewModel = viewModel(), onOpenTools: () -> Unit = {}) {
         ) {
             WizardSteps.titles.forEachIndexed { i, t ->
                 val free = !ui.running && step <= WizardSteps.SUMMARY && i <= WizardSteps.SUMMARY && (i < step || (i == step + 1 && canNext))
-                Pill("${i + 1} · $t", i == step, true) { if (free) vm.goStep(i) }
+                Pill("${i + 1} · $t", i == step, true) { if (free) vm.setup.goStep(i) }
             }
         }
         LinearProgressIndicator(progress = { (step + 1f) / WizardSteps.titles.size }, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), color = Skin.accent, trackColor = Skin.line)
@@ -121,14 +122,14 @@ fun HomeScreen(vm: AppViewModel = viewModel(), onOpenTools: () -> Unit = {}) {
         if (step != WizardSteps.RUN || !ui.running) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (step > 0 && step != WizardSteps.ROMS && step != WizardSteps.DONE) {
-                    SkinButton("‹ Retour", modifier = Modifier.weight(1f)) { vm.goStep(if (step == WizardSteps.RUN) WizardSteps.SUMMARY else step - 1) }
+                    SkinButton("‹ Retour", modifier = Modifier.weight(1f)) { vm.setup.goStep(if (step == WizardSteps.RUN) WizardSteps.SUMMARY else step - 1) }
                 }
                 when (step) {
-                    WizardSteps.SUMMARY -> SkinButton(if (ui.dryRun) "Lancer (mode test)" else "Lancer l'installation", primary = true, modifier = Modifier.weight(2f)) { vm.runAutoSetup() }
-                    WizardSteps.RUN -> SkinButton("Suivant : mes ROMs ›", primary = ui.setupDone, modifier = Modifier.weight(2f)) { if (ui.setupDone) vm.goStep(WizardSteps.ROMS) }
-                    WizardSteps.ROMS -> SkinButton("Terminer ›", primary = true, modifier = Modifier.weight(2f)) { vm.goStep(WizardSteps.DONE) }
-                    WizardSteps.DONE -> SkinButton("Recommencer l'assistant", modifier = Modifier.weight(1f)) { vm.goStep(WizardSteps.DEVICE) }
-                    else -> SkinButton(if (canNext) "Suivant ›" else "Suivant › (Shizuku d'abord)", primary = canNext, modifier = Modifier.weight(2f)) { if (canNext) vm.goStep(step + 1) }
+                    WizardSteps.SUMMARY -> SkinButton(if (ui.dryRun) "Lancer (mode test)" else "Lancer l'installation", primary = true, modifier = Modifier.weight(2f)) { vm.setup.runAutoSetup() }
+                    WizardSteps.RUN -> SkinButton("Suivant : mes ROMs ›", primary = ui.setupDone, modifier = Modifier.weight(2f)) { if (ui.setupDone) vm.setup.goStep(WizardSteps.ROMS) }
+                    WizardSteps.ROMS -> SkinButton("Terminer ›", primary = true, modifier = Modifier.weight(2f)) { vm.setup.goStep(WizardSteps.DONE) }
+                    WizardSteps.DONE -> SkinButton("Recommencer l'assistant", modifier = Modifier.weight(1f)) { vm.setup.goStep(WizardSteps.DEVICE) }
+                    else -> SkinButton(if (canNext) "Suivant ›" else "Suivant › (Shizuku d'abord)", primary = canNext, modifier = Modifier.weight(2f)) { if (canNext) vm.setup.goStep(step + 1) }
                 }
             }
         }
@@ -157,7 +158,7 @@ private fun ProfilePicker(vm: AppViewModel, ui: AppUi, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         confirmButton = { TextButton(onClose) { Text("Fermer") } },
-        dismissButton = { TextButton({ vm.clearManualProfile(); onClose() }) { Text("Détection auto") } },
+        dismissButton = { TextButton({ vm.settings.clearManualProfile(); onClose() }) { Text("Détection auto") } },
         title = { Text("Profil de l'appareil") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -165,7 +166,7 @@ private fun ProfilePicker(vm: AppViewModel, ui: AppUi, onClose: () -> Unit) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                             .background(if (p.id == ui.active?.id) Skin.line else Skin.surface)
-                            .clickable { vm.pickProfile(p.id); onClose() }.padding(8.dp),
+                            .clickable { vm.settings.pickProfile(p.id); onClose() }.padding(8.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
                     ) {
                         DeviceIllustration(p.id, Modifier.size(56.dp))
@@ -210,7 +211,7 @@ private fun ConsoleRow(vm: AppViewModel, ui: AppUi, group: ConsoleGroup, list: L
     val shape = RoundedCornerShape(16.dp)
     Column(Modifier.fillMaxWidth().clip(shape).background(if (chosen != null) Skin.surface2 else Skin.surface).padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = if (list.size > 1) 2.dp else 10.dp)) {
         Row(
-            Modifier.fillMaxWidth().focusRing(RoundedCornerShape(10.dp)).clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { vm.pickEmuForGroup(group, if (chosen != null) null else shown.id) },
+            Modifier.fillMaxWidth().focusRing(RoundedCornerShape(10.dp)).clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { vm.settings.pickEmuForGroup(group, if (chosen != null) null else shown.id) },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CheckDot(chosen != null)
@@ -221,7 +222,7 @@ private fun ConsoleRow(vm: AppViewModel, ui: AppUi, group: ConsoleGroup, list: L
                 if (about.isNotBlank()) SkinNote(about)
             }
         }
-        if (list.size > 1) Row(Modifier.padding(start = 28.dp)) { EmuPicker(list, shown) { vm.pickEmuForGroup(group, it) } }
+        if (list.size > 1) Row(Modifier.padding(start = 28.dp)) { EmuPicker(list, shown) { vm.settings.pickEmuForGroup(group, it) } }
     }
 }
 
@@ -242,8 +243,8 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
         item {
             Intro("Coche les consoles auxquelles tu veux jouer. Pour chacune, l'émulateur ★ est déjà choisi ; « Changer d'émulateur » propose les autres.")
             ActionFlow(Modifier.padding(top = 6.dp)) {
-                FilledAction(vm::applyRecommendedEmus) { Text("★ Recommandé pour ${ui.active?.title?.substringBefore(' ') ?: "cet appareil"}") }
-                PlainAction({ vm.selectEmus(emptyList()) }) { Text("Aucun") }
+                FilledAction(vm.setup::applyRecommendedEmus) { Text("★ Recommandé pour ${ui.active?.title?.substringBefore(' ') ?: "cet appareil"}") }
+                PlainAction({ vm.setup.selectEmus(emptyList()) }) { Text("Aucun") }
             }
         }
         if (ui.emulators.isEmpty()) item { Text("Chargement du catalogue…") }
@@ -261,7 +262,7 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
                     e.name,
                     listOfNotNull(e.why, e.installedVersion?.let { "installé : $it" }).joinToString(" · ").ifBlank { null },
                     e.id in ui.selectedEmus,
-                ) { vm.toggleEmu(e.id) }
+                ) { vm.setup.toggleEmu(e.id) }
             }
             item { Text("${ui.selectedEmus.size} appli(s) sélectionnée(s)", style = MaterialTheme.typography.labelMedium, color = Muted) }
             return@LazyColumn
@@ -285,7 +286,7 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
                 e.name + if (e.id in Reco.optional) "  ☆" else "",
                 listOfNotNull(e.why, e.installedVersion?.let { "installé : $it" }).joinToString(" · ").ifBlank { null },
                 e.id in ui.selectedEmus,
-            ) { vm.toggleEmu(e.id) }
+            ) { vm.setup.toggleEmu(e.id) }
         }
         item { Text("${ui.selectedEmus.size} appli(s) sélectionnée(s)", style = MaterialTheme.typography.labelMedium, color = Muted) }
     }
@@ -295,10 +296,10 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
 @Composable
 private fun StorageStep(vm: AppViewModel, ui: AppUi) {
     val sourcePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { StorageChoice.treeUriToPath(it) }?.let(vm::addScanRoot)
+        uri?.let { StorageChoice.treeUriToPath(it) }?.let(vm.setup::addScanRoot)
     }
     val destPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        uri?.let { StorageChoice.treeUriToPath(it) }?.let(vm::setRomsRoot)
+        uri?.let { StorageChoice.treeUriToPath(it) }?.let(vm.setup::setRomsRoot)
     }
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
@@ -313,25 +314,25 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
                             style = MaterialTheme.typography.bodySmall, color = Muted,
                         )
                         ActionFlow {
-                            FilledAction({ vm.keepInPlace(d) }) { Text(if (ui.romsRoot == d.path) "✓ Gardé ici" else "Garder ici") }
-                            if (d.path in ui.scanRoots) PlainAction({ vm.removeScanRoot(d.path) }) { Text("Ne pas analyser") }
-                            else PlainAction({ vm.addScanRoot(d.path) }) { Text("Analyser") }
+                            FilledAction({ vm.setup.keepInPlace(d) }) { Text(if (ui.romsRoot == d.path) "✓ Gardé ici" else "Garder ici") }
+                            if (d.path in ui.scanRoots) PlainAction({ vm.setup.removeScanRoot(d.path) }) { Text("Ne pas analyser") }
+                            else PlainAction({ vm.setup.addScanRoot(d.path) }) { Text("Analyser") }
                         }
                     }
                 }
-                PlainAction(vm::detectRomFolders, enabled = !ui.detecting) { Text("Chercher à nouveau") }
+                PlainAction(vm.setup::detectRomFolders, enabled = !ui.detecting) { Text("Chercher à nouveau") }
             }
         }
         item {
             Section("2. Où chercher des ROMs à ranger ?", "Analysées à l'étape « Mes ROMs ». Les dossiers d'applis, photos et musique sont ignorés.") {
                 ActionFlow {
-                    FilledAction(vm::scanAllStorage) { Text("Analyser tout mon stockage") }
+                    FilledAction(vm.settings::scanAllStorage) { Text("Analyser tout mon stockage") }
                     PlainAction({ sourcePicker.launch(null) }) { Text("Parcourir…") }
                 }
                 ui.scanRoots.forEach { r ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text(r, Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        TextButton({ vm.removeScanRoot(r) }) { Text("Retirer") }
+                        TextButton({ vm.setup.removeScanRoot(r) }) { Text("Retirer") }
                     }
                 }
                 if (ui.scanRoots.isEmpty()) Text("Aucun dossier : le tri des ROMs sera sauté.", color = Muted)
@@ -340,8 +341,8 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
         item {
             Section("3. Destination", "Là où les émulateurs iront chercher les jeux. Les fichiers déplacés vont dans <destination>/<console>.") {
                 ui.volumes.forEach { v ->
-                    Row(Modifier.fillMaxWidth().clickable { vm.setStorageBase(v.base) }, verticalAlignment = Alignment.CenterVertically) {
-                        RadioButton(ui.romsRootOverride == null && ui.storageBase == v.base, { vm.setStorageBase(v.base) })
+                    Row(Modifier.fillMaxWidth().clickable { vm.setup.setStorageBase(v.base) }, verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(ui.romsRootOverride == null && ui.storageBase == v.base, { vm.setup.setStorageBase(v.base) })
                         Column {
                             Text("${v.label} → ${v.base}/ROMs" + if (v.removable) " (amovible)" else "")
                             Text(StorageChoice.human(v.freeBytes), color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
@@ -355,7 +356,7 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
                         ui.romsRootOverride?.let { Text(it, color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
                     }
                 }
-                PlainAction(vm::refreshVolumes) { Text("Rafraîchir (carte insérée ?)") }
+                PlainAction(vm.setup::refreshVolumes) { Text("Rafraîchir (carte insérée ?)") }
                 Text("ROMs : ${ui.romsRoot}\nBIOS : ${ui.biosRoot}", style = MaterialTheme.typography.bodySmall)
                 if (ui.destFolders.isNotEmpty()) Text("Sous-dossiers existants réutilisés : ${ui.destFolders.values.joinToString()}", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             }
@@ -367,9 +368,9 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
 @Composable
 private fun GameStep(vm: AppViewModel, ui: AppUi) {
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { FilledAction(vm::applyRecommendedGame) { Text("★ Tout mettre sur les réglages recommandés") } }
+        item { FilledAction(vm.setup::applyRecommendedGame) { Text("★ Tout mettre sur les réglages recommandés") } }
         item {
-            Choice("Contrôles", ControlMode.entries, ui.controlMode, { it.label }, ControlMode.AUTO to "S'adapte tout seul si tu branches une manette.", vm::setControlMode)
+            Choice("Contrôles", ControlMode.entries, ui.controlMode, { it.label }, ControlMode.AUTO to "S'adapte tout seul si tu branches une manette.", vm.settings::setControlMode)
             Text(
                 if (ui.touchOverlays) "Les boutons tactiles des émulateurs resteront affichés." else "Les boutons tactiles seront masqués (manette).",
                 style = MaterialTheme.typography.bodySmall, color = Muted,
@@ -377,26 +378,26 @@ private fun GameStep(vm: AppViewModel, ui: AppUi) {
         }
         item {
             Section("Écran large", "Pour remplir l'écran sans déformer les jeux.") {
-                CheckRow("Vrai 16:9 pour les jeux 3D (PS1, PS2, GameCube/Wii, Dreamcast)  ★", "L'émulateur calcule une image plus large au lieu d'étirer : rien n'est déformé. Rares défauts sur les bords.", ui.widescreen3d) { vm.setWidescreen3d(it) }
+                CheckRow("Vrai 16:9 pour les jeux 3D (PS1, PS2, GameCube/Wii, Dreamcast)  ★", "L'émulateur calcule une image plus large au lieu d'étirer : rien n'est déformé. Rares défauts sur les bords.", ui.widescreen3d) { vm.settings.setWidescreen3d(it) }
             }
         }
-        item { Choice("Jeux 2D (NES, SNES, GBA, Mega Drive…)", AspectChoice.entries, ui.aspect, { it.label }, Reco.aspect, vm::setAspect) }
+        item { Choice("Jeux 2D (NES, SNES, GBA, Mega Drive…)", AspectChoice.entries, ui.aspect, { it.label }, Reco.aspect, vm.settings::setAspect) }
         if (ui.aspect == AspectChoice.STRETCH_16_9) item {
-            CheckRow("Lissage de l'image étirée", "Évite des pixels de largeurs irrégulières quand l'image 4:3 est étirée.", ui.smoothStretch) { vm.setSmoothStretch(it) }
+            CheckRow("Lissage de l'image étirée", "Évite des pixels de largeurs irrégulières quand l'image 4:3 est étirée.", ui.smoothStretch) { vm.settings.setSmoothStretch(it) }
         }
         item { AspectPreview(ui.aspect) }
-        item { Choice("Bouton Valider", ConfirmButton.entries, ui.confirm, { it.label }, Reco.confirm, vm::setConfirm) }
+        item { Choice("Bouton Valider", ConfirmButton.entries, ui.confirm, { it.label }, Reco.confirm, vm.settings::setConfirm) }
         item { ButtonsPreview(ui.confirm) }
         item {
             Section("Upscale des anciennes consoles (RetroArch)", "Consoles 3D (N64) : résolution interne augmentée, vraie hausse de netteté. Consoles 2D (NES, SNES, GBA…) : rien à upscaler, choisis plutôt un rendu ci-dessous.") {
-                Choice("Résolution N64", RetroUpscale.entries, ui.retroUpscale, { it.label }, Reco.retroUpscale(ui.active), vm::setRetroUpscale)
-                CheckRow("Pixels nets (mise à l'échelle entière)", "Chaque pixel a la même taille ; petites bandes noires possibles.", ui.integerScale) { vm.setIntegerScale(it) }
+                Choice("Résolution N64", RetroUpscale.entries, ui.retroUpscale, { it.label }, Reco.retroUpscale(ui.active), vm.settings::setRetroUpscale)
+                CheckRow("Pixels nets (mise à l'échelle entière)", "Chaque pixel a la même taille ; petites bandes noires possibles.", ui.integerScale) { vm.settings.setIntegerScale(it) }
             }
         }
-        item { Choice("Rendu 2D (shader RetroArch)", ShaderChoice.entries, ui.shader, { it.label }, Reco.shader, vm::setShader) }
+        item { Choice("Rendu 2D (shader RetroArch)", ShaderChoice.entries, ui.shader, { it.label }, Reco.shader, vm.settings::setShader) }
         item { ShaderPreview(ui.shader) }
         item { UpscalePreview(ui.upscale) }
-        item { Choice("Thème du menu RetroArch", MenuTheme.entries, ui.menuTheme, { it.label }, Reco.theme, vm::setMenuTheme) }
+        item { Choice("Thème du menu RetroArch", MenuTheme.entries, ui.menuTheme, { it.label }, Reco.theme, vm.settings::setMenuTheme) }
         item {
             if (ui.menuTheme == MenuTheme.GLUI) Text("Mobile : le menu tactile classique de RetroArch sur téléphone (liste simple, onglets en bas).", style = MaterialTheme.typography.bodySmall)
             else ThemePreview(ui.menuTheme)
@@ -412,24 +413,24 @@ private fun SystemStep(vm: AppViewModel, ui: AppUi) {
     fun star(on: Boolean) = if (on) "  ★" else ""
     LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            FilledAction(vm::applyRecommendedSystem) { Text("★ Réglages recommandés pour « ${ui.active?.title ?: "cet appareil"} »") }
+            FilledAction(vm.setup::applyRecommendedSystem) { Text("★ Réglages recommandés pour « ${ui.active?.title ?: "cet appareil"} »") }
             Text("★ = recommandé pour ce profil.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
         }
         item {
             Section("Optimisations système", "Toutes réversibles : onglet Optimisation → « Restaurer les valeurs d'origine ».") {
-                CheckRow("Écran à ${ui.active?.refreshHz?.toInt() ?: 120} Hz en permanence" + star(r.refresh), "Plus fluide, consomme un peu plus.", b.refresh) { vm.setBoost(b.copy(refresh = it)) }
-                CheckRow("Animations système désactivées" + star(r.animations), "Menus instantanés.", b.animations) { vm.setBoost(b.copy(animations = it)) }
-                CheckRow("Mode performance fixe" + star(r.performance), "Évite les baisses de fréquence ; plus de chauffe.", b.performance) { vm.setBoost(b.copy(performance = it)) }
-                CheckRow("Désactiver Doze (mise en veille profonde)" + star(r.doze), "Les téléchargements ne s'arrêtent pas écran éteint ; plus de batterie consommée en veille.", b.doze) { vm.setBoost(b.copy(doze = it)) }
-                CheckRow("Exclure les émulateurs de l'optimisation batterie" + star(r.whitelist), null, b.whitelist) { vm.setBoost(b.copy(whitelist = it)) }
-                CheckRow("Geler les applis inutiles (debloat)" + star(Reco.debloat(ui.active)), "5 applis Google maximum, réactivables. Déconseillé sur un téléphone.", ui.allowDebloat) { vm.setAllowDebloat(it) }
+                CheckRow("Écran à ${ui.active?.refreshHz?.toInt() ?: 120} Hz en permanence" + star(r.refresh), "Plus fluide, consomme un peu plus.", b.refresh) { vm.setup.setBoost(b.copy(refresh = it)) }
+                CheckRow("Animations système désactivées" + star(r.animations), "Menus instantanés.", b.animations) { vm.setup.setBoost(b.copy(animations = it)) }
+                CheckRow("Mode performance fixe" + star(r.performance), "Évite les baisses de fréquence ; plus de chauffe.", b.performance) { vm.setup.setBoost(b.copy(performance = it)) }
+                CheckRow("Désactiver Doze (mise en veille profonde)" + star(r.doze), "Les téléchargements ne s'arrêtent pas écran éteint ; plus de batterie consommée en veille.", b.doze) { vm.setup.setBoost(b.copy(doze = it)) }
+                CheckRow("Exclure les émulateurs de l'optimisation batterie" + star(r.whitelist), null, b.whitelist) { vm.setup.setBoost(b.copy(whitelist = it)) }
+                CheckRow("Geler les applis inutiles (debloat)" + star(Reco.debloat(ui.active)), "5 applis Google maximum, réactivables. Déconseillé sur un téléphone.", ui.allowDebloat) { vm.settings.setAllowDebloat(it) }
             }
         }
         item {
             Section("Émulation") {
-                CheckRow("Cœurs RetroArch (SNES, NES, GBA, GB, Mega Drive, arcade, PC Engine, Saturn, N64)  ★", "Téléchargés depuis libretro.", ui.installCores) { vm.setInstallCores(it) }
-                CheckRow("Pilotes GPU Turnip" + star(ui.active?.useTurnip != false), if (ui.active?.useTurnip == false) "Déconseillé avec ce profil (GPU non Adreno)." else "Copiés dans Drivers_Turnip, à choisir ensuite dans chaque émulateur.", ui.useTurnip) { vm.setUseTurnip(it) }
-                CheckRow("Écrire aussi les clés de config non vérifiées", "Une copie .bak est faite avant toute modification.", ui.applyUnverified) { vm.setApplyUnverified(it) }
+                CheckRow("Cœurs RetroArch (SNES, NES, GBA, GB, Mega Drive, arcade, PC Engine, Saturn, N64)  ★", "Téléchargés depuis libretro.", ui.installCores) { vm.setup.setInstallCores(it) }
+                CheckRow("Pilotes GPU Turnip" + star(ui.active?.useTurnip != false), if (ui.active?.useTurnip == false) "Déconseillé avec ce profil (GPU non Adreno)." else "Copiés dans Drivers_Turnip, à choisir ensuite dans chaque émulateur.", ui.useTurnip) { vm.setup.setUseTurnip(it) }
+                CheckRow("Écrire aussi les clés de config non vérifiées", "Une copie .bak est faite avant toute modification.", ui.applyUnverified) { vm.settings.setApplyUnverified(it) }
             }
         }
     }
@@ -468,7 +469,7 @@ private fun SummaryStep(vm: AppViewModel, ui: AppUi) {
         }
         item {
             Section("Mode test") {
-                CheckRow("Simuler sans rien modifier", "Pour vérifier le plan avant de le lancer pour de vrai.", ui.dryRun) { vm.setDryRun(it) }
+                CheckRow("Simuler sans rien modifier", "Pour vérifier le plan avant de le lancer pour de vrai.", ui.dryRun) { vm.settings.setDryRun(it) }
             }
         }
         item { Text("Les ROMs seront triées à l'étape suivante, avec ta validation.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
@@ -500,7 +501,7 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
                     else if (ui.running) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 ui.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                if (ui.running) PlainAction(vm::cancelAutoSetup) { Text("Arrêter") }
+                if (ui.running) PlainAction(vm.setup::cancelAutoSetup) { Text("Arrêter") }
             }
         }
         item {
@@ -530,11 +531,11 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
                 TextButton({ showLog = !showLog }) { Text(if (showLog) "▾ Masquer le détail" else "▸ Voir le détail") }
                 PlainAction({
                     (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
-                        .setPrimaryClip(android.content.ClipData.newPlainText("Journal Odin Setup", vm.logText()))
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Journal Odin Setup", vm.setup.logText()))
                     android.widget.Toast.makeText(ctx, "Journal copié", android.widget.Toast.LENGTH_SHORT).show()
                 }) { Text("Copier") }
                 PlainAction({
-                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, vm.logText())
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, vm.setup.logText())
                     ctx.startActivity(android.content.Intent.createChooser(send, "Partager le journal"))
                 }) { Text("Partager") }
             }
@@ -580,8 +581,8 @@ private fun RomsStep(vm: AppViewModel, ui: AppUi) {
             Text("Destination : ${ui.romsRoot}/<console>", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             Spacer(Modifier.height(6.dp))
             ActionFlow {
-                FilledAction(vm::scanRoms, enabled = ui.romBusy == null && ui.scanRoots.isNotEmpty()) { Text(if (plan == null) "Chercher mes ROMs" else "Relancer l'analyse") }
-                PlainAction({ vm.goStep(WizardSteps.STORAGE) }) { Text("Changer les dossiers") }
+                FilledAction(vm.roms::scanRoms, enabled = ui.romBusy == null && ui.scanRoots.isNotEmpty()) { Text(if (plan == null) "Chercher mes ROMs" else "Relancer l'analyse") }
+                PlainAction({ vm.setup.goStep(WizardSteps.STORAGE) }) { Text("Changer les dossiers") }
             }
             ui.romBusy?.let { msg ->
                 val f = ui.romBusyFraction
@@ -604,13 +605,13 @@ private fun RomsStep(vm: AppViewModel, ui: AppUi) {
             }
             if (toChoose.isNotEmpty()) item {
                 Section("À préciser (${toChoose.size})", "Console impossible à deviner : choisis-la, ou laisse « Ne pas déplacer ».") {
-                    toChoose.forEach { c -> RomRow(c, ui.romChoices[c.path]) { vm.setRomChoice(c.path, it) } }
+                    toChoose.forEach { c -> RomRow(c, ui.romChoices[c.path]) { vm.roms.setRomChoice(c.path, it) } }
                 }
             }
             sure.groupBy { ui.romChoices[it.path] ?: it.system }.toSortedMap(compareBy { RomSystems.label(it) }).forEach { (sys, list) ->
                 item(key = "sys-$sys") {
                     Section("${RomSystems.label(sys)} (${list.size})") {
-                        list.forEach { c -> RomRow(c, ui.romChoices[c.path]) { vm.setRomChoice(c.path, it) } }
+                        list.forEach { c -> RomRow(c, ui.romChoices[c.path]) { vm.roms.setRomChoice(c.path, it) } }
                     }
                 }
             }
@@ -618,24 +619,24 @@ private fun RomsStep(vm: AppViewModel, ui: AppUi) {
                 Section("BIOS (${bios.size}) → ${ui.biosRoot}") { bios.forEach { Text(it.fileName, style = MaterialTheme.typography.bodySmall) } }
             }
             item {
-                val n = vm.pendingMoves().size
+                val n = vm.roms.pendingMoves().size
                 ActionFlow {
                     FilledAction({ confirm = true }, enabled = n > 0 && ui.romBusy == null && !ui.dryRun) { Text("Déplacer $n fichier(s)") }
-                    PlainAction(vm::dismissRomPlan) { Text("Ne rien déplacer") }
+                    PlainAction(vm.roms::dismissRomPlan) { Text("Ne rien déplacer") }
                 }
                 if (ui.dryRun) Text("Mode test actif : aucun déplacement possible.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             }
         }
         items(ui.romReport) { l -> Text(l.text, color = if (l.error) Err else Skin.soft, style = MaterialTheme.typography.bodySmall) }
-        item { PlainAction(vm::undoRomMove, Modifier.fillMaxWidth()) { Text("Annuler le dernier tri") } }
+        item { PlainAction(vm.roms::undoRomMove, Modifier.fillMaxWidth()) { Text("Annuler le dernier tri") } }
         item { Spacer(Modifier.width(1.dp).height(24.dp)) }
     }
     if (confirm) {
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Confirmer le déplacement") },
-            text = { Text("${vm.pendingMoves().size} fichier(s) vont être déplacés vers ${ui.romsRoot} et ${ui.biosRoot}. Aucun fichier n'est écrasé ni supprimé, et « Annuler le dernier tri » remet tout en place.") },
-            confirmButton = { TextButton({ confirm = false; vm.confirmRomMove() }) { Text("Déplacer") } },
+            text = { Text("${vm.roms.pendingMoves().size} fichier(s) vont être déplacés vers ${ui.romsRoot} et ${ui.biosRoot}. Aucun fichier n'est écrasé ni supprimé, et « Annuler le dernier tri » remet tout en place.") },
+            confirmButton = { TextButton({ confirm = false; vm.roms.confirmRomMove() }) { Text("Déplacer") } },
             dismissButton = { TextButton({ confirm = false }) { Text("Annuler") } },
         )
     }
@@ -674,12 +675,12 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
                         Text(e.name, style = MaterialTheme.typography.titleSmall)
                         Text("${e.group.label} · version ${e.installedVersion}", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                     }
-                    PlainAction({ vm.launchApp(e.packages) }) { Text("Ouvrir") }
+                    PlainAction({ vm.core.launchApp(e.packages) }) { Text("Ouvrir") }
                 }
                 auto.forEach { Text("✓ $it", color = Ok, style = MaterialTheme.typography.bodySmall) }
                 if (todo != null) {
-                    Row(Modifier.fillMaxWidth().clickable { vm.toggleTodo(key) }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(key in ui.todoDone, { vm.toggleTodo(key) })
+                    Row(Modifier.fillMaxWidth().clickable { vm.settings.toggleTodo(key) }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(key in ui.todoDone, { vm.settings.toggleTodo(key) })
                         Text(todo.substringAfter(" : "), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     }
                 } else if (auto.isNotEmpty()) Text("Rien d'autre à faire.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)

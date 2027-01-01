@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -61,26 +62,26 @@ fun BoosterScreen(vm: AppViewModel = viewModel()) {
         }
         item {
             Block("Avant de jouer", "Règle l'écran sur sa fréquence la plus haute, coupe les animations d'Android, passe en mode performance et empêche la mise en veille des émulateurs.") {
-                SkinButton("Appliquer le Booster", primary = true, modifier = Modifier.fillMaxWidth()) { if (ready) vm.boostNow() }
-                SkinButton("Nettoyer la mémoire maintenant", modifier = Modifier.fillMaxWidth()) { if (ready) vm.killRam() }
+                SkinButton("Appliquer le Booster", primary = true, modifier = Modifier.fillMaxWidth()) { if (ready) vm.setup.boostNow() }
+                SkinButton("Nettoyer la mémoire maintenant", modifier = Modifier.fillMaxWidth()) { if (ready) vm.setup.killRam() }
             }
         }
         item {
             Block("Revenir en arrière", "Remet Android comme il était avant le Booster, ou rend aux émulateurs leurs réglages d'avant (fichiers .bak).") {
-                SkinButton("Restaurer les valeurs d'origine", modifier = Modifier.fillMaxWidth()) { if (ready) vm.restoreOriginal() }
-                SkinButton("Restaurer les configs d'émulateurs", modifier = Modifier.fillMaxWidth()) { if (ready) vm.restoreConfigBackups() }
+                SkinButton("Restaurer les valeurs d'origine", modifier = Modifier.fillMaxWidth()) { if (ready) vm.setup.restoreOriginal() }
+                SkinButton("Restaurer les configs d'émulateurs", modifier = Modifier.fillMaxWidth()) { if (ready) vm.setup.restoreConfigBackups() }
             }
         }
         item {
             Block("Applis mises en veille", "Cinq applis du système, pas une de plus, peuvent être gelées pour libérer de la mémoire. C'est réversible ; les paquets com.ayn.* et com.qualcomm.* ne sont jamais touchés.") {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Switch(ui.allowDebloat, vm::setAllowDebloat)
+                    Switch(ui.allowDebloat, vm.settings::setAllowDebloat)
                     Text("Autoriser la mise en veille", color = Skin.text, fontSize = 14.sp)
                 }
-                vm.debloatItems.forEach { d ->
+                vm.setup.debloatItems.forEach { d ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(d.label + if (d.warning.isNotBlank()) "\n${d.warning}" else "", Modifier.weight(1f), color = Skin.soft, fontSize = 13.sp, lineHeight = 17.sp)
-                        Switch(frozen[d.pkg] == true, { on -> frozen[d.pkg] = on; vm.setDebloat(d.pkg, on) }, enabled = ready && ui.allowDebloat)
+                        Switch(frozen[d.pkg] == true, { on -> frozen[d.pkg] = on; vm.setup.setDebloat(d.pkg, on) }, enabled = ready && ui.allowDebloat)
                     }
                 }
             }

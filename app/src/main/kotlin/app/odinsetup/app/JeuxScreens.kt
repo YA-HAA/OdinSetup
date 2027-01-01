@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import app.odinsetup.app.logic.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -115,7 +116,7 @@ internal fun CollectionsScreen(vm: AppViewModel, ui: AppUi) {
     // « a:clé » : collection automatique ; « m:nom » : collection de l'utilisateur.
     var open by rememberSaveable { mutableStateOf<String?>(null) }
     var naming by remember { mutableStateOf(false) }
-    LaunchedEffect(ui.library.size) { vm.loadGameInfos() }
+    LaunchedEffect(ui.library.size) { vm.images.loadGameInfos() }
     val autos = remember(ui.library, ui.favorites, ui.recents, ui.playTotals, ui.playCounts, ui.finished, ui.gameInfos) { autoCollections(ui) }
     val byPath = remember(ui.library) { ui.library.associateBy { it.path } }
     val key = open
@@ -130,13 +131,13 @@ internal fun CollectionsScreen(vm: AppViewModel, ui: AppUi) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SkinButton("◀ Collections") { open = null }
                 Text("${current.first} (${current.second.size})", Modifier.weight(1f), color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (key.startsWith("m:")) SkinButton("Supprimer") { vm.deleteCollection(current.first); open = null }
+                if (key.startsWith("m:")) SkinButton("Supprimer") { vm.library.deleteCollection(current.first); open = null }
             }
             if (current.second.isEmpty()) Text(
                 if (key.startsWith("m:")) "Aucun jeu ici pour l'instant. Ouvre la fiche d'un jeu, puis « Collections », pour l'ajouter." else "Aucun jeu ici pour l'instant.",
                 color = Skin.muted, fontSize = 14.sp,
             )
-            GameGrid(current.second, ui, Modifier.fillMaxSize(), vm::openFiche)
+            GameGrid(current.second, ui, Modifier.fillMaxSize(), vm.library::openFiche)
         }
         return
     }
@@ -150,7 +151,7 @@ internal fun CollectionsScreen(vm: AppViewModel, ui: AppUi) {
         items(ui.collections.entries.toList(), key = { "m:" + it.key }) { (name, paths) -> CollectionTile(name, "ta collection", paths.count { it in byPath }) { open = "m:$name" } }
         item { CollectionTile("Nouvelle collection", "donne-lui un nom, ajoute des jeux depuis leur fiche", null) { naming = true } }
     }
-    if (naming) NameDialog("Nouvelle collection", onDismiss = { naming = false }) { vm.createCollection(it); naming = false }
+    if (naming) NameDialog("Nouvelle collection", onDismiss = { naming = false }) { vm.library.createCollection(it); naming = false }
 }
 
 @Composable
@@ -214,10 +215,10 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
             else if (games.isEmpty() && apps.isEmpty() && spots.isEmpty() && consoles.isEmpty() && cats.isEmpty()) item { Text("Rien trouvé pour « ${q.trim()} ».", color = Skin.muted, fontSize = 14.sp) }
             if (consoles.isNotEmpty()) item { Label("CONSOLES") }
             items(consoles, key = { "c" + it.first }) { (sys, n) ->
-                ResultRow(app.odinsetup.autosetup.RomSystems.label(sys), "${nb(n, "jeu", "jeux")} · ouvrir la console") { vm.openConsole(sys); onGoto(1, 0) }
+                ResultRow(app.odinsetup.autosetup.RomSystems.label(sys), "${nb(n, "jeu", "jeux")} · ouvrir la console") { vm.library.openConsole(sys); onGoto(1, 0) }
             }
             if (games.isNotEmpty()) item { Label("JEUX ET PORTS") }
-            items(games, key = { "g" + it.path }) { g -> ResultRow(g.title, g.systemLabel + (ui.playTotals[g.path]?.let { " · " + playLabel(it) } ?: "") + if (g.path in away) " · mis de côté" else "") { vm.openFiche(g) } }
+            items(games, key = { "g" + it.path }) { g -> ResultRow(g.title, g.systemLabel + (ui.playTotals[g.path]?.let { " · " + playLabel(it) } ?: "") + if (g.path in away) " · mis de côté" else "") { vm.library.openFiche(g) } }
             if (apps.isNotEmpty()) item { Label("DÉCOUVRIR") }
             items(apps, key = { "e" + it.id }) { e ->
                 ResultRow(e.name, (if (e.installedVersion != null) "Installé" else "Pas installé") + when (e.group) { app.odinsetup.catalog.ConsoleGroup.PORTS -> " · Ports"; app.odinsetup.catalog.ConsoleGroup.PC -> " · Jeux PC"; else -> "" }) {
@@ -235,12 +236,12 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
             items(spots, key = { "p" + it.first }) { p ->
                 ResultRow(p.first, mainTabs[p.second]) {
                     // Réglages : on arrive dans la bonne catégorie (ou sur le menu).
-                    if (p.second == 4 && p.third == 4) vm.openSettings(when (p.first) { "Auto-test", "Diagnostic" -> "test"; "Jaquettes et compte ScreenScraper" -> "comptes"; else -> null })
+                    if (p.second == 4 && p.third == 4) vm.settings.openSettings(when (p.first) { "Auto-test", "Diagnostic" -> "test"; "Jaquettes et compte ScreenScraper" -> "comptes"; else -> null })
                     onGoto(p.second, p.third)
                 }
             }
             if (cats.isNotEmpty()) item { Label("RÉGLAGES") }
-            items(cats, key = { "s" + it.first }) { c -> ResultRow(c.second, c.third) { vm.openSettings(c.first); onGoto(4, 4) } }
+            items(cats, key = { "s" + it.first }) { c -> ResultRow(c.second, c.third) { vm.settings.openSettings(c.first); onGoto(4, 4) } }
         }
     }
 }
@@ -274,14 +275,14 @@ private fun retroArchStates(game: Game): List<java.io.File> = runCatching {
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: FocusRequester) {
-    BackHandler { vm.closeFiche() }
+    BackHandler { vm.library.closeFiche() }
     var picking by remember { mutableStateOf(false) }
     val played = ui.playTotals[game.path] ?: 0L
     val count = ui.playCounts[game.path] ?: 0L
-    val emulator = remember(game.path, ui.emulators, ui.gameEmu) { runCatching { vm.emulatorFor(game) }.getOrNull() }
-    val emuChoices = remember(game.path, ui.emulators) { runCatching { vm.emulatorsFor(game) }.getOrDefault(emptyList()) }
+    val emulator = remember(game.path, ui.emulators, ui.gameEmu) { runCatching { vm.launcher.emulatorFor(game) }.getOrNull() }
+    val emuChoices = remember(game.path, ui.emulators) { runCatching { vm.launcher.emulatorsFor(game) }.getOrDefault(emptyList()) }
     val port = game.system == app.odinsetup.autosetup.RomSystems.PORTS
-    val cheats = remember(game.path, ui.emulators, ui.gameEmu) { !port && runCatching { vm.cheatsPossible(game) }.getOrDefault(false) }
+    val cheats = remember(game.path, ui.emulators, ui.gameEmu) { !port && runCatching { vm.cheats.cheatsPossible(game) }.getOrDefault(false) }
     // Les sauvegardes rapides ne sont lues que si la lecture directe des fichiers est active (réglage de l'appli).
     val states by produceState(emptyList<java.io.File>(), game.path, ui.directFiles) {
         value = if (!ui.directFiles || port) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { retroArchStates(game) }
@@ -305,15 +306,15 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
             .focusRequester(paneFocus).onFocusChanged { paneFocused = it.isFocused }.focusable().onKeyEvent { e ->
                 when {
                     // B ferme la fiche (l'appui et le relâchement sont pris tous les deux, pour que rien ne parte à l'écran du dessous).
-                    e.key == Key.ButtonB || e.key == Key.Escape -> { if (e.type == KeyEventType.KeyUp) vm.closeFiche(); true }
+                    e.key == Key.ButtonB || e.key == Key.Escape -> { if (e.type == KeyEventType.KeyUp) vm.library.closeFiche(); true }
                     // Aucun bouton choisi encore : A lance le jeu, c'est l'action principale de la fiche.
-                    paneFocused && (e.key == Key.ButtonA || e.key == Key.Enter || e.key == Key.DirectionCenter) -> { if (e.type == KeyEventType.KeyUp) vm.play(game); true }
+                    paneFocused && (e.key == Key.ButtonA || e.key == Key.Enter || e.key == Key.DirectionCenter) -> { if (e.type == KeyEventType.KeyUp) vm.launcher.play(game); true }
                     else -> false
                 }
             },
     ) {
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            SkinButton("◀ Retour") { vm.closeFiche() }
+            SkinButton("◀ Retour") { vm.library.closeFiche() }
             Box(Modifier.fillMaxWidth()) {
                 val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp > 640
                 val details: @Composable () -> Unit = {
@@ -338,13 +339,13 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
                             color = Skin.muted, fontSize = 13.sp, lineHeight = 17.sp,
                         )
                         // Écran étroit : « Jouer » prend toute la largeur, les autres actions défilent dessous.
-                        if (!wide) SkinButton("Jouer", primary = true, modifier = Modifier.fillMaxWidth().focusRequester(playFocus)) { vm.play(game) }
+                        if (!wide) SkinButton("Jouer", primary = true, modifier = Modifier.fillMaxWidth().focusRequester(playFocus)) { vm.launcher.play(game) }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (wide) SkinButton("Jouer", primary = true, modifier = Modifier.focusRequester(playFocus)) { vm.play(game) }
-                            SkinButton(if (favorite) "Favori : oui" else "Mettre en favori") { vm.toggleFavorite(game) }
-                            SkinButton(if (finished) "Terminé : oui" else "Marquer terminé") { vm.toggleFinished(game) }
+                            if (wide) SkinButton("Jouer", primary = true, modifier = Modifier.focusRequester(playFocus)) { vm.launcher.play(game) }
+                            SkinButton(if (favorite) "Favori : oui" else "Mettre en favori") { vm.library.toggleFavorite(game) }
+                            SkinButton(if (finished) "Terminé : oui" else "Marquer terminé") { vm.library.toggleFinished(game) }
                             SkinButton("Ranger dans une collection") { picking = true }
-                            if (cheats) SkinButton(if (game.path in ui.cheatGames) "Codes de triche : oui" else "Codes de triche") { vm.openCheats(game) }
+                            if (cheats) SkinButton(if (game.path in ui.cheatGames) "Codes de triche : oui" else "Codes de triche") { vm.cheats.openCheats(game) }
                         }
                         // Les chiffres du jeu : cinq de front sur un grand écran, deux par ligne sur un téléphone.
                         val stats = buildList {
@@ -368,8 +369,8 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
                                 // Plusieurs émulateurs installés savent lancer ce jeu : on peut en choisir un pour lui seul.
                                 if (emuChoices.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val chosen = ui.gameEmu[game.path]
-                                    Pill("Choix de la console", chosen == null, true) { vm.setGameEmulator(game, null) }
-                                    emuChoices.forEach { (pkg, name) -> Pill(name, chosen == pkg, true) { vm.setGameEmulator(game, pkg) } }
+                                    Pill("Choix de la console", chosen == null, true) { vm.launcher.setGameEmulator(game, null) }
+                                    emuChoices.forEach { (pkg, name) -> Pill(name, chosen == pkg, true) { vm.launcher.setGameEmulator(game, pkg) } }
                                 }
                                 Info("Fichier", game.fileName)
                             }
@@ -381,9 +382,9 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
                         // Faire le tri : ranger hors de la vue, signaler, supprimer.
                         val away = ui.aside.any { it.path == game.path }
                         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            SkinButton(if (away) "Remettre dans mes jeux" else "Mettre de côté") { vm.setAside(listOf(game), !away); vm.closeFiche() }
-                            if (!port) SkinButton(if (ui.problems[game.path] != null) "Ne bugge plus" else "Signaler un bug") { vm.toggleProblem(game) }
-                            if (!port) SkinButton("Supprimer") { vm.closeFiche(); vm.askDelete(listOf(game)) }
+                            SkinButton(if (away) "Remettre dans mes jeux" else "Mettre de côté") { vm.library.setAside(listOf(game), !away); vm.library.closeFiche() }
+                            if (!port) SkinButton(if (ui.problems[game.path] != null) "Ne bugge plus" else "Signaler un bug") { vm.library.toggleProblem(game) }
+                            if (!port) SkinButton("Supprimer") { vm.library.closeFiche(); vm.cleanup.askDelete(listOf(game)) }
                         }
                     }
                 }
@@ -404,8 +405,8 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (ui.collections.isEmpty()) Text("Tu n'as pas encore de collection. Crée-en une dans Jeux › Collections.")
                 ui.collections.forEach { (name, paths) ->
-                    Row(Modifier.fillMaxWidth().clickable { vm.toggleInCollection(name, game) }, verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(game.path in paths, { vm.toggleInCollection(name, game) })
+                    Row(Modifier.fillMaxWidth().clickable { vm.library.toggleInCollection(name, game) }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(game.path in paths, { vm.library.toggleInCollection(name, game) })
                         Text(name)
                     }
                 }
