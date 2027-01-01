@@ -246,6 +246,10 @@ class Prefs(context: Context) {
     var playLog: Map<Pair<String, String>, Long>
         get() = lines("play_log").mapNotNull { l -> l.split('\t').takeIf { it.size == 3 }?.let { p -> p[2].toLongOrNull()?.let { (p[0] to p[1]) to it } } }.toMap()
         set(v) = setLines("play_log", v.entries.map { it.key.first + "\t" + it.key.second + "\t" + it.value })
+    /** Valeur du réglage Android des notifications surgissantes à remettre après les captures ; null : rien à remettre. */
+    var headsUpToRestore: String?
+        get() = p.getString("heads_up_restore", null)
+        set(v) { p.edit().putString("heads_up_restore", v).commit() }
     /** Nombre de fichiers compressés déjà annoncés : le bandeau ne revient que si ce nombre change. */
     var archivesSeen: Int
         get() = p.getInt("archives_seen", 0)

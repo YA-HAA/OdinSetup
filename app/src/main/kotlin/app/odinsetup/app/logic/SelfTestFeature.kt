@@ -368,6 +368,7 @@ class SelfTestFeature(vm: AppViewModel) : Feature(vm) {
         val oldView = state.value.frontView
         var seq = 0
         fun show(system: String?, view: String, insert: Boolean = false, board: Int = -1) { val d = Demo(system, insert, ++seq, board); state.update { it.copy(frontView = view, demo = d) } }
+        hideHeadsUp()
         shizuku.exec("rm -rf $dir; mkdir -p $dir")
         state.update { it.copy(selfTest = it.selfTest.copy(capturing = true)) }
         try {
@@ -406,6 +407,7 @@ class SelfTestFeature(vm: AppViewModel) : Feature(vm) {
             }
         } finally {
             state.update { it.copy(frontView = oldView, demo = null, selfTest = it.selfTest.copy(capturing = false)) }
+            restoreHeadsUp()
         }
         val out = ArrayList<Pair<String, String>>()
         withContext(Dispatchers.IO) {
@@ -419,6 +421,22 @@ class SelfTestFeature(vm: AppViewModel) : Feature(vm) {
         selfCaptures = out
         selfAdd("Captures", if (out.isNotEmpty()) TestMark.OK else TestMark.WARN,
             if (out.isNotEmpty()) "${out.size} image(s) jointe(s) à l'envoi (publiques sur GitHub)" else "aucune image n'a pu être prise")
+    }
+
+    /** Les captures sont publiques : aucune notification privée ne doit surgir dessus. L'ancien réglage est noté avant d'être changé. */
+    private suspend fun hideHeadsUp() {
+        if (prefs.headsUpToRestore == null) {
+            prefs.headsUpToRestore = shizuku.exec("settings get global $HEADS_UP").output.trim().takeIf { it == "0" || it == "1" } ?: "1"
+        }
+        shizuku.exec("settings put global $HEADS_UP 0")
+    }
+
+    /** Remet les notifications surgissantes. Dans sa propre tâche : un auto-test arrêté les rend aussi, et l'ouverture suivante réessaie. */
+    fun restoreHeadsUp() {
+        val old = prefs.headsUpToRestore ?: return
+        scope.launch {
+            if (attempt { shizuku.exec("settings put global $HEADS_UP $old").ok }.getOrDefault(false)) prefs.headsUpToRestore = null
+        }
     }
 
     fun stopSelfTest() { selfTestJob?.cancel() }
@@ -475,4 +493,6 @@ class SelfTestFeature(vm: AppViewModel) : Feature(vm) {
             state.update { it.copy(selfTest = it.selfTest.copy(sending = false, sent = msg)) }
         }
     }
+
+    private companion object { const val HEADS_UP = "heads_up_notifications_enabled" }
 }
