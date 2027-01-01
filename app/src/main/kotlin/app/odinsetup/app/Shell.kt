@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -142,9 +143,15 @@ internal fun Picto(id: Int, tint: Color, size: Dp, modifier: Modifier = Modifier
     androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(id), null, modifier.size(size), colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
 }
 
+/** Point orange sur un onglet : il y a du nouveau derrière. */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.TabDot() {
+    Box(Modifier.align(Alignment.TopEnd).offset(x = 5.dp, y = (-2).dp).size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(Skin.warn).semantics { contentDescription = "Nouveau" })
+}
+
 /** Barre du haut : le nom de l'appli (sur écran large) et les cinq onglets. */
 @Composable
-internal fun TopBar(tab: Int, wide: Boolean, searching: Boolean = false, onSearch: () -> Unit = {}, onTab: (Int) -> Unit) {
+internal fun TopBar(tab: Int, wide: Boolean, searching: Boolean = false, dots: Set<Int> = emptySet(), onSearch: () -> Unit = {}, onTab: (Int) -> Unit) {
     // La loupe : toujours au même endroit, à droite des onglets, sur tous les écrans.
     val loupe: @Composable () -> Unit = {
         Box(
@@ -166,7 +173,7 @@ internal fun TopBar(tab: Int, wide: Boolean, searching: Boolean = false, onSearc
                         .clickable(role = Role.Tab) { onTab(i) }.padding(vertical = 6.dp),
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
-                    Picto(tabIcons[i], fg, 20.dp)
+                    Box { Picto(tabIcons[i], fg, 20.dp); if (i in dots) TabDot() }
                     Text(t, color = fg, fontSize = 11.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
             }
@@ -187,7 +194,7 @@ internal fun TopBar(tab: Int, wide: Boolean, searching: Boolean = false, onSearc
                 Modifier.focusRing(shape).clip(shape).background(if (tab == i) Skin.accent else Color.Transparent).clickable(role = Role.Tab) { onTab(i) }.padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp),
             ) {
-                Picto(tabIcons[i], fg, 18.dp)
+                Box { Picto(tabIcons[i], fg, 18.dp); if (i in dots) TabDot() }
                 Text(t, color = fg, fontSize = 15.sp, fontWeight = if (tab == i) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, softWrap = false)
             }
         }

@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -15,11 +16,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,6 +44,7 @@ import app.odinsetup.autosetup.MenuTheme
 import app.odinsetup.autosetup.ShaderChoice
 import coil.compose.SubcomposeAsyncImage
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun <T> Choice(
     title: String,
@@ -54,21 +54,20 @@ internal fun <T> Choice(
     recommended: Pair<T, String>? = null,
     onSelect: (T) -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        options.chunked(2).forEach { rowOpts ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                rowOpts.forEach { o ->
-                    FilterChip(
-                        selected = o == selected, onClick = { onSelect(o) },
-                        label = { Text(label(o) + if (recommended?.first == o) "  ★" else "") },
-                    )
-                }
+    SkinBlock(title) {
+        // Les choix passent à la ligne quand ils ne tiennent pas ; l'étoile marque celui qui est conseillé.
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { o ->
+                val on = o == selected
+                val shape = RoundedCornerShape(12.dp)
+                Text(
+                    label(o) + if (recommended?.first == o) "  ★" else "",
+                    Modifier.focusRing(shape).clip(shape).background(if (on) Skin.accent else Skin.line).clickable(role = androidx.compose.ui.semantics.Role.RadioButton) { onSelect(o) }.padding(horizontal = 14.dp, vertical = 10.dp),
+                    color = if (on) Skin.onAccent else Skin.text, fontSize = 14.5.sp, fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium,
+                )
             }
         }
-        recommended?.let { (o, why) ->
-            Text("★ Recommandé : ${label(o)}. $why", style = MaterialTheme.typography.bodySmall, color = Color(0xFFFFD54F))
-        }
+        recommended?.let { (o, why) -> SkinNote("★ Recommandé : ${label(o)}. $why") }
     }
 }
 
@@ -79,8 +78,8 @@ fun DeviceIllustration(profileId: String, modifier: Modifier = Modifier) {
         if (handheld) {
             drawRoundRect(Color(0xFF2B2F3A), Offset(size.width * 0.05f, size.height * 0.2f), Size(size.width * 0.9f, size.height * 0.6f), CornerRadius(24f))
             drawRoundRect(Color(0xFF05070B), Offset(size.width * 0.25f, size.height * 0.26f), Size(size.width * 0.5f, size.height * 0.48f), CornerRadius(8f))
-            drawCircle(Color(0xFF6EA8FF), size.height * 0.07f, Offset(size.width * 0.14f, size.height * 0.4f))
-            drawCircle(Color(0xFF6EA8FF), size.height * 0.07f, Offset(size.width * 0.86f, size.height * 0.6f))
+            drawCircle(Skin.accent, size.height * 0.07f, Offset(size.width * 0.14f, size.height * 0.4f))
+            drawCircle(Skin.accent, size.height * 0.07f, Offset(size.width * 0.86f, size.height * 0.6f))
         } else {
             val w = size.width * 0.3f
             drawRoundRect(Color(0xFF2B2F3A), Offset((size.width - w) / 2f, size.height * 0.05f), Size(w, size.height * 0.9f), CornerRadius(24f))
@@ -95,7 +94,7 @@ internal fun DeviceCard(ui: AppUi, onClick: () -> Unit) {
     val repo = remember { DeviceProfileRepository(ctx) }
     val p = ui.active
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF14161B)).clickable(onClick = onClick).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Skin.surface).clickable(onClick = onClick).padding(12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         val fallback: @Composable () -> Unit = { DeviceIllustration(p?.id.orEmpty(), Modifier.size(96.dp)) }
@@ -109,11 +108,11 @@ internal fun DeviceCard(ui: AppUi, onClick: () -> Unit) {
             Text(p?.subtitle.orEmpty(), style = MaterialTheme.typography.bodySmall)
             Text(ui.info.displayName, style = MaterialTheme.typography.bodyMedium)
             Text(ui.info.socLabel, style = MaterialTheme.typography.bodySmall)
-            if (ui.info.marketName.isNotBlank()) Text("Modèle : ${ui.info.manufacturer} ${ui.info.model}", style = MaterialTheme.typography.labelSmall, color = Color(0xFF8A8A94))
+            if (ui.info.marketName.isNotBlank()) Text("Modèle : ${ui.info.manufacturer} ${ui.info.model}", style = MaterialTheme.typography.labelSmall, color = Skin.muted)
             Text(
                 if (ui.gamepadConnected) "Manette : ${ui.controllers.first()}" else "Manette : aucune détectée",
                 style = MaterialTheme.typography.bodySmall,
-                color = if (ui.gamepadConnected) Color(0xFF43A047) else Color(0xFFB0B0BA),
+                color = if (ui.gamepadConnected) Skin.ok else Skin.muted,
             )
             Text(if (ui.manualProfileId != null) "Profil choisi à la main · toucher pour changer" else "Profil détecté · toucher pour changer", style = MaterialTheme.typography.labelSmall)
         }

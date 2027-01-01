@@ -48,18 +48,18 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 private val Frame = Color(0xFF1B1B1F)
-private val Accent = Color(0xFF6EA8FF)
+private val Accent get() = Skin.accent
 
 @Composable
 private fun PreviewCard(title: String, caption: String, content: @Composable () -> Unit) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF101014))
-            .border(1.dp, Color(0xFF2A2A31), RoundedCornerShape(16.dp)).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Skin.surface)
+            .border(1.dp, Skin.line, RoundedCornerShape(16.dp)).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(title, style = MaterialTheme.typography.labelLarge, color = Accent)
         content()
-        Text(caption, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB0B0BA))
+        Text(caption, style = MaterialTheme.typography.bodySmall, color = Skin.muted)
     }
 }
 
@@ -111,7 +111,7 @@ fun ButtonsPreview(confirm: ConfirmButton) {
             btn(c + Offset(0f, off), if (east) back else ok)
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            Text("Y haut · X gauche · B droite · A bas      ", fontSize = 11.sp, color = Color(0xFFB0B0BA))
+            Text("Y haut · X gauche · B droite · A bas      ", fontSize = 11.sp, color = Skin.muted)
             Text("■ Valider", color = Color(0xFF43A047), fontSize = 11.sp)
             Text("   ■ Retour", color = Color(0xFFE53935), fontSize = 11.sp)
         }
@@ -217,7 +217,7 @@ fun UpscalePreview(level: UpscaleLevel) {
                         Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(6.dp))
                             .border(if (mult == active) 2.dp else 0.dp, if (mult == active) Accent else Color.Transparent, RoundedCornerShape(6.dp)),
                     ) { rasterShapes(cells, Offset.Zero, size.width) }
-                    Text(if (mult == 1) "1x natif" else if (mult == 3) "3x 1080p" else "2x", fontSize = 11.sp, color = if (mult == active) Accent else Color(0xFFB0B0BA))
+                    Text(if (mult == 1) "1x natif" else if (mult == 3) "3x 1080p" else "2x", fontSize = 11.sp, color = if (mult == active) Accent else Skin.muted)
                 }
             }
         }

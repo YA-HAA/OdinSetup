@@ -1,5 +1,11 @@
 package app.odinsetup.app
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -60,13 +66,32 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            if (maxWidth > 700.dp) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.weight(2f).height(236.dp), { last?.let(vm::play) }, onOpenGames, onOpenAtelier)
-                WeekCard(ui, byPath, Modifier.weight(1f).height(236.dp))
-            } else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.fillMaxWidth(), { last?.let(vm::play) }, onOpenGames, onOpenAtelier)
-                WeekCard(ui, byPath, Modifier.fillMaxWidth())
+        var day by rememberSaveable { mutableStateOf<String?>(null) }
+        val week: @Composable (Modifier) -> Unit = { m -> WeekCard(ui, byPath, m) { day = it } }
+        day?.let { d -> DayDialog(d, ui, byPath, cover, { vm.openFiche(it) }) { day = null } }
+        val consoles = remember(ui.library) { ui.library.groupingBy { it.system }.eachCount().entries.sortedByDescending { it.value } }
+        val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp > 700
+        if (wide) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.weight(2f).height(236.dp), { last?.let(vm::play) }, onOpenGames, onOpenAtelier)
+            week(Modifier.weight(1f).height(236.dp))
+        } else ResumeCard(last, last?.let { ui.playTotals[it.path] } ?: 0L, last?.let(cover), ui.library.isEmpty(), Modifier.fillMaxWidth(), { last?.let(vm::play) }, onOpenGames, onOpenAtelier)
+        // Les consoles juste dessous : c'est par elles qu'on choisit à quoi jouer.
+        if (consoles.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Tes consoles", Modifier.weight(1f), color = Skin.text, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text("${ui.library.size} jeux · ${consoles.size} consoles", color = Skin.muted, fontSize = 13.sp)
+            }
+            LaunchedEffect(consoles.size, ui.consoleLogos.size) { vm.ensureLogos() }
+            // Deux rangées dès qu'il y a de quoi les remplir : plus de consoles sous les yeux sans faire défiler.
+            val rows = if (!wide && consoles.size > 3) 2 else 1
+            androidx.compose.foundation.lazy.grid.LazyHorizontalGrid(
+                androidx.compose.foundation.lazy.grid.GridCells.Fixed(rows), Modifier.fillMaxWidth().height(if (rows == 2) 322.dp else 156.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                items(consoles.size, key = { consoles[it].key }) { i ->
+                    val (sys, n) = consoles[i]
+                    ConsoleTile(sys, n, ui.consoleLogos[sys], ui.consoleViews[sys]?.let { v -> v["vue"] ?: v["face"] ?: v["fermee"] } ?: ui.consolePhotos[sys]) { vm.openConsole(sys); onOpenGames() }
+                }
             }
         }
         // Des jeux compressés que l'appli ne lit pas : on le dit dès l'accueil, avec le détail à un appui. Une fois lu, le bandeau se retire.
@@ -107,17 +132,8 @@ internal fun AccueilScreen(vm: AppViewModel, ui: AppUi, onOpenGames: () -> Unit,
                 }
             }
         }
-        val consoles = remember(ui.library) { ui.library.groupingBy { it.system }.eachCount().entries.sortedByDescending { it.value } }
-        if (consoles.isNotEmpty()) {
-            SectionTitle("Tes consoles")
-            LaunchedEffect(consoles.size, ui.consoleLogos.size) { vm.ensureLogos() }
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                items(consoles, key = { it.key }) { (sys, n) ->
-                    ConsoleTile(sys, n, ui.consoleLogos[sys], ui.consolePhotos[sys]) { vm.openConsole(sys); onOpenGames() }
-                }
-            }
-        }
-        Text("${ui.library.size} jeux · ${consoles.size} consoles", color = Skin.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 10.dp))
+        if (!wide) week(Modifier.fillMaxWidth())
+        Box(Modifier.height(4.dp))
     }
 }
 
@@ -167,52 +183,102 @@ private fun ResumeCard(
 }
 
 /**
- * Une console de « Tes consoles » : son logo (ScreenScraper, ou celui posé dans OdinSetup/Assets/Logos), sinon sa photo, sinon son nom.
- * Un logo sombre est posé sur une plaque claire pour rester lisible.
+ * Une console de « Tes consoles » : la vraie console en grand (vue détourée ou photo), son nom et son nombre de jeux. Sans image, son logo ;
+ * sans logo, son nom seul.
  */
 @Composable
 internal fun ConsoleTile(sys: String, count: Int, logo: String?, photo: String?, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(16.dp)
-    val dark by androidx.compose.runtime.produceState(false, logo) {
-        value = logo != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    val shape = RoundedCornerShape(18.dp)
+    val dark by androidx.compose.runtime.produceState(false, logo, photo) {
+        value = photo == null && logo != null && kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             photoFrame(logo)?.color?.let { 0.299f * it.red + 0.587f * it.green + 0.114f * it.blue < 0.38f } ?: false
         }
     }
     Column(
-        Modifier.width(156.dp).focusRing(shape).clip(shape).background(Skin.surface).clickable(role = Role.Button, onClick = onClick).padding(10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp),
+        Modifier.width(164.dp).fillMaxSize().focusRing(shape).clip(shape)
+            .background(Brush.linearGradient(listOf(Skin.accent.copy(alpha = 0.20f).compositeOver(Skin.surface2), Skin.surface)))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        val img = photo ?: logo
         Box(
-            Modifier.fillMaxWidth().height(70.dp).clip(RoundedCornerShape(12.dp))
-                .background(if (dark) Color(0xFFE9ECF2) else Skin.line).padding(horizontal = 12.dp, vertical = 9.dp),
+            Modifier.fillMaxWidth().weight(1f).then(if (dark) Modifier.clip(RoundedCornerShape(12.dp)).background(Color(0xFFE9ECF2)).padding(8.dp) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
-            val img = logo ?: photo
             if (img != null) coil.compose.AsyncImage(java.io.File(img), RomSystems.label(sys), Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Fit)
-            else Text(RomSystems.label(sys), color = Skin.text, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center, overflow = TextOverflow.Ellipsis)
+            else Picto(R.drawable.ic_m_sports_esports, Skin.accent, 46.dp)
         }
-        Text(RomSystems.label(sys), color = Skin.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(if (count > 1) "$count jeux" else "$count jeu", color = Skin.muted, fontSize = 12.sp)
+        Text(sysLabel(sys), color = Skin.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(if (count > 1) "$count jeux" else "$count jeu", color = Skin.muted, fontSize = 12.5.sp)
     }
+}
+
+/** Le détail d'un jour : chaque jeu joué, du plus long au plus court. */
+@Composable
+private fun DayDialog(day: String, ui: AppUi, byPath: Map<String, Game>, cover: (Game) -> String?, onOpen: (Game) -> Unit, onClose: () -> Unit) {
+    val date = remember(day) { java.time.LocalDate.parse(day).format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.FRANCE)).replaceFirstChar { it.uppercase() } }
+    val total = ui.playDays[day] ?: 0L
+    val games = remember(ui.playLog, day) { ui.playLog.filterKeys { it.first == day }.map { it.key.second to it.value }.sortedByDescending { it.second } }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onClose, title = { Text(date) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (total > 0) "${playLabel(total)} de jeu" + (if (games.size > 1) " sur ${games.size} jeux" else "") else "Pas de partie ce jour-là.", color = Skin.soft, fontSize = 14.sp)
+                games.forEach { (path, sec) ->
+                    val g = byPath[path]
+                    val shape = RoundedCornerShape(12.dp)
+                    Row(
+                        Modifier.fillMaxWidth().clip(shape).background(Skin.line).then(if (g != null) Modifier.clickable(role = Role.Button) { onClose(); onOpen(g) } else Modifier).padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Box(Modifier.width(34.dp).height(44.dp).clip(RoundedCornerShape(6.dp)).background(Skin.surface2), contentAlignment = Alignment.Center) {
+                            g?.let(cover)?.let { coil.compose.AsyncImage(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+                        }
+                        Column(Modifier.weight(1f)) {
+                            Text(g?.title ?: path.substringAfterLast('/').substringBeforeLast('.'), color = Skin.text, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(g?.systemLabel ?: "n'est plus sur l'appareil", color = Skin.muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // La part du jour prise par ce jeu, d'un coup d'œil.
+                            Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Skin.surface2)) {
+                                Box(Modifier.fillMaxWidth((sec.toFloat() / games.first().second.coerceAtLeast(1L)).coerceIn(0.03f, 1f)).height(4.dp).background(Skin.accent))
+                            }
+                        }
+                        Text(playLabel(sec), color = Skin.accent, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                if (total > 0 && games.isEmpty()) Text("Le détail par jeu est noté depuis cette version : il apparaîtra pour tes prochaines parties.", color = Skin.muted, fontSize = 13.sp, lineHeight = 17.sp)
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClose) { Text("Fermer") } },
+    )
 }
 
 /** Les sept derniers jours en barres, le total de la semaine et la console la plus jouée. */
 @Composable
-private fun WeekCard(ui: AppUi, byPath: Map<String, Game>, modifier: Modifier) {
+private fun WeekCard(ui: AppUi, byPath: Map<String, Game>, modifier: Modifier, onDay: (String) -> Unit) {
     val today = remember { java.time.LocalDate.now() }
     val days = (6 downTo 0).map { today.minusDays(it.toLong()) }
     val values = days.map { ui.playDays[it.toString()] ?: 0L }
     val max = values.maxOrNull()?.coerceAtLeast(1L) ?: 1L
     val week = values.sum()
     val letters = listOf("L", "M", "M", "J", "V", "S", "D")
-    val top = remember(ui.playTotals, byPath) {
-        ui.playTotals.entries.groupBy { byPath[it.key]?.system }.filterKeys { it != null }.mapValues { e -> e.value.sumOf { it.value } }.maxByOrNull { it.value }?.key
+    // La console la plus jouée de ces sept jours (et non depuis toujours).
+    val top = remember(ui.playLog, byPath) {
+        val recent = days.map { it.toString() }.toSet()
+        ui.playLog.entries.filter { it.key.first in recent }.groupBy { byPath[it.key.second]?.system }.filterKeys { it != null }.mapValues { e -> e.value.sumOf { it.value } }.maxByOrNull { it.value }?.key
     }
     Column(modifier.clip(RoundedCornerShape(22.dp)).background(Skin.surface).padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Ta semaine", color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Ta semaine", Modifier.weight(1f), color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("touche un jour", color = Skin.muted, fontSize = 12.sp)
+        }
         Row(Modifier.fillMaxWidth().height(84.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             days.forEachIndexed { i, d ->
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                val shape = RoundedCornerShape(8.dp)
+                Column(
+                    Modifier.weight(1f).fillMaxSize().focusRing(shape).clip(shape).clickable(onClickLabel = "Voir ce jour", role = Role.Button) { onDay(d.toString()) }
+                        .semantics { contentDescription = d.format(java.time.format.DateTimeFormatter.ofPattern("EEEE d MMMM", java.util.Locale.FRANCE)) + " : " + if (values[i] > 0) playLabel(values[i]) else "pas de partie" },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.Bottom),
+                ) {
                     val h = (6f + 58f * values[i] / max).dp
                     Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(6.dp)).background(if (i == 6) Skin.accent else Skin.line))
                     Text(letters[d.dayOfWeek.value - 1], color = Skin.muted, fontSize = 11.5.sp)

@@ -215,6 +215,37 @@ class Prefs(context: Context) {
     var coresNoGame: Set<String>
         get() = p.getStringSet("cores_nogame", emptySet()).orEmpty().toSet()
         set(v) { p.edit().putStringSet("cores_nogame", v).apply() }
+    /** Tri de la liste des jeux : « nom », « temps » ou « dernier ». */
+    var listSort: String
+        get() = p.getString("list_sort", "nom").orEmpty().ifEmpty { "nom" }
+        set(v) { p.edit().putString("list_sort", v).apply() }
+    /** Jeux mis de côté (chemins) : ils restent sur l'appareil mais ne s'affichent plus nulle part, sauf dans « Mis de côté ». */
+    /** Dernière recherche de nouvelles versions (millisecondes). */
+    var appsCheckedAt: Long
+        get() = p.getLong("apps_checked_at", 0L); set(v) { p.edit().putLong("apps_checked_at", v).apply() }
+
+    var aside: Set<String>
+        get() = p.getStringSet("aside", emptySet()).orEmpty().toSet()
+        set(v) { p.edit().putStringSet("aside", v).apply() }
+    /** Jeux à problème : chemin → raison (« coeur », « refus », « ferme », ou « signale » quand c'est l'utilisateur qui l'a noté). */
+    var problems: Map<String, String>
+        get() = p.getString("problems", "").orEmpty().lineSequence().mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        set(v) { p.edit().putString("problems", v.entries.joinToString("\n") { it.key + "\t" + it.value }).apply() }
+    /**
+     * Partie en cours : chemin du jeu, paquet de l'émulateur, heure de lancement et durée depuis l'allumage à ce moment-là. Gardée sur l'appareil :
+     * Android ferme souvent l'appli pendant qu'on joue, et le temps de jeu était alors perdu.
+     */
+    var session: List<String>
+        get() = lines("play_session")
+        set(v) = setLines("play_session", v)
+    /** Jeux encore ouverts en arrière-plan (paquet → chemin du jeu), pour la même raison. */
+    var openGames: Map<String, String>
+        get() = lines("open_games").mapNotNull { l -> l.split('\t').takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        set(v) = setLines("open_games", v.entries.map { it.key + "\t" + it.value })
+    /** Temps de jeu par jour et par jeu, sur 60 jours : « date<TAB>chemin » → secondes. */
+    var playLog: Map<Pair<String, String>, Long>
+        get() = lines("play_log").mapNotNull { l -> l.split('\t').takeIf { it.size == 3 }?.let { p -> p[2].toLongOrNull()?.let { (p[0] to p[1]) to it } } }.toMap()
+        set(v) = setLines("play_log", v.entries.map { it.key.first + "\t" + it.key.second + "\t" + it.value })
     /** Nombre de fichiers compressés déjà annoncés : le bandeau ne revient que si ce nombre change. */
     var archivesSeen: Int
         get() = p.getInt("archives_seen", 0)

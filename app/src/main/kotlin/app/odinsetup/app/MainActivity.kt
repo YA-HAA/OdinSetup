@@ -37,7 +37,6 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
-import app.odinsetup.catalog.CatalogScreen
 
 
 class MainActivity : ComponentActivity() {
@@ -130,7 +129,7 @@ private fun Root() {
     ) {
         if (!immersive) {
             // Toucher « Atelier » ramène toujours à son menu.
-            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp, searching = tab == 1 && sub == 2, onSearch = { goto(1, 2) }) { if (it == 4) atelierHub = true; tab = it } }
+            androidx.compose.foundation.layout.BoxWithConstraints { TopBar(tab, maxWidth > 600.dp, searching = tab == 1 && sub == 2, dots = if (ui.emulators.any { vm.appHasUpdate(it) } || ui.followed.any { it.isNew }) setOf(3) else emptySet(), onSearch = { goto(1, 2) }) { if (it == 4) atelierHub = true; tab = it } }
             if (tab == 4) {
                 // Dans une catégorie des réglages, le retour ramène au menu des réglages ; ailleurs, au menu de l'Atelier.
                 val cat = if (sub == 4) settingsCats.firstOrNull { it.first == ui.settingsCat } else null
@@ -149,7 +148,7 @@ private fun Root() {
                     2 -> PortsScreen(vm, ui, sub, onDiscover = { goto(3, 1) })
                     3 -> when (sub) {
                         0 -> DecouvrirHub(vm, ui) { goto(3, it) }
-                        1 -> CatalogScreen()
+                        1 -> EmulatorsScreen(vm, ui) { goto(4, 0) }
                         2 -> AppsScreen()
                         3 -> HomebrewScreen(vm, ui)
                         4 -> ModsScreen(vm, ui)
@@ -168,8 +167,13 @@ private fun Root() {
         }
         // Installation, mise à jour ou désinstallation en cours : visible sur tous les écrans, avec de quoi l'arrêter.
         if (ui.appsBusy != null && !immersive) TaskBar(ui) { vm.cancelApps() }
+        // Un refus (Shizuku arrêté, surtout) se voit sur tous les écrans : sans ce bandeau, un bouton semblait ne rien faire.
+        val ownMessage = tab == 4 && !atelierHub && (sub == 2 || sub == 4)
+        if (!immersive && !ownMessage) ui.message?.let { m -> MessageBar(m, onFix = if ("Shizuku" in m) ({ vm.clearMessage(); goto(4, 0) }) else null) { vm.clearMessage() } }
     }
-    ui.fiche?.let { path -> ui.library.firstOrNull { it.path == path }?.let { GameFiche(vm, ui, it, playFocus) } }
+    ui.fiche?.let { path -> (ui.library.firstOrNull { it.path == path } ?: ui.aside.firstOrNull { it.path == path })?.let { GameFiche(vm, ui, it, playFocus) } }
+    DeleteDialogs(ui, vm)
+    ui.cheat?.let { CheatsDialog(vm, it) }
     InstallBlockedDialog(vm, ui)
     if (ui.archivesOpen) ArchivesDialog(ui) { vm.showArchives(false) }
     ui.switchAsk?.let { a ->
@@ -182,7 +186,7 @@ private fun Root() {
         )
     }
     ui.insertPath?.let { path ->
-        val g = ui.library.firstOrNull { it.path == path }
+        val g = ui.library.firstOrNull { it.path == path } ?: ui.aside.firstOrNull { it.path == path }
         if (g != null) androidx.compose.runtime.key(path) { PlayWithInsert(g, ui, vm) { vm.endInsert() } }
         else androidx.compose.runtime.LaunchedEffect(path) { vm.endInsert() }
     }
@@ -234,6 +238,21 @@ private fun TaskBar(ui: AppUi, onCancel: () -> Unit) {
             androidx.compose.material3.LinearProgressIndicator(progress = { (ui.appsProgress ?: 0f).coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth(), color = Skin.accent, trackColor = Skin.line)
         }
         SkinButton("Annuler", onClick = onCancel)
+    }
+}
+
+/** Message bref en bas de l'écran ; il part tout seul, ou d'un appui. */
+@Composable
+private fun MessageBar(text: String, onFix: (() -> Unit)?, onClose: () -> Unit) {
+    androidx.compose.runtime.LaunchedEffect(text) { kotlinx.coroutines.delay(9_000); onClose() }
+    Row(
+        Modifier.fillMaxWidth().background(Skin.surface2).padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+    ) {
+        Picto(R.drawable.ic_m_info, Skin.warn, 24.dp)
+        Text(text, Modifier.weight(1f), color = Skin.text, fontSize = 14.sp, lineHeight = 18.sp)
+        if (onFix != null) SkinButton("Régler", primary = true, onClick = onFix)
+        RoundIcon(R.drawable.ic_m_close, "Fermer le message", onClick = onClose)
     }
 }
 

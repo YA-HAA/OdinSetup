@@ -38,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -196,7 +197,9 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val needle = fold(q.trim())
-    val games = remember(needle, ui.library) { if (needle.length < 2) emptyList() else ui.library.filter { fold(it.title).contains(needle) }.take(30) }
+    // Un jeu mis de côté se retrouve ici aussi (c'est même le moyen le plus rapide de le retrouver).
+    val games = remember(needle, ui.library, ui.aside) { if (needle.length < 2) emptyList() else (ui.library + ui.aside).filter { fold(it.title).contains(needle) }.take(30) }
+    val away = remember(ui.aside) { ui.aside.map { it.path }.toSet() }
     val apps = remember(needle, ui.emulators) { if (needle.length < 2) emptyList() else ui.emulators.filter { fold(it.name).contains(needle) }.take(8) }
     val spots = if (needle.length < 2) emptyList() else places.filter { fold(it.first).contains(needle) }
     // Consoles de la bibliothèque et catégories des réglages : on les trouve aussi par leur nom (ou par ce qu'elles contiennent, pour les réglages).
@@ -211,10 +214,10 @@ internal fun SearchScreen(vm: AppViewModel, ui: AppUi, onGoto: (Int, Int) -> Uni
             else if (games.isEmpty() && apps.isEmpty() && spots.isEmpty() && consoles.isEmpty() && cats.isEmpty()) item { Text("Rien trouvé pour « ${q.trim()} ».", color = Skin.muted, fontSize = 14.sp) }
             if (consoles.isNotEmpty()) item { Label("CONSOLES") }
             items(consoles, key = { "c" + it.first }) { (sys, n) ->
-                ResultRow(app.odinsetup.autosetup.RomSystems.label(sys), "$n jeu(x) · ouvrir la console") { vm.openConsole(sys); onGoto(1, 0) }
+                ResultRow(app.odinsetup.autosetup.RomSystems.label(sys), "${nb(n, "jeu", "jeux")} · ouvrir la console") { vm.openConsole(sys); onGoto(1, 0) }
             }
             if (games.isNotEmpty()) item { Label("JEUX ET PORTS") }
-            items(games, key = { "g" + it.path }) { g -> ResultRow(g.title, g.systemLabel + (ui.playTotals[g.path]?.let { " · " + playLabel(it) } ?: "")) { vm.openFiche(g) } }
+            items(games, key = { "g" + it.path }) { g -> ResultRow(g.title, g.systemLabel + (ui.playTotals[g.path]?.let { " · " + playLabel(it) } ?: "") + if (g.path in away) " · mis de côté" else "") { vm.openFiche(g) } }
             if (apps.isNotEmpty()) item { Label("DÉCOUVRIR") }
             items(apps, key = { "e" + it.id }) { e ->
                 ResultRow(e.name, (if (e.installedVersion != null) "Installé" else "Pas installé") + when (e.group) { app.odinsetup.catalog.ConsoleGroup.PORTS -> " · Ports"; app.odinsetup.catalog.ConsoleGroup.PC -> " · Jeux PC"; else -> "" }) {
@@ -268,6 +271,7 @@ private fun retroArchStates(game: Game): List<java.io.File> = runCatching {
  * Fiche d'un jeu, par-dessus n'importe quel écran : jouer, favori, terminé, collections, temps de jeu, état du fichier, émulateur utilisé.
  * [playFocus] reçoit le focus à l'ouverture, pour que la manette tombe sur « Jouer ».
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: FocusRequester) {
     BackHandler { vm.closeFiche() }
@@ -277,6 +281,7 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
     val emulator = remember(game.path, ui.emulators, ui.gameEmu) { runCatching { vm.emulatorFor(game) }.getOrNull() }
     val emuChoices = remember(game.path, ui.emulators) { runCatching { vm.emulatorsFor(game) }.getOrDefault(emptyList()) }
     val port = game.system == app.odinsetup.autosetup.RomSystems.PORTS
+    val cheats = remember(game.path, ui.emulators, ui.gameEmu) { !port && runCatching { vm.cheatsPossible(game) }.getOrDefault(false) }
     // Les sauvegardes rapides ne sont lues que si la lecture directe des fichiers est active (réglage de l'appli).
     val states by produceState(emptyList<java.io.File>(), game.path, ui.directFiles) {
         value = if (!ui.directFiles || port) emptyList() else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { retroArchStates(game) }
@@ -339,6 +344,7 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
                             SkinButton(if (favorite) "Favori : oui" else "Mettre en favori") { vm.toggleFavorite(game) }
                             SkinButton(if (finished) "Terminé : oui" else "Marquer terminé") { vm.toggleFinished(game) }
                             SkinButton("Ranger dans une collection") { picking = true }
+                            if (cheats) SkinButton(if (game.path in ui.cheatGames) "Codes de triche : oui" else "Codes de triche") { vm.openCheats(game) }
                         }
                         // Les chiffres du jeu : cinq de front sur un grand écran, deux par ligne sur un téléphone.
                         val stats = buildList {
@@ -367,9 +373,17 @@ internal fun GameFiche(vm: AppViewModel, ui: AppUi, game: Game, playFocus: Focus
                                 }
                                 Info("Fichier", game.fileName)
                             }
+                            ui.issueOf(game.path)?.let { Info("À savoir", it, Skin.warn) }
                             info?.publisher?.takeIf { it.isNotBlank() }?.let { Info("Éditeur", it) }
                             Info("Collections", if (mine.isEmpty()) "aucune" else mine.joinToString())
                             if (states.isNotEmpty()) Info("Sauvegardes rapides RetroArch", "${states.size}, la dernière le ${dateLabel(states.first().lastModified() / 1000)}")
+                        }
+                        // Faire le tri : ranger hors de la vue, signaler, supprimer.
+                        val away = ui.aside.any { it.path == game.path }
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            SkinButton(if (away) "Remettre dans mes jeux" else "Mettre de côté") { vm.setAside(listOf(game), !away); vm.closeFiche() }
+                            if (!port) SkinButton(if (ui.problems[game.path] != null) "Ne bugge plus" else "Signaler un bug") { vm.toggleProblem(game) }
+                            if (!port) SkinButton("Supprimer") { vm.closeFiche(); vm.askDelete(listOf(game)) }
                         }
                     }
                 }
@@ -410,9 +424,9 @@ private fun Stat(label: String, value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun Info(label: String, value: String) {
+private fun Info(label: String, value: String, color: Color = Skin.text) {
     Column {
         Text(label, color = Skin.muted, fontSize = 12.sp)
-        Text(value, color = Skin.text, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(value, color = color, fontSize = 14.5.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

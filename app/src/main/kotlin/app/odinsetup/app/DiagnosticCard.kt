@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import androidx.compose.ui.unit.sp
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -12,10 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,33 +27,32 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun DiagnosticCard(vm: AppViewModel, ui: AppUi) {
     val ctx = LocalContext.current
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Diagnostic", style = MaterialTheme.typography.titleMedium)
+    SkinBlock("Diagnostic", icon = R.drawable.ic_m_bug_report) {
         Text(
             "Relève où chaque émulateur range ses fichiers, si les réglages de l'assistant y sont toujours, et l'état de ton installation. Rien n'est modifié. Les noms de tes jeux ne sont pas listés, mais relis le rapport avant de le partager.",
-            style = MaterialTheme.typography.bodySmall,
+            color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp,
         )
-        Button(vm::runDiagnostic, enabled = !ui.diagRunning && !ui.running && !ui.resetting) {
+        FilledAction(vm::runDiagnostic, enabled = !ui.diagRunning && !ui.running && !ui.resetting) {
             Text(if (ui.diagRunning) "Diagnostic en cours…" else "Lancer le diagnostic")
         }
         if (ui.diagRunning) {
             val f = ui.diagProgress ?: 0f
-            Text("${(f * 100).toInt()} %" + (ui.diagItem?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
+            Text("${(f * 100).toInt()} %" + (ui.diagItem?.let { " · $it" } ?: ""), color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
         }
         ui.diagReport?.let {
             var note by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf("") }
             androidx.compose.material3.OutlinedTextField(note, { note = it }, label = { Text("Note pour Claude (facultatif)") }, modifier = Modifier.fillMaxWidth())
-            Button({ vm.sendDiagnostic(note) }, enabled = !ui.diagSending) { Text(if (ui.diagSending) "Envoi…" else "Envoyer à Claude (GitHub)") }
-            ui.diagSent?.let { m -> Text(m, style = MaterialTheme.typography.bodySmall) }
+            FilledAction({ vm.sendDiagnostic(note) }, enabled = !ui.diagSending) { Text(if (ui.diagSending) "Envoi…" else "Envoyer à Claude (GitHub)") }
+            ui.diagSent?.let { m -> Text(m, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
         }
         ui.diagReport?.let { report ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton({
+            ActionFlow {
+                PlainAction({
                     (ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Diagnostic Odin Setup", report))
                     Toast.makeText(ctx, "Rapport copié", Toast.LENGTH_SHORT).show()
                 }) { Text("Copier") }
-                OutlinedButton({
+                PlainAction({
                     val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report)
                     ctx.startActivity(Intent.createChooser(send, "Partager le diagnostic"))
                 }) { Text("Partager") }

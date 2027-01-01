@@ -1,12 +1,11 @@
 package app.odinsetup.app
 
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -30,24 +29,23 @@ fun ResetCard(vm: AppViewModel, ui: AppUi) {
     var o by remember { mutableStateOf(ResetOptions()) }
     val j = remember(open, ui.resetting) { vm.journalSummary }
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Tout annuler", style = MaterialTheme.typography.titleMedium, color = Color(0xFFFF8A80))
+    SkinBlock("Tout annuler", icon = R.drawable.ic_m_report) {
         Text(
             "Désinstalle les émulateurs installés par l'appli, retire les fichiers et dossiers qu'elle a créés, restaure les configs et les réglages Android. Tes ROMs ne sont jamais supprimées.",
-            style = MaterialTheme.typography.bodySmall,
+            color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp,
         )
-        Button(
+        FilledAction(
             { open = true }, enabled = !ui.resetting && !ui.running,
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7F1D1D), contentColor = Color.White),
+            danger = true,
         ) { Text("Tout annuler…") }
         if (ui.resetting) {
             val f = ui.resetProgress ?: 0f
             Text("Annulation en cours… ${(f * 100).toInt()} %", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodyMedium)
             LinearProgressIndicator(progress = { f }, modifier = Modifier.fillMaxWidth())
-            ui.resetItem?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            ui.resetItem?.let { Text(it, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
         }
         ui.resetLog.forEach { l ->
-            Text(l.text, color = if (l.error) Color(0xFFFF6B6B) else if (l.text.startsWith("▶")) Color.White else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall)
+            Text(l.text, color = if (l.error) Color(0xFFFF7A7A) else if (l.text.startsWith("▶")) Color.White else Skin.soft, style = MaterialTheme.typography.bodySmall)
         }
     }
 
@@ -62,7 +60,7 @@ fun ResetCard(vm: AppViewModel, ui: AppUi) {
                     ResetOpt("Remettre les ROMs à leur place d'origine", if (j.romMoves) "selon le journal des déplacements" else "aucun déplacement enregistré", o.putRomsBack) { o = o.copy(putRomsBack = it) }
                     ResetOpt("Restaurer les configs (.bak)", "émulateurs déjà présents avant l'appli", o.restoreConfigs) { o = o.copy(restoreConfigs = it) }
                     ResetOpt("Réglages Android d'origine", if (j.systemBackup) "Hz, animations, performance, Doze, batterie, applis gelées" else "rien à restaurer", o.restoreSystem) { o = o.copy(restoreSystem = it) }
-                    Text("Aucune ROM n'est supprimée.", color = Color(0xFF43A047), style = MaterialTheme.typography.bodySmall)
+                    Text("Aucune ROM n'est supprimée.", color = Skin.ok, style = MaterialTheme.typography.bodySmall)
                 }
             },
             confirmButton = { TextButton({ open = false; vm.resetAll(o) }) { Text("Tout annuler") } },
@@ -75,6 +73,6 @@ fun ResetCard(vm: AppViewModel, ui: AppUi) {
 private fun ResetOpt(label: String, note: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onChange)
-        Column { Text(label); Text(note, style = MaterialTheme.typography.bodySmall, color = Color(0xFFB0B0BA)) }
+        Column { Text(label); Text(note, style = MaterialTheme.typography.bodySmall, color = Skin.muted) }
     }
 }

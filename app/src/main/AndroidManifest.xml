@@ -29,5 +29,12 @@
             </intent-filter>
         </activity>
 
+        <!-- Prête le jeu qu'on lance à son émulateur, en lecture seule ; fermé à toutes les autres applis. -->
+        <provider
+            android:name=".GameLender"
+            android:authorities="${applicationId}.jeux"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
     </application>
 </manifest>

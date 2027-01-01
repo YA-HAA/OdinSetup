@@ -35,7 +35,8 @@ class CatalogParseTest {
     @Test fun presetAndMapIdsExistInPack() {
         val ids = CatalogRepository.parse(json).map { it.id }.toSet()
         assertTrue(ConsoleMap.odinPortalPreset.all { it in ids })
-        assertTrue(ConsoleMap.byPackage.keys.all { it in ids })
+        // DuckStation a quitté le pack (plus distribué hors du Play Store) ; son classement reste utile à qui l'a déjà installé.
+        assertEquals(setOf("com.github.stenzek.duckstation"), ConsoleMap.byPackage.keys - ids)
     }
 
     @Test fun retroArchHasPackageAliases() {

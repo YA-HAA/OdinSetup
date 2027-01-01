@@ -13,11 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -108,28 +105,24 @@ fun SelfTestCard(vm: AppViewModel, ui: AppUi) {
     var launch by remember { mutableStateOf(false) }
     var captures by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf("") }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text("Auto-test", style = MaterialTheme.typography.titleMedium)
+    SkinBlock("Auto-test", icon = R.drawable.ic_m_monitor_heart) {
         Text(
             "L'appli vérifie elle-même Shizuku, la lecture de ta bibliothèque, les émulateurs, ScreenScraper, les images, vidéos et musiques, " +
                 "l'analyse des ROMs et la fluidité. Ensuite : 30 secondes de manette et 4 questions. Rien n'est modifié.",
-            style = MaterialTheme.typography.bodySmall,
+            color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp,
         )
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(launch, { launch = it }, enabled = !st.running)
-            Text("Lancer aussi un jeu par console (chaque émulateur s'ouvre quelques secondes)", style = MaterialTheme.typography.bodySmall)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Checkbox(captures, { captures = it }, enabled = !st.running)
-            Text("Joindre des captures d'écran de la bibliothèque (ruban, vues, insertion). Elles sont publiques sur GitHub, avec tes jaquettes et titres : ne touche pas l'écran pendant qu'elles se font.", style = MaterialTheme.typography.bodySmall)
-        }
-        Button({ vm.runSelfTest(launch, captures) }, enabled = !st.running && !ui.diagRunning && !ui.running) { Text(if (st.running) "Auto-test en cours…" else "Lancer l'auto-test") }
+        CheckLine("Lancer aussi un jeu par émulateur", "Chaque émulateur installé s'ouvre quelques secondes sur un jeu de sa console.", launch, !st.running) { launch = it }
+        CheckLine(
+            "Joindre des captures d'écran", "Ruban, vues et insertion. Elles sont publiques sur GitHub, avec tes jaquettes et titres : ne touche pas l'écran pendant qu'elles se font.",
+            captures, !st.running,
+        ) { captures = it }
+        FilledAction({ vm.runSelfTest(launch, captures) }, enabled = !st.running && !ui.diagRunning && !ui.running) { Text(if (st.running) "Auto-test en cours…" else "Lancer l'auto-test") }
         if (st.stage == 4) {
             Text("Résultat : ${st.lines.count { it.mark == TestMark.OK }} réussi(s), ${st.warnings} à regarder, ${st.failures} échec(s)", style = MaterialTheme.typography.titleSmall)
             st.lines.forEach { Text(it.text, style = MaterialTheme.typography.bodySmall, color = markColor(it.mark)) }
             OutlinedTextField(note, { note = it }, label = { Text("Note pour Claude (facultatif)") }, modifier = Modifier.fillMaxWidth())
-            Button({ vm.sendSelfTest(note) }, enabled = !st.sending) { Text(if (st.sending) "Envoi…" else "Envoyer le résultat à Claude (GitHub)") }
-            st.sent?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+            FilledAction({ vm.sendSelfTest(note) }, enabled = !st.sending) { Text(if (st.sending) "Envoi…" else "Envoyer le résultat à Claude (GitHub)") }
+            st.sent?.let { Text(it, color = Skin.muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
         }
     }
 }
@@ -181,13 +174,13 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                         Text("${(f * 100).toInt().coerceIn(0, 100)} %", style = MaterialTheme.typography.displayLarge, color = Color.White)
                         LinearProgressIndicator(progress = { f.coerceIn(0f, 1f) }, modifier = Modifier.fillMaxWidth())
                     } else LinearProgressIndicator(Modifier.fillMaxWidth())
-                    Text(st.item.orEmpty(), style = MaterialTheme.typography.bodyLarge, color = Color(0xFFCCCCCC), textAlign = TextAlign.Center)
+                    Text(st.item.orEmpty(), style = MaterialTheme.typography.bodyLarge, color = Skin.soft, textAlign = TextAlign.Center)
                     TextButton({ vm.stopSelfTest() }) { Text("Arrêter", color = Color.White) }
                 }
                 2 -> {
                     Text("Test de la manette", style = MaterialTheme.typography.headlineMedium, color = Color.White)
                     Text((if (st.padFound) "" else "Aucune manette détectée. Si tu en as une, branche-la et appuie. ") + "Appuie une fois sur chaque bouton · $left s",
-                        style = MaterialTheme.typography.bodyLarge, color = Color(0xFFCCCCCC), textAlign = TextAlign.Center)
+                        style = MaterialTheme.typography.bodyLarge, color = Skin.soft, textAlign = TextAlign.Center)
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         PadTest.required.forEach { (k, label) -> Text(label, fontSize = 30.sp, color = if (k in pressed) Color(0xFF7BD88F) else Color(0xFF666666)) }
                     }
@@ -195,7 +188,7 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                         PadTest.optional.forEach { (k, label) -> Text(label, fontSize = 18.sp, color = if (k in pressed) Color(0xFF7BD88F) else Color(0xFF444444)) }
                     }
                     Text("Ligne du bas : facultatif (gâchettes analogiques, Start, Select, sticks).", style = MaterialTheme.typography.bodySmall, color = Color(0xFF888888))
-                    OutlinedButton({ if (settled()) vm.selfTestPad(pressed) }) { Text("Passer (pas de manette)", color = Color.White) }
+                    PlainAction({ if (settled()) vm.selfTestPad(pressed) }) { Text("Passer (pas de manette)", color = Color.White) }
                 }
                 4 -> {
                     Text("Auto-test terminé", style = MaterialTheme.typography.headlineMedium, color = Color.White)
@@ -205,18 +198,18 @@ fun SelfTestOverlay(vm: AppViewModel = androidx.lifecycle.viewmodel.compose.view
                         st.lines.forEach { Text(it.text, style = MaterialTheme.typography.bodyMedium, color = if (it.mark == TestMark.INFO) Color(0xFFBBBBBB) else markColor(it.mark)) }
                     }
                     st.sent?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = Color.White, textAlign = TextAlign.Center) }
-                    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Button({ vm.sendSelfTest("") }, enabled = !st.sending) { Text(if (st.sending) "Envoi…" else "Envoyer le résultat à Claude") }
-                        OutlinedButton({ vm.closeSelfTestResult() }) { Text("Fermer (B)", color = Color.White) }
+                    ActionFlow {
+                        FilledAction({ vm.sendSelfTest("") }, enabled = !st.sending) { Text(if (st.sending) "Envoi…" else "Envoyer le résultat à Claude") }
+                        PlainAction({ vm.closeSelfTestResult() }) { Text("Fermer (B)", color = Color.White) }
                     }
                 }
                 else -> {
-                    Text("Question ${question + 1} / ${selfTestQuestions.size}", style = MaterialTheme.typography.titleMedium, color = Color(0xFFCCCCCC))
+                    Text("Question ${question + 1} / ${selfTestQuestions.size}", style = MaterialTheme.typography.titleMedium, color = Skin.soft)
                     Text(selfTestQuestions[question.coerceIn(0, selfTestQuestions.lastIndex)], style = MaterialTheme.typography.headlineSmall, color = Color.White, textAlign = TextAlign.Center)
-                    Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                        Button({ answer(true) }) { Text("Oui (A)", fontSize = 20.sp) }
-                        OutlinedButton({ answer(false) }) { Text("Non (B)", fontSize = 20.sp, color = Color.White) }
-                        OutlinedButton({ answer(null) }) { Text("Je ne sais pas (X)", fontSize = 20.sp, color = Color(0xFFCCCCCC)) }
+                    ActionFlow {
+                        FilledAction({ answer(true) }) { Text("Oui (A)", fontSize = 20.sp) }
+                        PlainAction({ answer(false) }) { Text("Non (B)", fontSize = 20.sp, color = Color.White) }
+                        PlainAction({ answer(null) }) { Text("Je ne sais pas (X)", fontSize = 20.sp, color = Skin.soft) }
                     }
                 }
             }

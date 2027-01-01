@@ -1,5 +1,6 @@
 package app.odinsetup.app
 
+import androidx.compose.ui.unit.sp
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -19,13 +20,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
@@ -64,30 +63,18 @@ private val Muted get() = Skin.muted
 private val Card get() = Skin.surface
 
 @Composable
-private fun Section(title: String, subtitle: String? = null, content: @Composable () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Card).padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Muted)
-        content()
-    }
-}
+private fun Section(title: String, subtitle: String? = null, content: @Composable () -> Unit) = SkinBlock(title, subtitle, content = content)
 
 @Composable
-private fun CheckRow(label: String, note: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked, onChange, enabled = enabled)
-        Column(Modifier.weight(1f)) {
-            Text(label)
-            if (!note.isNullOrBlank()) Text(note, style = MaterialTheme.typography.bodySmall, color = Muted)
-        }
-    }
-}
+private fun CheckRow(label: String, note: String?, checked: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) = CheckLine(label, note, checked, enabled, onChange)
+
+/** Phrase d'introduction d'une étape : ce qu'on y choisit, en clair. */
+@Composable
+private fun Intro(text: String) = Text(text, color = Skin.soft, fontSize = 14.5.sp, lineHeight = 20.sp)
+
+/** Titre entre deux groupes. */
+@Composable
+private fun Group(text: String) = Text(text, Modifier.padding(top = 8.dp), color = Skin.text, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 
 /** Assistant pas à pas : rien ne se lance avant le récapitulatif. */
 @Composable
@@ -152,9 +139,9 @@ fun HomeScreen(vm: AppViewModel = viewModel(), onOpenTools: () -> Unit = {}) {
 @Composable
 private fun DeviceStep(vm: AppViewModel, ui: AppUi) {
     var picker by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text("Bienvenue ! L'assistant va te demander, étape par étape, ce que tu veux installer et où. Rien n'est modifié avant le récapitulatif.", style = MaterialTheme.typography.bodyMedium)
+            Intro("Bienvenue ! L'assistant va te demander, étape par étape, ce que tu veux installer et où. Rien n'est modifié avant le récapitulatif.")
         }
         item { DeviceCard(ui) { picker = true } }
         item { Section("Accès privilégié") { ShizukuSetupCard(vm, ui) } }
@@ -205,7 +192,7 @@ private fun EmuPicker(list: List<EmuChoice>, current: EmuChoice, onPick: (String
         DropdownMenu(open, { open = false }) {
             list.forEach { e ->
                 DropdownMenuItem(
-                    { Column { Text(e.name + if (e.id == current.id) "  ✓" else ""); e.why?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) } } },
+                    { Column { Text(e.name + if (e.id == current.id) "  ✓" else ""); e.why?.let { Text(it, color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp) } } },
                     { onPick(e.id); open = false },
                 )
             }
@@ -220,25 +207,21 @@ private fun ConsoleRow(vm: AppViewModel, ui: AppUi, group: ConsoleGroup, list: L
     val shown = chosen ?: reco ?: Reco.optional.keys.firstNotNullOfOrNull { k -> list.firstOrNull { it.id == k } } ?: list.first()
     val isReco = reco != null && shown.id == reco.id
     val isOptional = shown.id in Reco.optional
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Card).padding(horizontal = 4.dp, vertical = 6.dp)) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(if (chosen != null) Skin.surface2 else Skin.surface).padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = if (list.size > 1) 2.dp else 10.dp)) {
         Row(
-            Modifier.fillMaxWidth().clickable { vm.pickEmuForGroup(group, if (chosen != null) null else shown.id) },
-            verticalAlignment = Alignment.CenterVertically,
+            Modifier.fillMaxWidth().focusRing(RoundedCornerShape(10.dp)).clickable(role = androidx.compose.ui.semantics.Role.Checkbox) { vm.pickEmuForGroup(group, if (chosen != null) null else shown.id) },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Checkbox(chosen != null, { vm.pickEmuForGroup(group, if (it) shown.id else null) })
-            Column(Modifier.weight(1f)) {
-                Text(group.label, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    shown.name + when { isReco -> "  ★ recommandé"; isOptional -> "  ☆ intéressant"; else -> "" },
-                    color = if (isReco) Skin.accent else Skin.text, style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    listOfNotNull(shown.why, shown.installedVersion?.let { "installé : $it" }).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, color = Muted,
-                )
+            CheckDot(chosen != null)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(group.label, color = Skin.muted, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text(shown.name + when { isReco -> "  ★"; isOptional -> "  ☆"; else -> "" }, color = Skin.text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                val about = listOfNotNull(shown.installedVersion?.let { "Installé ($it)" }, shown.why).joinToString(" · ")
+                if (about.isNotBlank()) SkinNote(about)
             }
         }
-        if (list.size > 1) Row(Modifier.padding(start = 40.dp)) { EmuPicker(list, shown) { vm.pickEmuForGroup(group, it) } }
+        if (list.size > 1) Row(Modifier.padding(start = 28.dp)) { EmuPicker(list, shown) { vm.pickEmuForGroup(group, it) } }
     }
 }
 
@@ -255,12 +238,12 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
     val (main, extra) = consoles.entries.partition { (_, l) -> l.any { Reco.isRecommendedEmu(it.id, ui.active) } }
     val apps = ui.emulators.filter { it.group !in consoleGroups }
         .distinctBy { it.id }.sortedWith(compareBy({ it.id !in Reco.optional }, { it.name.lowercase() }))
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            Text("Coche les consoles auxquelles tu veux jouer. Pour chacune, l'émulateur ★ est déjà choisi ; « Changer d'émulateur » propose les autres.", style = MaterialTheme.typography.bodyMedium)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 6.dp)) {
-                Button(vm::applyRecommendedEmus) { Text("★ Recommandé pour ${ui.active?.title?.substringBefore(' ') ?: "cet appareil"}") }
-                OutlinedButton({ vm.selectEmus(emptyList()) }) { Text("Aucun") }
+            Intro("Coche les consoles auxquelles tu veux jouer. Pour chacune, l'émulateur ★ est déjà choisi ; « Changer d'émulateur » propose les autres.")
+            ActionFlow(Modifier.padding(top = 6.dp)) {
+                FilledAction(vm::applyRecommendedEmus) { Text("★ Recommandé pour ${ui.active?.title?.substringBefore(' ') ?: "cet appareil"}") }
+                PlainAction({ vm.selectEmus(emptyList()) }) { Text("Aucun") }
             }
         }
         if (ui.emulators.isEmpty()) item { Text("Chargement du catalogue…") }
@@ -272,7 +255,7 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
             )
         }
         if (q.isNotEmpty()) {
-            if (found.isEmpty()) item { Text("Aucun résultat pour « $query ».", style = MaterialTheme.typography.bodySmall, color = Muted) }
+            if (found.isEmpty()) item { Text("Aucun résultat pour « $query ».", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
             items(found, key = { "s-" + it.id }) { e ->
                 CheckRow(
                     e.name,
@@ -283,11 +266,11 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
             item { Text("${ui.selectedEmus.size} appli(s) sélectionnée(s)", style = MaterialTheme.typography.labelMedium, color = Muted) }
             return@LazyColumn
         }
-        item { Text("Consoles conseillées pour ton appareil", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp)) }
+        item { Group("Consoles conseillées pour ton appareil") }
         main.forEach { (g, l) -> item(key = "c-" + g.name) { ConsoleRow(vm, ui, g, l) } }
         if (extra.isNotEmpty()) {
-            item { Text("Autres consoles", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 10.dp)) }
-            item { Text("Plus exigeantes ou expérimentales : à cocher si tu as les jeux.", style = MaterialTheme.typography.bodySmall, color = Muted) }
+            item { Group("Autres consoles") }
+            item { Text("Plus exigeantes ou expérimentales : à cocher si tu as les jeux.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
             extra.forEach { (g, l) -> item(key = "x-" + g.name) { ConsoleRow(vm, ui, g, l) } }
         }
         item {
@@ -295,7 +278,7 @@ private fun EmulatorsStep(vm: AppViewModel, ui: AppUi) {
                 Text("Applis utiles (${apps.size})", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                 Text(if (showApps) "▾" else "▸", style = MaterialTheme.typography.titleMedium)
             }
-            Text("Outils, streaming, PC, frontends. ☆ = celles qu'on trouve intéressantes.", style = MaterialTheme.typography.bodySmall, color = Muted)
+            Text("Outils, streaming, PC, frontends. ☆ = celles qu'on trouve intéressantes.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
         }
         if (showApps) items(apps, key = { "a-" + it.id }) { e ->
             CheckRow(
@@ -317,11 +300,11 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
     val destPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         uri?.let { StorageChoice.treeUriToPath(it) }?.let(vm::setRomsRoot)
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
             Section("1. Tes ROMs actuelles", "Dossiers de jeux trouvés à la racine de tes stockages.") {
                 if (ui.detecting) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                if (!ui.detecting && ui.detectedRomFolders.isEmpty()) Text("Aucun dossier « Roms / Games / Jeux » trouvé.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (!ui.detecting && ui.detectedRomFolders.isEmpty()) Text("Aucun dossier « Roms / Games / Jeux » trouvé.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                 ui.detectedRomFolders.forEach { d ->
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Skin.surface).padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(d.path, style = MaterialTheme.typography.titleSmall)
@@ -329,21 +312,21 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
                             "${d.fileCount} fichier(s)" + if (d.systems.isNotEmpty()) " · déjà rangé par console : " + d.systems.values.joinToString() else "",
                             style = MaterialTheme.typography.bodySmall, color = Muted,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button({ vm.keepInPlace(d) }) { Text(if (ui.romsRoot == d.path) "✓ Gardé ici" else "Garder ici") }
-                            if (d.path in ui.scanRoots) OutlinedButton({ vm.removeScanRoot(d.path) }) { Text("Ne pas analyser") }
-                            else OutlinedButton({ vm.addScanRoot(d.path) }) { Text("Analyser") }
+                        ActionFlow {
+                            FilledAction({ vm.keepInPlace(d) }) { Text(if (ui.romsRoot == d.path) "✓ Gardé ici" else "Garder ici") }
+                            if (d.path in ui.scanRoots) PlainAction({ vm.removeScanRoot(d.path) }) { Text("Ne pas analyser") }
+                            else PlainAction({ vm.addScanRoot(d.path) }) { Text("Analyser") }
                         }
                     }
                 }
-                OutlinedButton(vm::detectRomFolders, enabled = !ui.detecting) { Text("Chercher à nouveau") }
+                PlainAction(vm::detectRomFolders, enabled = !ui.detecting) { Text("Chercher à nouveau") }
             }
         }
         item {
             Section("2. Où chercher des ROMs à ranger ?", "Analysées à l'étape « Mes ROMs ». Les dossiers d'applis, photos et musique sont ignorés.") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(vm::scanAllStorage) { Text("Analyser tout mon stockage") }
-                    OutlinedButton({ sourcePicker.launch(null) }) { Text("Parcourir…") }
+                ActionFlow {
+                    FilledAction(vm::scanAllStorage) { Text("Analyser tout mon stockage") }
+                    PlainAction({ sourcePicker.launch(null) }) { Text("Parcourir…") }
                 }
                 ui.scanRoots.forEach { r ->
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -361,7 +344,7 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
                         RadioButton(ui.romsRootOverride == null && ui.storageBase == v.base, { vm.setStorageBase(v.base) })
                         Column {
                             Text("${v.label} → ${v.base}/ROMs" + if (v.removable) " (amovible)" else "")
-                            Text(StorageChoice.human(v.freeBytes), style = MaterialTheme.typography.bodySmall, color = Muted)
+                            Text(StorageChoice.human(v.freeBytes), color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                         }
                     }
                 }
@@ -369,12 +352,12 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
                     RadioButton(ui.romsRootOverride != null, { destPicker.launch(null) })
                     Column {
                         Text("Un dossier précis…")
-                        ui.romsRootOverride?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Muted) }
+                        ui.romsRootOverride?.let { Text(it, color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
                     }
                 }
-                OutlinedButton(vm::refreshVolumes) { Text("Rafraîchir (carte insérée ?)") }
+                PlainAction(vm::refreshVolumes) { Text("Rafraîchir (carte insérée ?)") }
                 Text("ROMs : ${ui.romsRoot}\nBIOS : ${ui.biosRoot}", style = MaterialTheme.typography.bodySmall)
-                if (ui.destFolders.isNotEmpty()) Text("Sous-dossiers existants réutilisés : ${ui.destFolders.values.joinToString()}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                if (ui.destFolders.isNotEmpty()) Text("Sous-dossiers existants réutilisés : ${ui.destFolders.values.joinToString()}", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             }
         }
     }
@@ -383,8 +366,8 @@ private fun StorageStep(vm: AppViewModel, ui: AppUi) {
 // 4 — Réglages de jeu ------------------------------------------------------------------------
 @Composable
 private fun GameStep(vm: AppViewModel, ui: AppUi) {
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Button(vm::applyRecommendedGame) { Text("★ Tout mettre sur les réglages recommandés") } }
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        item { FilledAction(vm::applyRecommendedGame) { Text("★ Tout mettre sur les réglages recommandés") } }
         item {
             Choice("Contrôles", ControlMode.entries, ui.controlMode, { it.label }, ControlMode.AUTO to "S'adapte tout seul si tu branches une manette.", vm::setControlMode)
             Text(
@@ -427,10 +410,10 @@ private fun SystemStep(vm: AppViewModel, ui: AppUi) {
     val b = ui.boost
     val r = Reco.boost(ui.active)
     fun star(on: Boolean) = if (on) "  ★" else ""
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Button(vm::applyRecommendedSystem) { Text("★ Réglages recommandés pour « ${ui.active?.title ?: "cet appareil"} »") }
-            Text("★ = recommandé pour ce profil.", style = MaterialTheme.typography.bodySmall, color = Muted)
+            FilledAction(vm::applyRecommendedSystem) { Text("★ Réglages recommandés pour « ${ui.active?.title ?: "cet appareil"} »") }
+            Text("★ = recommandé pour ce profil.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
         }
         item {
             Section("Optimisations système", "Toutes réversibles : onglet Optimisation → « Restaurer les valeurs d'origine ».") {
@@ -462,7 +445,7 @@ private fun SummaryStep(vm: AppViewModel, ui: AppUi) {
         if (b.performance) add("performance fixe"); if (b.doze) add("Doze off"); if (b.whitelist) add("batterie")
         if (ui.allowDebloat) add("debloat")
     }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Section("Appareil") { Text("${ui.info.displayName} · profil « ${ui.active?.title ?: "?"} »") } }
         item {
             Section("Émulateurs (${emus.size})") {
@@ -488,7 +471,7 @@ private fun SummaryStep(vm: AppViewModel, ui: AppUi) {
                 CheckRow("Simuler sans rien modifier", "Pour vérifier le plan avant de le lancer pour de vrai.", ui.dryRun) { vm.setDryRun(it) }
             }
         }
-        item { Text("Les ROMs seront triées à l'étape suivante, avec ta validation.", style = MaterialTheme.typography.bodySmall, color = Muted) }
+        item { Text("Les ROMs seront triées à l'étape suivante, avec ta validation.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp) }
     }
 }
 
@@ -500,7 +483,7 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(ui.running) { view.keepScreenOn = ui.running; onDispose { view.keepScreenOn = false } }
     val pct = (ui.progress * 100).toInt()
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (ui.running && !ui.dryRun) item {
             Section("⏳ Patiente, ne touche à rien") {
                 Text("L'écran reste allumé et les applis s'installent une par une. Ne quitte pas Odin Setup et ne ferme rien.", style = MaterialTheme.typography.bodyMedium)
@@ -509,7 +492,7 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
         }
         item {
             Section(if (ui.running) "Installation en cours… $pct %" else if (ui.setupDone) "Installation terminée ($pct %)" else "Prêt") {
-                LinearProgressIndicator(progress = { ui.progress }, modifier = Modifier.fillMaxWidth().height(10.dp))
+                LinearProgressIndicator(progress = { ui.progress }, modifier = Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(5.dp)), color = Skin.accent, trackColor = Skin.line)
                 ui.currentItem?.let { item ->
                     Text(item + (ui.itemProgress?.let { "  ${(it * 100).toInt()} %" } ?: ""), style = MaterialTheme.typography.bodyMedium)
                     val f = ui.itemProgress
@@ -517,7 +500,7 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
                     else if (ui.running) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 }
                 ui.message?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                if (ui.running) OutlinedButton(vm::cancelAutoSetup) { Text("Arrêter") }
+                if (ui.running) PlainAction(vm::cancelAutoSetup) { Text("Arrêter") }
             }
         }
         item {
@@ -543,21 +526,21 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
             Section("À regarder (${errors.size})") { errors.forEach { Text(it.text, color = Err, style = MaterialTheme.typography.bodySmall) } }
         }
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionFlow {
                 TextButton({ showLog = !showLog }) { Text(if (showLog) "▾ Masquer le détail" else "▸ Voir le détail") }
-                OutlinedButton({
+                PlainAction({
                     (ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                         .setPrimaryClip(android.content.ClipData.newPlainText("Journal Odin Setup", vm.logText()))
                     android.widget.Toast.makeText(ctx, "Journal copié", android.widget.Toast.LENGTH_SHORT).show()
                 }) { Text("Copier") }
-                OutlinedButton({
+                PlainAction({
                     val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, vm.logText())
                     ctx.startActivity(android.content.Intent.createChooser(send, "Partager le journal"))
                 }) { Text("Partager") }
             }
         }
         if (showLog) items(ui.log) { l ->
-            Text(l.text, color = if (l.error) Err else if (l.text.startsWith("▶")) Color.White else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall)
+            Text(l.text, color = if (l.error) Err else if (l.text.startsWith("▶")) Color.White else Skin.soft, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -567,7 +550,7 @@ private fun RunStep(vm: AppViewModel, ui: AppUi) {
 private fun SystemPicker(current: String?, onPick: (String?) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton({ open = true }) { Text(if (current == null) "Ne pas déplacer ▾" else RomSystems.label(current) + " ▾") }
+        PlainAction({ open = true }) { Text(if (current == null) "Ne pas déplacer ▾" else RomSystems.label(current) + " ▾") }
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem({ Text("Ne pas déplacer") }, { onPick(null); open = false })
             RomSystems.all.forEach { s -> DropdownMenuItem({ Text(s.label) }, { onPick(s.key); open = false }) }
@@ -579,7 +562,7 @@ private fun SystemPicker(current: String?, onPick: (String?) -> Unit) {
 private fun RomRow(c: RomCandidate, choice: String?, onPick: (String?) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
         Text(c.fileName, style = MaterialTheme.typography.bodyMedium)
-        Text(c.path.substringBeforeLast('/') + " · " + c.reason, style = MaterialTheme.typography.bodySmall, color = Muted)
+        Text(c.path.substringBeforeLast('/') + " · " + c.reason, color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("→ ", color = Muted)
             SystemPicker(choice, onPick)
@@ -591,14 +574,14 @@ private fun RomRow(c: RomCandidate, choice: String?, onPick: (String?) -> Unit) 
 private fun RomsStep(vm: AppViewModel, ui: AppUi) {
     var confirm by remember { mutableStateOf(false) }
     val plan = ui.romPlan
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Text("Dossiers analysés : ${ui.scanRoots.joinToString().ifEmpty { "aucun (ajoute-en à l'étape Stockage)" }}", style = MaterialTheme.typography.bodySmall)
-            Text("Destination : ${ui.romsRoot}/<console>", style = MaterialTheme.typography.bodySmall, color = Muted)
+            Text("Destination : ${ui.romsRoot}/<console>", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(vm::scanRoms, enabled = ui.romBusy == null && ui.scanRoots.isNotEmpty()) { Text(if (plan == null) "Chercher mes ROMs" else "Relancer l'analyse") }
-                OutlinedButton({ vm.goStep(WizardSteps.STORAGE) }) { Text("Changer les dossiers") }
+            ActionFlow {
+                FilledAction(vm::scanRoms, enabled = ui.romBusy == null && ui.scanRoots.isNotEmpty()) { Text(if (plan == null) "Chercher mes ROMs" else "Relancer l'analyse") }
+                PlainAction({ vm.goStep(WizardSteps.STORAGE) }) { Text("Changer les dossiers") }
             }
             ui.romBusy?.let { msg ->
                 val f = ui.romBusyFraction
@@ -636,15 +619,15 @@ private fun RomsStep(vm: AppViewModel, ui: AppUi) {
             }
             item {
                 val n = vm.pendingMoves().size
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button({ confirm = true }, enabled = n > 0 && ui.romBusy == null && !ui.dryRun) { Text("Déplacer $n fichier(s)") }
-                    OutlinedButton(vm::dismissRomPlan) { Text("Ne rien déplacer") }
+                ActionFlow {
+                    FilledAction({ confirm = true }, enabled = n > 0 && ui.romBusy == null && !ui.dryRun) { Text("Déplacer $n fichier(s)") }
+                    PlainAction(vm::dismissRomPlan) { Text("Ne rien déplacer") }
                 }
-                if (ui.dryRun) Text("Mode test actif : aucun déplacement possible.", color = Muted, style = MaterialTheme.typography.bodySmall)
+                if (ui.dryRun) Text("Mode test actif : aucun déplacement possible.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             }
         }
-        items(ui.romReport) { l -> Text(l.text, color = if (l.error) Err else Color(0xFFD0D0D8), style = MaterialTheme.typography.bodySmall) }
-        item { OutlinedButton(vm::undoRomMove, Modifier.fillMaxWidth()) { Text("Annuler le dernier tri") } }
+        items(ui.romReport) { l -> Text(l.text, color = if (l.error) Err else Skin.soft, style = MaterialTheme.typography.bodySmall) }
+        item { PlainAction(vm::undoRomMove, Modifier.fillMaxWidth()) { Text("Annuler le dernier tri") } }
         item { Spacer(Modifier.width(1.dp).height(24.dp)) }
     }
     if (confirm) {
@@ -665,7 +648,7 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
     val missing = ui.emulators.filter { it.id in ui.selectedEmus && it.installedVersion == null }
     val todoTotal = installed.count { Reco.afterInstall[it.id] != null }
     val todoLeft = installed.count { Reco.afterInstall[it.id] != null && "todo-${it.id}" !in ui.todoDone }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item {
             Text(if (ui.dryRun) "Simulation terminée" else "C'est installé ✓", style = MaterialTheme.typography.headlineSmall, color = Ok)
             if (ui.dryRun) Text(
@@ -676,7 +659,7 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
                     if (todoTotal > 0) ". Il reste $todoLeft petite(s) action(s) à faire toi-même, une par émulateur, expliquées ci-dessous." else ".",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Text("Pourquoi ? Android interdit à une appli de choisir des fichiers à la place d'une autre (BIOS, clés, dossier de jeux) : chaque émulateur doit te le demander une fois.", style = MaterialTheme.typography.bodySmall, color = Muted)
+            Text("Pourquoi ? Android interdit à une appli de choisir des fichiers à la place d'une autre (BIOS, clés, dossier de jeux) : chaque émulateur doit te le demander une fois.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
         }
         items(installed, key = { "d-" + it.id }) { e ->
             val auto = Reco.autoDone(e.id, ui.romsRoot, ui.biosRoot)
@@ -689,9 +672,9 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(e.name, style = MaterialTheme.typography.titleSmall)
-                        Text("${e.group.label} · version ${e.installedVersion}", style = MaterialTheme.typography.bodySmall, color = Muted)
+                        Text("${e.group.label} · version ${e.installedVersion}", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
                     }
-                    OutlinedButton({ vm.launchApp(e.packages) }) { Text("Ouvrir") }
+                    PlainAction({ vm.launchApp(e.packages) }) { Text("Ouvrir") }
                 }
                 auto.forEach { Text("✓ $it", color = Ok, style = MaterialTheme.typography.bodySmall) }
                 if (todo != null) {
@@ -699,7 +682,7 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
                         Checkbox(key in ui.todoDone, { vm.toggleTodo(key) })
                         Text(todo.substringAfter(" : "), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
                     }
-                } else if (auto.isNotEmpty()) Text("Rien d'autre à faire.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                } else if (auto.isNotEmpty()) Text("Rien d'autre à faire.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             }
         }
         if (missing.isNotEmpty() && ui.dryRun) item {
@@ -708,13 +691,13 @@ private fun DoneStep(vm: AppViewModel, ui: AppUi, onOpenTools: () -> Unit) {
         if (missing.isNotEmpty() && !ui.dryRun) item {
             Section("Non installés") {
                 missing.forEach { Text("• ${it.name}", style = MaterialTheme.typography.bodySmall, color = Err) }
-                Text("Relance l'installation, ou regarde « À regarder » à l'étape Installation.", style = MaterialTheme.typography.bodySmall, color = Muted)
+                Text("Relance l'installation, ou regarde « À regarder » à l'étape Installation.", color = Muted, fontSize = 13.sp, lineHeight = 17.5.sp)
             }
         }
         item {
             Section("Où sont les choses ?") {
                 Text("Jeux : ${ui.romsRoot}/<console>\nBIOS : ${ui.biosRoot}\nPilotes GPU : /storage/emulated/0/Drivers_Turnip", style = MaterialTheme.typography.bodySmall)
-                OutlinedButton(onOpenTools) { Text("⚙ Outils (catalogue complet, optimisation, réglages)") }
+                PlainAction(onOpenTools) { Text("⚙ Outils (catalogue complet, optimisation, réglages)") }
             }
         }
         item { Section("BIOS, clés et firmwares") { ImportCard(vm, ui) } }
