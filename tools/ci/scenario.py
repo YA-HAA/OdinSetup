@@ -356,7 +356,7 @@ def etape_reglages():
                 scr("(fin d'auto-test)"); key("BUTTON_B"); time.sleep(1.5)
                 if has(scr(), "^Auto-test terminé$"): ko("B ne ferme pas le résultat")
                 else: ok("B ferme le résultat")
-                rep = sh(f"run-as {PKG} sh -c 'cat files/last_selftest.log'"); print("  --- rapport d'auto-test :\n" + "\n".join("      " + l for l in rep.splitlines()), flush=True)
+                rep = ui.in_app("cat files/last_selftest.log"); print("  --- rapport d'auto-test :\n" + "\n".join("      " + l for l in rep.splitlines()), flush=True)
                 for w in ("✓ Shizuku", "✓ Bibliothèque : 17 jeu", "✓ Lecture par Shizuku : 17", "✓ Lecture directe : 17", "✗ Émulateurs : aucun émulateur installé", "✓ Musique : 2 piste", "✓ Boutons de la manette : tous reçus", "✗ Ton avis", "✓ Ton avis", "Je ne sais pas"):
                     if w in rep: ok(f"rapport : {w}")
                     else: ko(f"rapport sans « {w} »")
@@ -574,10 +574,10 @@ try:
     view("nds_face", (962, 1064), nds_f); view("nds_dos", (960, 1062), nds_d); view("nds_tranche", (171, 1064), nds_t)
     for n in ("gc", "gba", "megadrive"):
         push(f"/tmp/console_{n}.png", f"/data/local/tmp/console_{n}.png"); sh(f"chmod 644 /data/local/tmp/console_{n}.png")
-        sh(f"run-as {PKG} sh -c 'mkdir -p files/supports_ss; cp /data/local/tmp/console_{n}.png files/supports_ss/console_{n}.png'")
+        ui.in_app(f"mkdir -p files/supports_ss; cp /data/local/tmp/console_{n}.png files/supports_ss/; chown -R $(stat -c %u:%g .) files/supports_ss; chcon -R $(stat -c %C .) files/supports_ss")
     sh("mkdir -p /sdcard/OdinSetup/Assets /sdcard/OdinSetup/Supports/support")
     push("/tmp/jaquette_defaut.png", "/sdcard/OdinSetup/Assets/jaquette_defaut.png")
-    if os.environ.get("SCAN") == "1" or os.path.exists(os.path.join(os.path.dirname(__file__), "scan")): push("/tmp/disque.png", "/sdcard/OdinSetup/Supports/support/Disque Test.png")
+    push("/tmp/disque.png", "/sdcard/OdinSetup/Supports/support/Disque Test.png")
     # Cartouche « scannée » large, avec de grandes marges transparentes : à l'insertion elle doit quand même avoir la largeur de la fente
     # et son bord bas doit arriver sur la fente (l'image est recadrée sur sa partie visible).
     cart = Image.new("RGBA", (800, 800), (0, 0, 0, 0)); d = ImageDraw.Draw(cart)
@@ -600,7 +600,7 @@ step("Écran de bienvenue à la manette")
 key("DPAD_RIGHT", "BUTTON_R1", "DPAD_RIGHT"); ns = scr("(bienvenue après ▶ R1 ▶)")
 if has(ns, "jeux trouvés"): ok("la croix et R1 ne font rien derrière l'écran de bienvenue")
 else: ko("la manette agit derrière l'écran de bienvenue")
-log = sh(f"run-as {PKG} sh -c 'cat files/frontend.log 2>/dev/null'")
+log = ui.in_app("cat files/frontend.log 2>/dev/null")
 if "ouvre la console" in log: ko("une console s'est ouverte derrière l'écran de bienvenue")
 key("BUTTON_B"); time.sleep(1.5); ns = scr("(ruban des consoles)"); shot_ci("ruban")
 if has(ns, "jeux trouvés"): ko("B ne ferme pas l'écran de bienvenue")
@@ -608,7 +608,7 @@ elif has(ns, HUB): ok("B passe l'écran de bienvenue, les consoles s'affichent")
 else: ko("après B : ni bienvenue ni ruban")
 nocrash("écran de bienvenue")
 
-if os.path.exists(os.path.join(os.path.dirname(__file__), "focus")):
+if os.environ.get("PASSAGE") == "court":
     step("Passage ciblé : liste, réglages, format téléphone")
     tap("^Mode liste$", 8); time.sleep(3); etape_liste(); etape_tri(); etape_accueil()
     tap("^Atelier$", 8); tap("^Réglages$", 8); time.sleep(2); etape_reglages()
@@ -820,7 +820,7 @@ else: ko(f"recréation de l'écran : « {t0} » → « {t1b} »")
 nocrash("recréation de l'écran")
 
 step("Fermeture complète puis réouverture : bibliothèque instantanée")
-snap = sh(f"run-as {PKG} sh -c 'cat files/library_snapshot.json'")
+snap = ui.in_app("cat files/library_snapshot.json")
 info(f"instantané : {len(snap)} octets, {snap.count(chr(34) + 'p' + chr(34))} jeux")
 if snap.count('"p"') != 17: ko("l'instantané ne contient pas les 17 jeux")
 sh(f"am force-stop {PKG}"); time.sleep(1)
@@ -1316,7 +1316,7 @@ step("Format téléphone tenu debout : chaque écran tient dans la largeur")
 etape_telephone()
 
 step("Journaux")
-print(sh(f"run-as {PKG} sh -c 'tail -25 files/frontend.log 2>/dev/null'"))
+print(ui.in_app("tail -25 files/frontend.log 2>/dev/null"))
 pid = sh(f"pidof {PKG}").strip()
 errs = [l for l in subprocess.run(["adb", "logcat", "-d", "*:E"], capture_output=True, text=True, errors="replace").stdout.splitlines() if pid and f" {pid} " in l]
 print(f"  erreurs Android de l'appli ({len(errs)}) :"); print("\n".join(l[:230] for l in errs[-40:]))

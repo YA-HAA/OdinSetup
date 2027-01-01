@@ -48,11 +48,12 @@ def main():
     key("BUTTON_A", "BUTTON_B", "BUTTON_X", "BUTTON_Y", "BUTTON_L1", "BUTTON_R1", "DPAD_UP", "DPAD_DOWN", "DPAD_LEFT", "DPAD_RIGHT"); time.sleep(4)
     for _ in range(4): tap("^Je ne sais pas", 6)
     time.sleep(5)
-    rep = sh(f"run-as {PKG} sh -c 'cat files/last_selftest.log'")
+    rep = ui.in_app("cat files/last_selftest.log")
     print(rep); print("=== Émulateurs qui ont lu le jeu prêté par l'appli ===")
     print("\n".join(sorted({l.split("jeu ouvert par ")[1].strip() for l in open("/tmp/jeux.txt", errors="replace") if "jeu ouvert par " in l})) or "aucun")
     crash = subprocess.run(["adb", "logcat", "-d", "-b", "crash"], capture_output=True, text=True, errors="replace").stdout
     if f"Process: {PKG}" in crash: print("Odin Setup a planté :\n" + crash[:3000]); return 1
+    if f"ANR in {PKG}" in subprocess.run(["adb", "logcat", "-d"], capture_output=True, text=True, errors="replace").stdout: print("Odin Setup s'est bloqué (ANR)"); return 1
     return 0 if "l'émulateur s'ouvre sur le jeu pour" in rep else 1
 
 
