@@ -1,5 +1,6 @@
 package app.odinsetup.catalog
 
+import app.odinsetup.library.GameLauncher
 import app.odinsetup.autosetup.AspectChoice
 import app.odinsetup.autosetup.ConfigInjector
 import app.odinsetup.autosetup.ConfigProfiles
@@ -97,7 +98,8 @@ class EnginesTests {
             "https://buildbot.libretro.com/nightly/android/latest/arm64-v8a/mgba_libretro_android.so.zip",
             RetroArchCoreInstaller.coreUrl("mgba"),
         )
-        assertEquals(10, RetroArchCoreInstaller.cores.size)
+        assertEquals(11, RetroArchCoreInstaller.cores.size)
+        assertTrue(GameLauncher.cores.values.all { it in RetroArchCoreInstaller.cores })
         assertTrue("picodrive" in RetroArchCoreInstaller.cores)
     }
 

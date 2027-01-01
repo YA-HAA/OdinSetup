@@ -28,6 +28,13 @@ class CatalogRepository(private val context: Context, private val http: Http) {
         cached ?: Loaded(parse(readSnapshot()), Origin.SNAPSHOT, null)
     }
 
+    /** Rafraîchit le catalogue s'il a plus de trois jours (ou s'il n'a jamais été téléchargé). Vrai si une nouvelle copie a été prise. */
+    suspend fun refreshIfOld(now: Long = System.currentTimeMillis()): Boolean {
+        val age = withContext(Dispatchers.IO) { cacheFile.takeIf { it.exists() }?.let { now - it.lastModified() } }
+        if (age != null && age in 0..MAX_AGE_MS) return false
+        return refresh().isSuccess
+    }
+
     /** Télécharge, valide, puis remplace le cache. En cas d'échec, l'ancien cache reste intact. */
     suspend fun refresh(): Result<Loaded> = runCatching {
         val body = downloadFromAnySource()
@@ -44,7 +51,7 @@ class CatalogRepository(private val context: Context, private val http: Http) {
 
     private suspend fun downloadFromAnySource(): String {
         val errors = mutableListOf<String>()
-        runCatching { fetchOk(PRIMARY_URL) }.onSuccess { return it }.onFailure { errors += "latest.json : ${it.message}" }
+        // La dernière version publiée d'abord ; l'ancienne adresse directe (retirée par son auteur fin 2026) sert de secours si elle revient.
         runCatching {
             val rel = fetchOk(RELEASE_API)
             val assets = Json.parseToJsonElement(rel).jsonObject["assets"]?.jsonArray.orEmpty()
@@ -54,6 +61,7 @@ class CatalogRepository(private val context: Context, private val http: Http) {
                 ?: error("aucun fichier .json dans la dernière release")
             fetchOk(url)
         }.onSuccess { return it }.onFailure { errors += "release : ${it.message}" }
+        runCatching { fetchOk(PRIMARY_URL) }.onSuccess { return it }.onFailure { errors += "latest.json : ${it.message}" }
         throw ResolveException("Catalogue injoignable (${errors.joinToString("; ")})")
     }
 
@@ -74,6 +82,12 @@ class CatalogRepository(private val context: Context, private val http: Http) {
             "https://raw.githubusercontent.com/RJNY/Obtainium-Emulation-Pack/main/obtainium-emulation-pack-latest.json"
         const val RELEASE_API = "https://api.github.com/repos/RJNY/Obtainium-Emulation-Pack/releases/latest"
 
+        /** Entrées du pack qui installeraient par-dessus une autre : RetroArch « nightly » a le même paquet que la version stable. */
+        private val ignored = setOf("487343355")
+
+        /** Au-delà, la copie gardée est rafraîchie toute seule à l'ouverture de l'appli. */
+        const val MAX_AGE_MS = 3L * 24 * 3600 * 1000
+
         /** Corrections locales, appliquées aussi au catalogue téléchargé (le cache écrase sinon la copie intégrée). */
         private val apkFilterOverrides = mapOf("com.droiddeck.launcher" to "(?i)DroidDeck.*\\.apk$")
 
@@ -84,10 +98,17 @@ class CatalogRepository(private val context: Context, private val http: Http) {
         fun parse(json: String): List<CatalogEntry> {
             val pack = CatalogJson.decodeFromString(ObtainiumPack.serializer(), json)
             require(pack.apps.isNotEmpty()) { "Catalogue vide" }
-            val urls = pack.apps.map { it.url.trimEnd('/').lowercase() }.toSet()
-            // Le pack de la communauté, puis les ajouts de l'appli, puis les dépôts que l'utilisateur a ajoutés lui-même (sans doublon d'adresse).
-            return (pack.apps + (CatalogExtras.apps + CatalogExtras.customApps).filter { it.url.trimEnd('/').lowercase() !in urls && pack.apps.none { a -> a.id == it.id } })
+            fun key(a: ObtainiumApp) = a.url.trimEnd('/').lowercase()
+            // Les ajouts de l'appli passent devant : le pack peut se mettre à suivre un de ces dépôts sous un autre identifiant, et les écrans
+            // (Switch natif, Ports) les cherchent par le leur. Puis le pack, puis les dépôts que l'utilisateur a ajoutés lui-même.
+            val ours = CatalogExtras.apps
+            val ourUrls = ours.map(::key).toSet()
+            val known = pack.apps.filter { key(it) !in ourUrls && it.id !in ignored }
+            val urls = (ours + known).map(::key).toSet()
+            return (known + ours + CatalogExtras.customApps.filter { key(it) !in urls })
                 .filter { it.url.startsWith("https://") && it.id.isNotBlank() }
+                // Le pack contient parfois deux variantes sous le même identifiant (version stable et version de test) : une seule est gardée.
+                .distinctBy { it.id }
                 .map { CatalogEntry(it, applyOverrides(it.id, SourceSettings.parse(it.additionalSettings)), ConsoleMap.groupOf(it)) }
                 .sortedWith(compareBy({ it.group.ordinal }, { it.name.lowercase() }))
         }

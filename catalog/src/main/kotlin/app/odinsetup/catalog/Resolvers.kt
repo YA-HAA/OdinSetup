@@ -12,7 +12,7 @@ class ReleaseResolver(http: Http, abis: List<String>) {
         if (!entry.installable) throw ResolveException("${entry.name} : suivi seul, pas d'APK à installer.")
         return when (entry.app.overrideSource?.lowercase()) {
             "html" -> html.resolve(entry)
-            "gitlab" -> throw ResolveException("GitLab n'est pas pris en charge.")
+            "gitlab" -> forge.resolveGitLab(entry)
             else -> forge.resolve(entry) // GitHub, Codeberg, Gitea/Forgejo
         }
     }
@@ -44,6 +44,18 @@ internal class ForgeResolver(private val http: Http, private val abis: List<Stri
         }
         val all = fetchList(listUrl)
         return pick(all, entry)
+            ?: throw ResolveException("${entry.name} : aucun APK compatible (arm64) trouvé dans les releases.")
+    }
+
+    /** GitLab : les fichiers d'une version sont des « liens », et certains auteurs ne les mettent que dans le texte de la version. */
+    suspend fun resolveGitLab(entry: CatalogEntry): ResolvedRelease {
+        val uri = URI(entry.app.url)
+        val path = uri.path.trim('/').removeSuffix(".git")
+        if (path.count { it == '/' } < 1) throw ResolveException("URL de dépôt invalide : ${entry.app.url}")
+        val project = java.net.URLEncoder.encode(path, "UTF-8")
+        val r = http.get("https://${uri.host}/api/v4/projects/$project/releases?per_page=20")
+        if (r.code !in 200..299) throw ResolveException("HTTP ${r.code} pour ${entry.app.url}")
+        return pick(GitLabReleases.parse(r.body, "https://${uri.host}/$path"), entry)
             ?: throw ResolveException("${entry.name} : aucun APK compatible (arm64) trouvé dans les releases.")
     }
 
@@ -91,6 +103,30 @@ internal class ForgeResolver(private val http: Http, private val abis: List<Stri
             return ResolvedRelease(version, r.tagName, asset, r.prerelease, ranked.drop(1).take(4))
         }
         return null
+    }
+}
+
+/** Versions d'un projet GitLab, ramenées à la forme de celles de GitHub. */
+internal object GitLabReleases {
+    private val mdLink = Regex("\\[([^\\]]+)\\]\\(([^)\\s]+\\.apk)\\)")
+
+    fun parse(json: String, projectUrl: String): List<ForgeRelease> {
+        val arr = kotlinx.serialization.json.Json.parseToJsonElement(json) as? kotlinx.serialization.json.JsonArray ?: return emptyList()
+        fun str(o: kotlinx.serialization.json.JsonObject, k: String) = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content
+        return arr.mapNotNull { it as? kotlinx.serialization.json.JsonObject }.mapNotNull { o ->
+            val tag = str(o, "tag_name") ?: return@mapNotNull null
+            val links = ((o["assets"] as? kotlinx.serialization.json.JsonObject)?.get("links") as? kotlinx.serialization.json.JsonArray).orEmpty()
+                .mapNotNull { it as? kotlinx.serialization.json.JsonObject }.mapNotNull { l ->
+                    val url = str(l, "direct_asset_url") ?: str(l, "url") ?: return@mapNotNull null
+                    val name = str(l, "name").orEmpty().let { n -> if (n.endsWith(".apk", true)) n else url.substringBefore('?').substringAfterLast('/') }
+                    ForgeAsset(name = name, url = url)
+                }
+            val inText = mdLink.findAll(str(o, "description").orEmpty()).map { m ->
+                val u = m.groupValues[2]
+                ForgeAsset(name = u.substringAfterLast('/'), url = if (u.startsWith("/")) projectUrl.trimEnd('/') + u else u)
+            }.toList()
+            ForgeRelease(tagName = tag, name = str(o, "name"), assets = (links + inText).filter { it.url.startsWith("https://") }.distinctBy { it.url })
+        }
     }
 }
 

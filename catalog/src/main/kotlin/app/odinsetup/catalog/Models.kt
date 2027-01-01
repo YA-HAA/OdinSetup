@@ -100,6 +100,12 @@ object PackageAliases {
      */
     val byCatalogId: Map<String, List<String>> = mapOf(
         "487343354" to listOf("com.retroarch.aarch64", "com.retroarch"),
+        // Entrées dont l'APK porte un autre nom de paquet que l'identifiant du pack (lu dans les APK par tools/ci/check_emulators.py).
+        "info.cemu.cemu" to listOf("info.cemu.cemu", "info.cemu.cemu.watermelonu", "info.cemu.cemu.debug"),
+        "info.cemu.cemu.watermelonu" to listOf("info.cemu.cemu.watermelonu"),
+        "xyz.aethersx2.tturnip" to listOf("xyz.aethersx2.tturnip", "xyz.aethersx2.cturnip"),
+        "dev.eden.eden_nightly" to listOf("dev.eden.eden_emulator.nightly"),
+        "emu.x360mobile.com" to listOf("emu.x360mobile.com", "emu.x360mobile.controller", "emu.x360.mobile"),
     )
 }
 

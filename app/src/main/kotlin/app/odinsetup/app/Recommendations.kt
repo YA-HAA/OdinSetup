@@ -11,7 +11,7 @@ import app.odinsetup.booster.BoostOptions
 object Reco {
     /** Émulateur conseillé par console, et pourquoi. Les autres de la même console sont des alternatives. */
     val emulators: Map<String, String> = linkedMapOf(
-        "com.github.stenzek.duckstation" to "Le plus précis pour la PS1, upscale propre.",
+        "com.nanodata.armsx" to "PlayStation 1, maintenu (DuckStation n'est plus distribué hors du Play Store).",
         "xyz.aethersx2.android" to "Le plus compatible pour la PS2 sur Snapdragon.",
         "org.ppsspp.ppsspp" to "La référence PSP, très léger.",
         "org.vita3k.emulator" to "Le seul émulateur PS Vita sur Android.",
@@ -93,6 +93,7 @@ object Reco {
     val afterInstall: Map<String, String> = mapOf(
         "xyz.aethersx2.android" to "NetherSX2 : copie le BIOS PS2 (fichier scph…) dans le dossier BIOS, puis indique-le au premier lancement.",
         "com.github.stenzek.duckstation" to "DuckStation : copie le BIOS PS1 (scph5501.bin…) dans le dossier BIOS.",
+        "com.nanodata.armsx" to "ARMSX1 : au premier lancement, choisis ton dossier BIOS (scph5501.bin…) et ton dossier PS1.",
         "org.dolphinemu.dolphinemu" to "Dolphin : Paramètres → Graphismes → Pilote GPU, choisis un pilote Turnip si tu en as téléchargé.",
         "dev.eden.eden_emulator" to "Eden : installe tes clés (prod.keys) et le firmware de ta Switch, puis choisis le pilote GPU.",
         "org.azahar_emu.azahar" to "Azahar : ajoute ton dossier 3DS dans la liste des jeux au premier lancement.",

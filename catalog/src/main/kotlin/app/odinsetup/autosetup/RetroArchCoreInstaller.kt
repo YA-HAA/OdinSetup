@@ -27,7 +27,7 @@ class RetroArchCoreInstaller(
 
         val cores = listOf(
             "snes9x", "nestopia", "mgba", "gambatte", "genesis_plus_gx", "fbneo",
-            "mednafen_pce_fast", "mednafen_saturn", "mupen64plus_next_gles3", "picodrive",
+            "mednafen_pce_fast", "mednafen_saturn", "mupen64plus_next_gles3", "picodrive", "swanstation",
         )
 
         fun coreUrl(core: String) = "$BASE/nightly/android/latest/arm64-v8a/${core}_libretro_android.so.zip"
